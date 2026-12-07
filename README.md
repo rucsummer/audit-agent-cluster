@@ -87,7 +87,7 @@ industry/   industry parameter layer (example benchmarks, thresholds, report str
 docs/sop/   audit playbook & specs (methodology authority)
 gates/      gate evidence protocol & prompt templates
 tests/      self-contained test scripts + synthetic fixtures (tests/fixtures/synthetic is TEST_ONLY)
-skills/     bundled skill contracts (xlsx, de-AI-writing, internal-audit-data-scientist, financial-report-analysis)
+skills/     bundled skill contracts (xlsx, de-AI-writing, internal-audit-data-scientist)
 patches/    audited vendor patches for pi-durable/chord 1.3.0 (+ byte-exact originals)
 ```
 
@@ -101,4 +101,4 @@ patches/    audited vendor patches for pi-durable/chord 1.3.0 (+ byte-exact orig
 
 MIT — see [LICENSE](LICENSE).
 
-Third-party: `@earendil-works/pi-durable`, `pi-ai`, `chord` (MIT); `skills/external/financial-report-analysis` (MIT, © PresonLV, license retained in place). Vendor patch originals in `patches/*.orig-1.3.0` are byte-exact copies of the MIT-licensed npm artifacts, kept for patch auditability.
+Third-party: `@earendil-works/pi-durable`, `pi-ai`, `chord` (MIT). Vendor patch originals in `patches/*.orig-1.3.0` are byte-exact copies of the MIT-licensed npm artifacts, kept for patch auditability.

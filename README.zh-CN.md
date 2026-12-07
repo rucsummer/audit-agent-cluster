@@ -89,7 +89,7 @@ industry/   行业参数层（示例基准、阈值、报告结构）
 docs/sop/   审计 playbook 与规格（方法论权威）
 gates/      门禁证据协议与提示词模板
 tests/      自包含测试脚本＋合成夹具（tests/fixtures/synthetic 为 TEST_ONLY 合成资料；真实项目出厂件与依赖它们的测试不随仓发布）
-skills/     随仓技能契约（xlsx、de-AI-writing、internal-audit-data-scientist、financial-report-analysis）
+skills/     随仓技能契约（xlsx、de-AI-writing、internal-audit-data-scientist）
 patches/    pi-durable/chord 1.3.0 审计补丁（附逐字节原版备份）
 ```
 
@@ -103,4 +103,4 @@ patches/    pi-durable/chord 1.3.0 审计补丁（附逐字节原版备份）
 
 MIT，见 [LICENSE](LICENSE)。
 
-第三方：`@earendil-works/pi-durable`、`pi-ai`、`chord`（MIT）；`skills/external/financial-report-analysis`（MIT，© PresonLV，原 LICENSE 随目录保留）。`patches/*.orig-1.3.0` 为 MIT npm 产物的逐字节备份，供补丁审计。
+第三方：`@earendil-works/pi-durable`、`pi-ai`、`chord`（MIT）。`patches/*.orig-1.3.0` 为 MIT npm 产物的逐字节备份，供补丁审计。

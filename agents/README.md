@@ -24,7 +24,7 @@ audit-scientist / business-analyst / **contract-analyst（目录形式，含 ref
 
 ## 工具真配
 
-- `contact_supervisor`：正文有移交纪律的 12 个 agent（复盘官除外）；落点 `runs/<run>/feedback/handoff.jsonl`（fail-closed 写入）。段尾 `checkHandoffs`（src/gates.mjs）把未清移交落 RunLedger receipt 显形，`--manual` 未清停等，清账=feedback/handoff-clearance.json 落 `{"clearedAt":"<ISO8601>"}`。
+- `contact_supervisor`：14 个 agent（15 现役 − 复盘官，含 unit/section 两 write-only 写手）；落点 `runs/<run>/feedback/handoff.jsonl`（fail-closed 写入）。段尾 `checkHandoffs`（src/gates.mjs）把未清移交落 RunLedger receipt 显形，`--manual` 未清停等，清账=feedback/handoff-clearance.json 落 `{"clearedAt":"<ISO8601>"}`。
 - `jupyter`：仅 audit-scientist，走**真 MCP**——host 手写最小 stdio JSON-RPC 2.0 客户端（`src/mcp-client.mjs`，pi-durable 无 MCP transport、禁新增 npm 依赖），桥接 `config/mcp.json` 的 jupyter-mcp 条目（配置运行时读取，JUPYTER_TOKEN 只进内存不进仓库）。
 - 回执**签发即校验**：verifier_gate 工具声明 `structuredOutputSchema`（Harness 工具边界校验，违例上报 host 不静默）；contact_supervisor / jupyter 声明 `callers:"model"`（只给模型直调，防工具组合时脚本化滥用）。
 - `subagent` 不在 frontmatter 声明（TOOL_MAP 滤掉），由 host 按 SUBAGENT_AGENTS 装配 verifier/audit-scientist/business-analyst 三岗，三岗契约正文「深挖委派」节为登记口径。

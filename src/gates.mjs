@@ -1,6 +1,6 @@
-// 门禁层：机器闸 fail-closed 链 + G1–G6 人审 + D-xx 豁免裁决（首写生效）
+// 门禁层：机器闸 fail-closed 链 + 人工门禁人审 + D-xx 豁免裁决（首写生效）
 // 纪律：机器闸 FAIL 即停线；豁免只走 D-xx 裁决 memo，不复辟「闸红灯照跑」；
-// G1–G6 人审位置不变，host 不代替人批准，decision 绑定 materialsVersion
+// 人工门禁人审位置不变，host 不代替人批准，decision 绑定 materialsVersion
 import { spawn } from "node:child_process";
 import { readFileSync, existsSync, appendFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -83,7 +83,7 @@ export function findExemption(runDir, stage, gateName, opts = {}) {
 }
 
 /**
- * 人审门禁（G1–G6 宿主侧实现）。
+ * 人审门禁（人工门禁宿主侧实现）。
  * 批准必须给明确原文 + 绑定 materialsVersion；落两处证据：decisions 账本 + RunLedger。
  * opts.auto：盲测默认自裁授权文件存在时，以文件原文为审批意见（「盲测裁决_G1默认」机制）
  */

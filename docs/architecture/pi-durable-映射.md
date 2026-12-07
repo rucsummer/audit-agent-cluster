@@ -1,7 +1,7 @@
 # Pi Durable 机制 → 二号集群落点
 
 > 底座版本：`@earendil-works/pi-durable@1.3.0`（固定版本，包存档于 `~/.pi/vendor/pi-durable/`）。
-> 本文件只写映射关系，详细实验记录与里程碑见 `PLAN.md`。
+> 本文件只写映射关系。
 
 ---
 
@@ -64,7 +64,7 @@ v0.8.x 修复：从“每 agent 常驻 conversation 复用”改为**每次派�
 | Document | 内容 | 写入者 |
 |---|---|---|
 | `IssuesDoc` | issues 状态机（open→checking→confirmed→refuted） | host / scribe |
-| `GateDecisions` | G1—G6 审批状态、materialsVersion、原文 | humanGate |
+| `GateDecisions` | 人工门禁审批状态、materialsVersion、原文 | humanGate |
 | `FactsDoc` | 项目事实库（追加式） | scribe |
 | `RunLedger` | 派发、闸、人审裁决流水 | host |
 
@@ -75,7 +75,7 @@ v0.8.x 修复：从“每 agent 常驻 conversation 复用”改为**每次派�
 Pi Durable 不改动以下红线：
 
 1. agent 间通信唯一介质 = Documents + 文件（黑板禁互聊）。
-2. G1—G6 人审不换成 agent 自决。
+2. 人工门禁人审不换成 agent 自决。
 3. 不热更代码（malleable 不用）。
 4. 冻结件不改写。
 
@@ -83,7 +83,7 @@ Pi Durable 不改动以下红线：
 
 ## 4. 实验结论
 
-见 `PLAN.md` §6 与 §9。核心结论：
+核心结论：
 
 - **选型正确**：崩溃恢复、幂等、Documents、compaction、usage 五个卖点已吃到实证红利。
 - **扩展层未深用**：child tasks、defineTool、extensions/hooks 当前使用较浅，后续逐步下沉编排纪律。

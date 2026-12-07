@@ -4,14 +4,14 @@
 
 ---
 
-## 1. `GateDecisions`：G1—G6 人审裁决状态
+## 1. `GateDecisions`：人工门禁人审裁决状态
 
 | 维度 | 说明 |
 |---|---|
 | **位置** | `docs/architecture/共享状态设计.md` §2.2；`src/review.mjs` / `src/gates.mjs` |
 | **现状** | 人审结果落在 `analysis/_gates/approved/*`、`反馈/S6.md`、D-xx 文件等多处；G4 返工后需人工保证 materialsVersion 对齐，没有统一状态机。 |
 | **Pi Durable 解法** | 定义 `GateDecisions` Document，`humanGate` 通过 `run.root.commit` 原子写入 `{status, materialsVersion, decisionText, decidedBy, decidedAt}`；以 Document 为源同步到文件目录。 |
-| **好在哪** | ① 原子写入避免“同材料版本重复批准”的竞态（目前靠文件首写生效 + 内存锁，跨进程不保险）；② G1—G6 状态可查询、可 rewind；③ 与 `RunLedger` 天然关联，便于追溯“谁、何时、基于哪个材料版本”批准。 |
+| **好在哪** | ① 原子写入避免“同材料版本重复批准”的竞态（目前靠文件首写生效 + 内存锁，跨进程不保险）；② 门禁状态可查询、可 rewind；③ 与 `RunLedger` 天然关联，便于追溯“谁、何时、基于哪个材料版本”批准。 |
 | **风险/问题** | ① 需改 `src/review.mjs` 的 `humanGate` 与 `revise` 回调，改动面较大；② 人工审改流程已稳定，迁移须保证 `--manual` 模式行为不变；③ 文件目录仍需保留，作为人读留痕与外部工具入口。 |
 
 ---

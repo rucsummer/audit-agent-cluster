@@ -1,6 +1,6 @@
 // audit-agent-cluster host：pi-durable 编排载体
 // 职责：段编排 = host 代码（child conversations + fanout），机器闸/恢复 = pi-durable 原生机制
-// 纪律：G1—G6 人审在段边界由人触发，host 不代替；agent 间禁互聊，通信唯一介质 = Documents + 文件
+// 纪律：人工门禁人审在段边界由人触发，host 不代替；agent 间禁互聊，通信唯一介质 = Documents + 文件
 import { mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve, sep } from "node:path";
@@ -36,9 +36,9 @@ import { ensureRulesBundle, verifyRulesBundle, rulesInjectionFor } from "./rules
  *  改署名/落点须改 registry 侧构造，改本表无效。
  *
  *  两类工具名单范围：
- *  - contact_supervisor（向上移交闸）：12 个正文含移交纪律的 agent——policy / business /
- *    plan / doc / synthesis / contract-analyst 六条 lane，加 scribe / verifier / qa / report /
- *    wp-writer / audit-scientist；复盘官正文无移交纪律，故不进名单。
+ *  - contact_supervisor（向上移交闸）：14 个 agent（15 现役 − 复盘官）——六条 lane＋scribe /
+ *    verifier / qa / report / wp-writer / audit-scientist＋unit/section 两 write-only 写手；
+ *    复盘官正文无移交纪律，故不进名单。
  *  - jupyter：仅 audit-scientist（唯一需要 Jupyter 内核的 agent；其余 agent 跑代码走 bash）。
  *  名单消费发生在 agentConfigFor：NATIVE_AUDIT_TOOLS[agentName]?.(run)。 */
 export const NATIVE_AUDIT_TOOLS = (() => {
@@ -389,7 +389,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
       stream: { timeoutMs: 300_000 },
       retry: { maxRetries: 3 },
       // 压缩策略上调（注意：pi-durable 只有 harness 级统一策略，无法按会话单独覆盖）。
-      // 取值对齐主力模型 qwen-max 档——13 个干活 agent 全部用 default/qwen-max（root 的 glm-4.6 只跑 host 任务）：
+      // 取值对齐主力模型 qwen-max 档——干活 agent 默认 default/qwen-max（root 的 glm-4.6 只跑 host 任务）：
       // 阻塞线 = 256k - 64k = 192k；后台压缩从 160k 起跑（显式设 backgroundTokens=32768，数值同框架默认）；
       // 最近 32k 原文保留。
       // 为什么 reserve 从旧值 16384 翻倍到 64000：旧值下摘要输出上限只有约 0.8×16384≈13k，长会话根本写不完
