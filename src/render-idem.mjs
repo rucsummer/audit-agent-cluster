@@ -1,4 +1,4 @@
-// N1 渲染幂等决策（2026-10-14 dh4-r1 事故防线）：spec sha 未变且 docx 已渲染 → 跳过重渲。
+// N1 渲染幂等决策（2026-10-14 历史轮事故防线）：spec sha 未变且 docx 已渲染 → 跳过重渲。
 // 独立成模块以便 selftest 直接驱动（run-s8 闸定义内调用）。
 import { existsSync, readFileSync } from "node:fs";
 

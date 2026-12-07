@@ -66,7 +66,7 @@ timeoutMs: 10800000
 
 ## Word 生成（spec JSON → tools/report_docx.py，版式克隆集团终版报告）
 
-- **版式不手写**：先产出 `报告_spec.json`（meta/sections/blocks 结构，见 `tools/report_docx.py` 头部 docstring 与样张 `p0_pilot_blind2/analysis/报告样张/报告_spec.json`），再跑 `python tools/report_docx.py <spec> -o <out.docx>`。渲染器在 `tools/templates/审计报告_模板.docx`（集团终版报告清空正文后的版式壳：A4 页边距、页眉页脚、Heading 样式、表格底纹）上填内容，版式契约全文见 playbook [`审计底稿与报告规格`](docs/sop/审计底稿与报告规格.md) §4.2「Word 版式契约」。
+- **版式不手写**：先产出 `报告_spec.json`（meta/sections/blocks 结构，见 `tools/report_docx.py` 头部 docstring 与样张 `<项目根>/analysis/报告样张/报告_spec.json`），再跑 `python tools/report_docx.py <spec> -o <out.docx>`。渲染器在 `tools/templates/审计报告_模板.docx`（集团终版报告清空正文后的版式壳：A4 页边距、页眉页脚、Heading 样式、表格底纹）上填内容，版式契约全文见 playbook [`审计底稿与报告规格`](docs/sop/审计底稿与报告规格.md) §4.2「Word 版式契约」。
 - 结构纪律：六要素章节 + 逐条问题 Heading 4 + 五段式（问题描述→事实与数据→定性依据→影响金额→管理建议，段首加粗引导词）；宽表（问题清单/底稿索引/归线对照）走 blocks table，窄列只放短状态短标签。
 
 ## 问题说明书纪律（Word 人读体，2026-11-06 用户拍板；体例见《输出物格式契约》⑥节与 v2 样例）

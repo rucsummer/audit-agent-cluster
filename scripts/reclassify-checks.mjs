@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = "p1_pilot_cluster6";
+const ROOT = process.env.AUDIT_PROJECT_ROOT ?? "";
 const ISSUES_DIR = join(ROOT, "issues");
 const OUT_DIR = join(ROOT, "analysis", "reclassify-20261120");
 
@@ -99,7 +99,7 @@ async function main() {
       // 只自动落「降档类」改判（证实→证伪/作废）；升档与信息缺失类交人工/流程
       if (!target) continue;
       if (row.oldConclusion === target) continue;
-      execFileSync("node", ["scripts/pi-ctl.mjs", "amend", "--run-dir", "p1_pilot_cluster6/runs/p6-v097c", "--project-root", ROOT, "--caller", "pi-main",
+      execFileSync("node", ["scripts/pi-ctl.mjs", "amend", "--run-dir", process.env.AUDIT_RUN_DIR ?? "", "--project-root", ROOT, "--caller", "pi-main",
         "--check-id", row.checkId, "--program", row.programId, "--to", target,
         "--reason", `AI 状态复核（2026-11-20 用户拍板 AI 判断）：${row.reason}`], { stdio: "pipe" });
       applied++;

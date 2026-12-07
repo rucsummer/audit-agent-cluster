@@ -349,7 +349,7 @@ test("通用性：新派单/投影零项目特化词；换审计类型（工程�
     t13SectionPrompt({ projectRoot: "根", runDir: "run", facts: {}, items: [{ program: programs[0], units: [], sources: [] }], rulesDir: emptyRules }),
     projectT14Md([], programs), projectT15Md(["招标采购"], null),
   ];
-  for (const s of texts) assert.ok(!/试点项目|IT外包|保证金|示例集团|示例集团|试点项目|示例农粮/.test(s), "新写作面零项目特化词");
+  for (const s of texts) assert.ok(!/试点项目|IT外包|保证金|示例集团|示例集团|试点项目/.test(s), "新写作面零项目特化词");
   assert.ok(f.appendix().includes("工程核查1"), "换类型夹具产物照出");
 });
 

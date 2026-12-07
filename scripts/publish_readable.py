@@ -96,7 +96,7 @@ def run(cmd, cwd=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("workspace", help="二号项目工作区（p1_pilot_cluster2）")
+    ap.add_argument("workspace", help="项目工作区根目录")
     ap.add_argument("--issues", default="analysis/issues-待审.json")
     args = ap.parse_args()
     ws = Path(args.workspace).resolve()

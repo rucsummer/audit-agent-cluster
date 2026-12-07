@@ -1,5 +1,5 @@
 // C02 S5 最终报告测试：调度组（假依赖）+ 严格拒收组 + 真实渲染组（真 py/docx，不可替代）。
-// 夹具 tests/_artifacts/cluster2-v3/c02/s5/（selftest 用 tmpdir，本套件用仓内隔离目录便于留痕）。
+// 夹具 tests/_artifacts/<运行产物>/c02/s5/（selftest 用 tmpdir，本套件用仓内隔离目录便于留痕）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

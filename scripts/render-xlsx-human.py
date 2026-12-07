@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""通用 xlsx 人读清洗渲染器（2026-11-29 人读化批＋底稿黑话扩范围，cluster2 侧）。
+"""通用 xlsx 人读清洗渲染器（2026-11-29 人读化批＋底稿黑话扩范围）。
 
 改代码重生成（非手改单份）：读已有交付件 xlsx → 净化 sheet 名与文字单元格的档案黑话/机器词 → 写出人读版。
-词表单源对齐 src/human-language.mjs（JS）与 audit-agents/tools/human_readable_check.py（只读对齐，不改该仓）。
+词表单源对齐 src/human-language.mjs（JS）与 tools/human_readable_check.py（同表对齐）。
 保真：只改文字单元格（data_type=='s'），公式/数值/日期/格式一律不动；sheet 名去黑话后重名自动加序消歧。
 
 模式：

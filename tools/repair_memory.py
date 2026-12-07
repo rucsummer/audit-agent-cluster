@@ -2,7 +2,7 @@
 """repair_memory.py — 跑批死亡时的"事故现场记录"自动生成（P1-③）。
 
 为什么要有它（实测痛点，不是设想）：
-  blind5 一天里死过 8+ 次（VPN 断档、超时被杀、启动崩）。每次复活都要人工翻四五个地方
+  历史轮一天里死过 8+ 次（VPN 断档、超时被杀、启动崩）。每次复活都要人工翻四五个地方
   拼现场：pi_runs 回执、jobs/state.json 的 unknown、_heartbeat 最后跳动时间、_watchdog.log、
   git 脏件、该产出却没产出的件。手工拼一次十几分钟，且拼错就会误判"能续跑"，
   在副作用范围未知的现场上重跑 = 双开/脏写（p9_journal_smoke 静默死事故的同型风险）。
@@ -16,9 +16,9 @@
      此处只做"关键产出件在不在"的快照，避免两套口径打架）。
 
 用法：
-  python tools/repair_memory.py p0_pilot_blind5 --run-id blind5-run23
-  python tools/repair_memory.py p0_pilot_blind5 --dry-run     # 只打印，不落盘（活体项目先用这个）
-  python tools/repair_memory.py p0_pilot_blind5 --latest 3    # 不回指定 run，取最近 3 条回执
+  python tools/repair_memory.py p0_<项目> --run-id <run-id>
+  python tools/repair_memory.py p0_<项目> --dry-run     # 只打印，不落盘（活体项目先用这个）
+  python tools/repair_memory.py p0_<项目> --latest 3    # 不回指定 run，取最近 3 条回执
 
 外部研究对齐：AgentTether（arXiv 2607.06273）的 repair memory + 图导诊断，
 在 τ-bench 上修复 69.11% 失败任务，对比盲目重试 +26.02pp——差别不在"重试"，
@@ -63,7 +63,7 @@ def now() -> str:
 def receipt_dirs(project: Path, extra: list[str] | None = None) -> list[Path]:
     """回执可能在两处：项目目录下，或跑批 cwd（仓库根/worktree 根）下。
 
-    实测：blind5 活体的 22 份回执全在 worktree 根的 pi_runs/，项目目录里一份都没有——
+    实测：历史活体的 22 份回执全在 worktree 根的 pi_runs/，项目目录里一份都没有——
     只扫项目目录就会得出"未找到回执"的假结论，进而误判死因。故与 run_watchdog.scan_death_receipts
     同款双侧扫描，并允许 --extra-dirs 补目录。"""
     cands = [project / "pi_runs", project.parent / "pi_runs", Path.cwd() / "pi_runs"]
@@ -348,7 +348,7 @@ def render_md(project: Path, run_id: str, receipt: dict | None, gaps: list[str],
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="跑批死亡现场自动取证 → analysis/_repair/<run_id>.md（只读现场件）")
-    ap.add_argument("project", help="审计项目目录（如 p0_pilot_blind5）")
+    ap.add_argument("project", help="审计项目目录（如 p0_<项目>）")
     ap.add_argument("--run-id", default=None, help="要取证的 run_id（不给则用 --latest 的最近一条）")
     ap.add_argument("--latest", type=int, default=1, help="不带 --run-id 时取最近 N 条回执里最新那条（默认 1）")
     ap.add_argument("--out", default=None, help="输出目录（默认 <project>/analysis/_repair）")

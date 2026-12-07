@@ -702,7 +702,7 @@ finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
 print('\n===== T6  真实信科 notebook + 改造前旧格式日志（不得崩、不得假通过）=====')
-W = os.path.expanduser(r'~/workspace/audit_jobs/20260910-信科资金核对-链路验收')
+W = os.path.expanduser(r'~/workspace/audit_jobs/<示例作业目录>')
 nb_path = os.path.join(W, 'audit_notebook.ipynb')
 j_path = os.path.join(W, 'guard_journal.log')
 if os.path.exists(nb_path) and os.path.exists(j_path):

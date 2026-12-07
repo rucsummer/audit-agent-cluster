@@ -55,7 +55,7 @@ try:
 except ImportError:  # pragma: no cover
     openpyxl = None
 
-# "<sheet名> sheet <描述>" —— blind5/试点项目 实测的统一写法
+# "<sheet名> sheet <描述>" —— 历史轮实测的统一写法
 SHEET_REF_RE = re.compile(r'([A-Za-z0-9_\-\u4e00-\u9fff]{2,48})\s+sheet')
 # 项目内路径样 token（正斜杠或反斜杠起头都认）
 PATH_TOKEN_RE = re.compile(
@@ -117,7 +117,7 @@ def norm_token(tok: str) -> tuple[str, str]:
 def expand_token(raw: str) -> list[str]:
     """把报告里的简写路径展开成可逐个核的真路径。
 
-    实测三种简写（blind5 的 21 份 lane 报告里占引用写法的大头）：
+    实测三种简写（历史轮 21 份 lane 报告里占引用写法的大头）：
       ① 花括号展开：project_profile/{project_brief,open_questions,glossary}.md → 3 条
       ② 全角＋并列：analysis/程序补跑队列_S1.md＋analysis/程序覆盖率_S1.xlsx → 2 条
       ③ 尾随书名号/引号：analysis/程序覆盖率_S1.xlsx」 → 去掉尾符
@@ -165,7 +165,7 @@ def plus_shorthand(project: Path, tok: str) -> list[str] | None:
     """识别 data/journal_2023+2024.parquet 这类 A+B 并列简写。
 
     拆开后每个文件都真实存在 → 返回文件名列表；否则 None。
-    实测：blind5 的 S1-F2.md 就这么写，两个单文件都在——属引用写法不规范（读者按字面找不到），
+    实测：历史轮的 S1-F2.md 就这么写，两个单文件都在——属引用写法不规范（读者按字面找不到），
     不是断链，故降 low 并给出实际文件名，而不是报 mid 让人白查一遍。"""
     p = Path(tok)
     if "+" not in p.stem:
@@ -593,7 +593,7 @@ def write_reports(project: Path, findings: list[dict], stats: dict, out_dir: Pat
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="静默灰错检测（只读，出可疑清单）")
-    ap.add_argument("project", help="项目目录（如 p0_pilot_blind5）")
+    ap.add_argument("project", help="项目目录（如 p0_<项目>）")
     ap.add_argument("--md-glob", default="analysis/lane-reports/*.md", help="报告类 md 的相对 glob")
     ap.add_argument("--xlsx-glob", default="analysis/S7/*.xlsx", help="底稿 xlsx 的相对 glob")
     ap.add_argument("--strict", action="store_true", help="有 high 项时退出码 1（默认 0，只出清单）")

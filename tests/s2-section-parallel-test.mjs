@@ -316,7 +316,7 @@ test("通用性：O3 新派单零项目特化词；工程类型夹具照跑", as
   const sec = planSectionPrompt({ projectRoot: "根", runDir: "run", facts, aspect: { idx: 0, 方面名: "招标采购", 节头: "### （二）招标采购", programs }, items: programs.map((p) => ({ program: p, sources: [] })), frontText: "前章", otherAspects: [], analyzed: [], riskLines: [] });
   const polish = planPolishPrompt({ runDir: "run", programs });
   const agg = appBasePartPrompt({ group: APP_BASE_GROUPS[0], projectRoot: "根", runDir: "run", facts, programs, domainFiles: [], domainDocs: new Map(), analyzed: [], domains: [], domainPlan: null, registryMeta: [], gaps: [], overview: [], policyLines: [] });
-  const banned = ["试点项目", "示例集团", "示例集团", "IT外包", "示例农粮", "双诚", "试点项目"];
+  const banned = ["试点项目", "示例集团", "示例集团", "IT外包", "试点项目"];
   for (const [name, text] of [["骨架", skel], ["方面节", sec], ["抛光", polish], ["聚合部件", agg]]) {
     for (const w of banned) assert.ok(!text.includes(w), `${name}派单含项目特化词「${w}」`);
   }

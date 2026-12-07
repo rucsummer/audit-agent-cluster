@@ -264,7 +264,7 @@ node scripts/cluster.mjs --run-dir runs/dh7（单进程，Harness.open SQLite）
 
 - pi-durable README：`node_modules/@earendil-works/pi-durable/README.md`
 - pi-ai constrained sampling：`node_modules/@earendil-works/pi-ai/dist/api/constrained-sampling.d.ts`
-- p6 停线谱系：`p1_pilot_cluster6/runs/p6-v097c/处置记录.md`（待收口后整理）
+- p6 停线谱系：`<项目根>/runs/<run>/处置记录.md`（待收口后整理）
 - 现行架构映射：`docs/architecture/pi-durable-映射.md`（v0.8.x 基线，本方案为其 v2.0 演进）
 - 外网对标：OpenAI/Anthropic Structured Outputs、Salesforce Agentic Reliability、agents-fleet Coordinator Resilience
 

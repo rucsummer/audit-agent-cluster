@@ -106,7 +106,7 @@
 
 1. **文件契约不能删**：人审、外部机检、外部工具链都依赖文件，Pi Durable 只能作为“源”，文件作为“导出”。
 2. **Document 体积与 compaction**：事实/事件量大时，需关注 pi-durable 的 compaction 策略和查询性能；必要时按项目/阶段拆 Document。
-3. **跨版本迁移**：已有项目（如 p1_pilot_cluster4）的 `hypothesis_ledger.jsonl` 是 legacy 格式，迁移到新 Document 时需要 import 脚本（本次已实现 `importLedgerFromFile`）。
+3. **跨版本迁移**：已有项目（如 <项目根>）的 `hypothesis_ledger.jsonl` 是 legacy 格式，迁移到新 Document 时需要 import 脚本（本次已实现 `importLedgerFromFile`）。
 4. **agent 提示词同步**：每引入一个新 Document，相关 agent 的“第一件事”和收尾动作都要更新，否则 agent 仍会走老文件路径。
 
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 规则层轻量门禁（规则层/ 各册）＋程序清单 rule_id 覆盖校验（G1 前自检）。
-# 本工具即 规则层/_schema.md 与 cluster2 src/rule-ids.mjs 注释所称的 domain_rules_lint.py
-# （该文件名从未落地，属悬空引用；两处文档引用改指本工具由父会话另行协调，不在本工具修复豁免面内）。
+# 本工具即 规则层/_schema.md 与 src/rule-ids.mjs 注释所称的 domain_rules_lint.py
+# （该文件名从未落地，属历史悬空引用；两处文档引用改指本工具由父会话另行协调，不在本工具修复豁免面内）。
 # 用法：
 #   python tools/规则层_lint.py                 # lint 仓库内各册，exit 0=全过（裸跑行为与旧版逐字一致）
 #   python tools/规则层_lint.py <dir>           # lint 指定目录（测试反例用）
@@ -111,7 +111,7 @@ def _clip(value, limit):
 
 
 def rule_id_set(books):
-    """规则层真实编号集（覆盖校验的唯一依据；与 cluster2 rule-ids.mjs 同一编号口径）。"""
+    """规则层真实编号集（覆盖校验的唯一依据；与 src/rule-ids.mjs 同一编号口径）。"""
     return {_s(rule.get("编号")) for rules in books.values() for rule in rules
             if isinstance(rule, dict) and _s(rule.get("编号"))}
 

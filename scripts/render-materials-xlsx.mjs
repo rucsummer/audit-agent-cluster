@@ -1,6 +1,6 @@
 // 资料清单 Excel 渲染器（v0.8.25 P2 补 flow-v2；用户裁定：资料清单是给人的交付物，必须是 Excel，
 // 且与实际资料主清单严格一致——一致性靠"派生"保证：本文件是 资料清单/主清单.json → xlsx 的唯一通道，禁手工维护）。
-// 选型说明（先探后定）：外部工具链 audit-agents/tools 无纯 xlsx 写出脚本（build_asset_inventory.py
+// 选型说明（先探后定）：外部工具链无纯 xlsx 写出脚本（build_asset_inventory.py
 // 是专用 jsonl→xlsx，带禁重复开卷契约，不可复用）；本仓 scripts/xlsx_write.py 单次只写单 sheet 且
 // 与 flow-v1 的 src/deliverables.mjs 共用（不可改），两次调用会互相覆盖，凑不出双 sheet。
 // 故 node 直生成最小 xlsx（stored ZIP + inlineStr，Excel/WPS/openpyxl 均可开），回读校验走
@@ -24,7 +24,7 @@ const OUT_REL = join("deliverables", "资料清单.xlsx");
 // ── 视图 → 行（列集即派生契约，改列在这里改；两个 sheet 都只能从 registry 视图取值）──
 // 列规格对齐《输出物格式契约》§②（2026-11-03）：外发=序号|资料名称|类型|期间/口径|用途说明|期望提供形式|到位状态；
 // 内部=契约九列（到位状态/摘要/已分析/关联程序疑点/备注）+ 机读尾列（itemId/已读时间/已分析时间/切片数/版本）。
-// 旧册条目缺 类型/期间 字段时渲染空串（双 schema 兼容，cluster4 红线不动）。
+// 旧册条目缺 类型/期间 字段时渲染空串（双 schema 兼容，历史红线不动）。
 // 契约 §② 九列单版（2026-11-08 用户裁定：正常一份就够，能一份不拆）：
 // 序号｜资料名称(原始文件)｜类型｜期间/口径｜到位状态｜摘要(每份必开卷必写)｜已分析｜关联程序/疑点｜备注 + itemId 机读尾列。
 // 契约十列单源在 src/materials-human-view.mjs（LIST_HEADERS）；机器附录沿用同一列集的全量原始投影。

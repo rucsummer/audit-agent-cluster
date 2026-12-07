@@ -7,7 +7,7 @@
   执行有没有留下证据、判了异常的有没有真挂上台账编号。程序覆盖率 100% 也可能义务闭环 0%
   （跑的程序与义务无关），反之义务行写着"已核查-无异常"却拿不出一件证据——
   后者就是最危险的静默灰错：措辞已经收了口，凭据不存在。
-  blind5 现状实测：obligation.jsonl 尚未产出（S2 阶段），programs.json 5 条，
+  历史轮现状实测：obligation.jsonl 尚未产出（S2 阶段），programs.json 5 条，
   而 程序执行登记表.jsonl 的 id 是 F-重复付款／G-红冲重建 这一套，与 G1 清单 id
   （管理架构及权责设置-1）根本不同名——三方三套命名空间，机械对不上。
   这类"对不上"本身就是必须报出来的事实，不是靠猜匹配糊过去。
@@ -23,7 +23,7 @@
 红线：只出对账结果与缺口清单。不定性、不判合规、不改 obligation.jsonl／issues.json／登记表。
 
 用法：
-  python tools/obligation_coverage.py p0_pilot_blind5 --dry-run
+  python tools/obligation_coverage.py p0_<项目> --dry-run
   python tools/obligation_coverage.py <project> --programs programs.json \
        --register 程序执行登记表.jsonl --evidence-dirs analysis verification
 """
@@ -122,7 +122,7 @@ def program_side(project: Path, programs_path: Path, register_path: Path | None,
 
 
 def namespace_mismatch(pmap: dict, executed: dict) -> list[str]:
-    """登记表 id 与 G1 清单 id 不同名时如实报出（blind5 实测就是这种）。"""
+    """登记表 id 与 G1 清单 id 不同名时如实报出（历史轮实测就是这种）。"""
     if not executed or not pmap:
         return []
     pids = {k.casefold() for k in pmap}

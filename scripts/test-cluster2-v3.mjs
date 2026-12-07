@@ -2,7 +2,7 @@
 // 按各测试原有运行方式 spawn 子进程（node / node --test / npm test），
 // 逐套件落日志，缺文件或空测试集退出非零。
 // 若存在 analysis/implementation-v3/C00/baseline.json，按基线区分「已有失败/新回归/环境缺失」。
-// 用法：node scripts/test-cluster2-v3.mjs [--json <输出路径>] [--only <逗号分隔名>]
+// 用法：node scripts/test-cluster2-v3.mjs（文件名历史遗留，与项目代号无关） [--json <输出路径>] [--only <逗号分隔名>]
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -62,7 +62,7 @@ const MANIFEST = [
   { name: "flow2-e2e-v3", mode: "tap", file: "tests/flow2-e2e-v3.test.mjs", origin: "C11" },
   { name: "flow2-fault-matrix-v3", mode: "tap", file: "tests/flow2-fault-matrix-v3.test.mjs", origin: "C11" },
   // ── 合并落地（merge 方案 §7/§8）：合并语义 + 受控 amend 接合 + 主仓既有 amend 回归 ──
-  { name: "merge-cluster2-semantics", mode: "tap", file: "tests/merge-cluster2-semantics.test.mjs", origin: "MERGE" },
+  { name: "merge-pilot-semantics", mode: "tap", file: "tests/merge-pilot-semantics.test.mjs", origin: "MERGE" },
   { name: "merge-check-amend", mode: "tap", file: "tests/merge-check-amend.test.mjs", origin: "MERGE" },
   { name: "pi-ctl-amend", mode: "plain", file: "tests/pi-ctl-amend-test.mjs", origin: "MERGE" },
   // ── 真实验收 dh-v3 实案修复回归 ──
@@ -141,7 +141,7 @@ mkdirSync(LOGDIR, { recursive: true });
 const baseline = loadBaselineStatuses();
 const entries = MANIFEST.filter((e) => !args.only || args.only.has(e.name));
 if (entries.length === 0) {
-  console.error("[test-cluster2-v3] 空测试集：--only 过滤后无匹配项");
+  console.error("[test-pilot-v3] 空测试集：--only 过滤后无匹配项");
   process.exit(2);
 }
 
@@ -181,7 +181,7 @@ for (const e of entries) {
   console.log(`[${status.toUpperCase().padEnd(7)}] ${e.name} (${e.origin}) exit=${exitCode ?? "-"} ${classification ?? ""} ${note}`);
 }
 
-const out = { tool: "test-cluster2-v3", repo, generatedAt: new Date().toISOString(), totals: { pass: results.filter(r => r.status === "pass").length, fail: results.filter(r => r.status === "fail").length, missing: results.filter(r => r.status === "missing").length }, baselineLoaded: !!baseline, results };
+const out = { tool: "test-pilot-v3", repo, generatedAt: new Date().toISOString(), totals: { pass: results.filter(r => r.status === "pass").length, fail: results.filter(r => r.status === "fail").length, missing: results.filter(r => r.status === "missing").length }, baselineLoaded: !!baseline, results };
 const jsonPath = args.json ?? path.join(LOGDIR, "latest.json");
 mkdirSync(path.dirname(jsonPath), { recursive: true });
 writeFileSync(jsonPath, JSON.stringify(out, null, 2), "utf8");

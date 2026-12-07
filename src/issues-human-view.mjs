@@ -1,4 +1,4 @@
-// 问题清单人读投影＋出口闸（2026-11-29 人读化批，cluster2 侧渲染；audit-agents issue_render 属共享仓只读不改）。
+// 问题清单人读投影＋出口闸（2026-11-29 人读化批；渲染器与 tools/issue_render.py 同属本仓）。
 // 单一规则源：渲染器 scripts/render-issues-human.mjs 与测试都从本模块取投影/闸规则，禁另造旁路。
 // 权威纪律：docs/sop/交付物写作规范.md（说完整/括号纪律/人机分开/编号退附录）；语言净化单源 src/human-language.mjs。
 // 边界：只做显示层投影与净化——问题片段（issues/frag-*.json 或运行账 issue-packages）机器语义一字不动；

@@ -222,7 +222,7 @@ test("产物判定：租约登记的项目根是相对路径（旧账形态）�
   const root = mkTmp();
   mkdirSync(join(root, "deliverables"), { recursive: true });
   writeFileSync(join(root, "deliverables", "programs.json"), '{"programs":[]}');
-  const relRoot = relative(process.cwd(), root); // 旧运行租约里登记的就是这种相对根（历史回放实见：p1_pilot_cluster4）
+  const relRoot = relative(process.cwd(), root); // 旧运行租约里登记的就是这种相对根（历史回放实见：p1_<项目>）
   const spec = { jobId: "rel:a", agent: "plan-writer", input: "写文件。", outputClaim: "deliverables/programs.json" };
   assert.equal(verifyCompletion({ spec, text: "", projectRoot: relRoot }).ok, true);
   const noFile = verifyCompletion({ spec: { ...spec, outputClaim: "deliverables/units.json" }, text: "", projectRoot: relRoot });

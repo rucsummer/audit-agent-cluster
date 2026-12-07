@@ -24,7 +24,7 @@ import { authorizeFinalPath } from "./final-path-policy.mjs"; // C04：参数检
 import { spawnPyCapture } from "./py-spawn.mjs";
 
 // 工作区绑定（评审 N1）：verifier_gate 一律由 makeVerifierGateTool(run) 按 run.cwd 绑定——
-// 旧实现缺省硬编码到 p1_pilot_cluster2 且全仓无人设 AUDIT_WS，不传 cwd 就会闸到旧项目；
+// 旧实现缺省硬编码到历史项目目录且全仓无人设 AUDIT_WS，不传 cwd 就会闸到旧项目；
 // 不再保留任何固定项目缺省，无绑定且无显式 AUDIT_WS 时 fail-closed。
 
 // spawn 本体走 py-spawn.mjs 共享件；缺省参数口径即本函数语义

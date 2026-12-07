@@ -148,10 +148,10 @@ const STRUCTURE_NODES_CAP = 300; // 结构索引节点返回上限（超限截�
 const STRUCTURE_TOC_CAP = 60; // 印刷目录条目返回上限（同上）
 const ITEM_ID_RE = /^m-(\d{1,5})$/i;
 const EXTRACTED_LAYER_RE = /^extracted\/([^/]+)\/(l1_text|l2_struct|spans|structure)\/(.+)$/;
-// runner 层优先布局（audit-agents pipeline/runner.py 实落）：extracted/l1_text/<子路径>/<名>.md、
+// runner 层优先布局（pipeline/runner.py 实落）：extracted/l1_text/<子路径>/<名>.md、
 // extracted/l2_struct/<子路径>/<名>.json；spans sidecar＝l2_struct/<子路径>/<名>.spans.json（_spans_path）。
 // P0-B 路径统一（2026-11-28）：两种布局都认，spans 双约定兼容——域优先 spans/<名>.json（旧约定）
-// 与 l2_struct/<名>.spans.json（runner 实落）；不改 runner（audit-agents 只读红线）。
+// 与 l2_struct/<名>.spans.json（runner 实落）；不改 runner。
 // P1-b 结构索引 sidecar（2026-11-28 接线）：runner 落 layer-first extracted/structure/<子路径>/<原件名>.json
 // （pipeline/runner.py _structure_path，与 l1/l2 同构 additive）；域优先 extracted/<域>/structure/<名>.json 同认。
 // 内容＝通用标题树（文本/层级/页范围/字符区间/置信度）＋印刷目录（toc），只作导航，关键处仍影像定值。

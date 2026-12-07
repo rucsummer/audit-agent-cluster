@@ -2,7 +2,7 @@
 
 依据：docs/sop/集群改进方案_v2r2_方法驱动与事实层.md §2（D7 方法库驱动发现）。
 
-    背景：blind5 实测发现能力天花板是方法面窄——机器可跑面 = 事项库锚点 ∩ 数据可得，
+    背景：历史轮实测发现能力天花板是方法面窄——机器可跑面 = 事项库锚点 ∩ 数据可得，
     没有"审计方法"这个规格层，plan-writer 只能从事项库锚点反推程序，覆盖不到
     结构分析/比率分析/预算差异/穿行测试/非常规交易筛查这些"没有数据锚点但应该跑"的方法。
     方法库把 方法 → 数据需求 → 执行体 → 输出形态 显式化后，plan-writer 可反推
@@ -311,7 +311,7 @@ def check_programs(programs: Any, methods: list[dict[str, Any]], rep: Report) ->
         pid = _s(entry.get("id"))
         explicit = _s(entry.get("method_id")) or _s(entry.get("methodId"))
         if explicit:
-            # 显式 method_id 编造 → 不得靠程序字母模糊兜底（blind5 教训：命名空间错配禁糊过去）
+            # 显式 method_id 编造 → 不得靠程序字母模糊兜底（历史轮教训：命名空间错配禁糊过去）
             matched = explicit if explicit in declared_ids else ""
             if not matched:
                 rep.fail(pid or "<无id>", "P2",

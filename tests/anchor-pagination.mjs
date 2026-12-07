@@ -1,6 +1,6 @@
 // findAnchor 分页回归 selftest（事故 dh4-r1-s8_20261014 配套件）
 // 阈值型 bug：锚任务 ≤100 时幂等续跑正常（单页），破 100 后旧实现只查第一页即退出、
-// 重跑为同 rid 新建会话与提交（存储铁证见 eval/事故_dh4-r1-s8_20261014.md）。
+// 重跑为同 rid 新建会话与提交（存储铁证见 eval/事故_历史轮锚文件）。
 // 本件：向临时 runDir 写入 105 个 cluster2.dispatch 锚，取末位/首位/未知 rid 三案必验。
 // 只写 os.tmpdir，不动任何盲测运行目录；不开模型（零网络）。
 import { mkdtempSync, rmSync } from "node:fs";
@@ -26,7 +26,9 @@ const TestAnchor = defineTask({
 
 const t = mkdtempSync(join(tmpdir(), "anchor-page-"));
 const runDir = join(t, "runs/x"), cwd = join(t, "proj");
-const run = await openRun(runDir, { cwd });
+// models.json 在本仓不入库（config/*.example.json 是模板）；selftest 零模型，传 faux 跳过 provider 装配
+const fauxModels = { streamSimple: () => { throw new Error("selftest 无模型"); } };
+const run = await openRun(runDir, { cwd, models: fauxModels, mcp: false });
 
 const N = 105; // >100：旧实现第一页（limit 100）即退，必漏
 await run.root.commit(async (tx) => {

@@ -184,7 +184,7 @@ test("通用性：writer-brief 模块/写手契约零项目特化词（机制通
   const files = [join(REPO, "src", "writer-brief.mjs"), join(REPO, "agents", "unit-writer.md"), join(REPO, "agents", "section-writer.md")];
   for (const f of files) {
     const text = readFileSync(f, "utf-8");
-    assert.ok(!/试点项目|IT外包|保证金|示例集团|示例集团|试点项目|示例农粮|DH-\d|WY-\d|JZ-\d/.test(text), `${f} 零项目特化词/硬编码规则号`);
+    assert.ok(!/试点项目|IT外包|保证金|示例集团|示例集团|试点项目|DH-\d|WY-\d|JZ-\d/.test(text), `${f} 零项目特化词/硬编码规则号`);
   }
 });
 

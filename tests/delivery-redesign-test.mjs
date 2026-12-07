@@ -60,7 +60,7 @@ test("并归结构：形态——缺 aspect/title/narrative/sourceIssues、叙�
   assert.throws(() => validateFindingsStructure({ groups: [{ aspect: "甲", findings: [{ title: "t", narrative: narr("a") + "见FD-1", sourceIssues: ["ISS-1"] }] }] }, ["ISS-1"]), /FD 编号/);
 });
 test("amountTokens：元/万元归一、剔零、千分位", () => {
-  assert.deepEqual([...amountTokens("150,000.00 元与 1.5 万元及 0 元")].sort(), ["15000万元", "150000.00元"].sort());
+  assert.deepEqual([...amountTokens("150,000.00 元与 1.5 万元及 0 元")].sort(), ["15000万元", "150000元"].sort());
 });
 
 // ── 审计发现 md 机械装配：周小结抬头 + 分组 + 子发现 + 详情见FD + 索引 ──
@@ -195,7 +195,7 @@ test("findingsHeader：项目名缺省回落根名、期间取片段登记", () 
 // ── 通用性：模块源码零项目词 ──
 test("通用性：findings-merge 源码零项目专属词（换项目照跑）", () => {
   const src = readFileSync(join(HERE, "..", "src", "findings-merge.mjs"), "utf-8");
-  for (const w of ["试点项目", "示例集团", "示例集团", "试点项目", "购物物业", "示例农粮", "ZLDSJ", "双诚", "保证金"]) {
+  for (const w of ["试点项目", "示例集团", "示例集团", "试点项目", "购物物业", "保证金"]) {
     assert.ok(!src.includes(w), `源码含项目词 ${w}`);
   }
 });

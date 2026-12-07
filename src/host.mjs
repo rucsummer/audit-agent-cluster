@@ -352,7 +352,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
   const gr = makeGuardrails({ runDir }); // 护栏扩展（2026-11-13）：工具响应超限落盘/重复动作检测/预算分账遥测/回执强契约——pi-durable 钩子承载，全岗会话生效
   registry.install(gr.guardrails);
   registry.install(makeAuditTools({ cwd: resolve(cwd) }));  // 审计工具原生包装（replay:safe，schema/结构化输出/usage 落点；verifier_gate 按本轮项目根绑定工作区，评审 N1）
-  // durable 派发任务（cluster2.program）：S3 程序执行单元——dispatch/poll/retry 三相、sleepUntil 持久等待、
+  // durable 派发任务（cluster.program）：S3 程序执行单元——dispatch/poll/retry 三相、sleepUntil 持久等待、
   // 看门狗状态进 checkpoint。闭包经 runRef 取 run（registry 装配早于 run 对象就位，相位执行时 run 已齐）。
   const runRef = { current: null };
   const programTask = makeProgramTask(runRef);

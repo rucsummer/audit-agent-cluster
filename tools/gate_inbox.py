@@ -29,8 +29,8 @@
 
 退出码：0=正常（含空收件箱「无待裁项」与仅 warning）；2=用法错误。
 用法：
-  python tools/gate_inbox.py --projects "p0_pilot_blind5,p1_pilot_blind2"
-  python tools/gate_inbox.py --projects "p0_*_blind*" --out 收件箱.md --json inbox.json
+  python tools/gate_inbox.py --projects "p0_<项目1>,p1_<项目2>"
+  python tools/gate_inbox.py --projects "p0_*"  # 通配多项目 --out 收件箱.md --json inbox.json
   --projects 逗号分隔，每项可含 glob 通配（* ? []）；--out 缺省 cwd 下 待裁收件箱.md；
   --json 机读 JSON 另输出（不带路径打 stdout，带路径写文件）。
 """

@@ -73,7 +73,7 @@ function parseReceiptObjects(text) {
 }
 
 // H2（评审）：回执 schema 前置闸——verifier/qa 每组回执文本必须含可解析的结尾 JSON 且
-// checked/unchecked 为数组（LLM 服从性前置为签发闸；dh4-r1 实案：verifier 写 deliverable 字段
+// checked/unchecked 为数组（LLM 服从性前置为签发闸；历史轮实案：verifier 写 deliverable 字段
 // 缺 checked/unchecked → 覆盖机检 badFormat 误停线，根因拖到事后日志才发现）。
 // receiptTexts: 回执文本数组（每组一条）。返回违规组索引数组（空数组 = 全合规）。
 export function assertReceiptSchema(receiptTexts) {
@@ -91,7 +91,7 @@ export function assertReceiptSchema(receiptTexts) {
 export function assertCoverage(receiptText, objectList, opts = {}) {
   const norm = (x) => String(x).trim().replace(/\.[a-z0-9]+$/i, "");
   const base = (x) => norm(x).split("/").pop();
-  // opts.extraTexts = 回落回执源（如 qa/s8-exit.check.md）：实案 dh4-r1l 中 qa 把结尾回执 JSON 只写进
+  // opts.extraTexts = 回落回执源（如 qa/s8-exit.check.md）：实案 历史轮中 qa 把结尾回执 JSON 只写进
   // 检查表文件、答复正文里没有，机检只读 answerText 即判 badFormat + 全量漏列而误停线。
   // 回落不放宽口径：正文与文件任一含可解析回执即可，两处都没有仍 fail-closed。
   const texts = [...(Array.isArray(receiptText) ? receiptText : [receiptText]), ...(opts.extraTexts ?? [])];

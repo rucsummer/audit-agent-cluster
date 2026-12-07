@@ -17,13 +17,13 @@
 
 2026-09-27 修订（docs/sop/设计_制度检索底座_P2.md §3，P2a-①）：
   1. 修复越界崩溃：仓库外路径原先硬做 p.relative_to(ROOT) 抛 ValueError，导致 --dirs
-     指向 Obsidian 制度库时工具直接崩（blind4 因此自研 kb_search_lib.py 替代）。现按
+     指向 Obsidian 制度库时工具直接崩（历史因此自研 kb_search_lib.py 替代）。现按
      "仓库内→相对路径 / 仓库外→绝对路径"降级，不再崩。
   2. 新增 --corpus：目录来自 tools/policy_corpora.json 注册表，不再让每个项目把语料路径
-     硬编码进自己的脚本（blind2/blind3/blind4 各造一个检索器的教训）。
+     硬编码进自己的脚本（历史各轮各造一个检索器的教训）。
   3. 新增 --exclude：跳过暂存区/试验区（未复核的机器转录、试验脚本不是权威原件）。
   4. 零命中加"母体行"：说明本次实扫多少篇、母体是否登记、能否推定"制度无规定"。
-     **向后兼容**：不带 --corpus 且找不到索引时，输出与修订前逐字一致（blind4
+     **向后兼容**：不带 --corpus 且找不到索引时，输出与修订前逐字一致（历史
      stage2b_analyze.py 的既有留痕 kb/kb_0..6.txt 必须可复现）。
 """
 from __future__ import annotations

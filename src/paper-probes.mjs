@@ -32,7 +32,7 @@ export async function defaultPaperProbes(projectRoot, absPaper) {
   }
 
   // A2 灰错探针 scoped 本件（2026-11-10 修，p5-t1 移交 #18/#36 实案）：gray_check.py 首位实参按
-  // 设计收项目目录（外部工具链仓 audit-agents 只读调用不改它），曾误传单件底稿路径→恒 exit 2，
+  // 设计收项目目录（外部工具链 tools/ 只读调用不改它），曾误传单件底稿路径→恒 exit 2，
   // 10 条 INVALID-GRAY 全是用法错误判。且该工具 C 面（单件 xlsx）最高只出 mid、--strict 只对
   // high 生效即 exit 恒 0，退出码表达不了"本件有灰错"——改为解析 --json 清单按 scope 过滤本件，
   // mid 及以上判缺陷；exit 2/非 0 一律视为工具故障 fail-open，不再登记缺陷（与探针总语义一致）。

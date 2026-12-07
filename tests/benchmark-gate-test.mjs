@@ -49,9 +49,9 @@ test("答案前置：既有 units 夹具口径（逐笔勾稽一致／审批链�
   }
 });
 
-test("答案前置：占比结果与多计金额同样拦（占结算总额 5.40%、多计 17,510.00 元）", () => {
-  assert.ok(answerFirstHits("占结算总额 5.40%", "验收口径").some((h) => h.kind === "占比结果"));
-  assert.ok(answerFirstHits("多计 17,510.00 元可复算", "验收口径").some((h) => /17,510\.00/.test(h.match)));
+test("答案前置：占比结果与多计金额同样拦（占结算总额 5.00%、多计 150,000.00 元）", () => {
+  assert.ok(answerFirstHits("占结算总额 5.00%", "验收口径").some((h) => h.kind === "占比结果"));
+  assert.ok(answerFirstHits("多计 150,000.00 元可复算", "验收口径").some((h) => /150,000\.00/.test(h.match)));
 });
 
 test("答案前置：单元级扫描给出可执行的退件语（点出字段与判据）", () => {
@@ -172,7 +172,7 @@ test("基准闸 DH-07：折算类缺 denominator → REFUSE", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", { ...baseCheck, benchmark: noDen });
   assert.equal(r.ok, false);
   assert.match(r.reason, /缺 benchmark\.denominator 折算分母/);
-  assert.match(r.reason, /17,510\.00 元 vs 招标 22 天分母 178,310\.00 元/);
+  assert.match(r.reason, /150,000 元 vs 招标 22 天分母 160,000 元/);
 });
 
 test("基准闸 DH-07：折算分母出处只给制度 → REFUSE（折算基数是合同条款事项）", () => {
@@ -216,24 +216,24 @@ test("基准闸：finding 的差异论断同样接线（合理性存疑也不能
 // ── 判据 A：claim-evidence grounding（多计论断挂证据） ──────────────────────
 
 test("金额归一：千分位／万元／尾零归同一 token", () => {
-  assert.deepEqual([...amountTokens("多计 17,510.00 元")], ["17510"]);
-  assert.deepEqual([...amountTokens("多计 17510 元")], ["17510"]);
-  assert.deepEqual([...amountTokens("多计 1.751 万元")], ["17510"]);
+  assert.deepEqual([...amountTokens("多计 150,000.00 元")], ["150000"]);
+  assert.deepEqual([...amountTokens("多计 150000 元")], ["150000"]);
+  assert.deepEqual([...amountTokens("多计 15 万元")], ["150000"]);
   assert.deepEqual([...amountTokens("净差 +0.67 月")], [], "无金额单位的数字不作金额论断");
-  assert.deepEqual([...amountTokens("178,310.00 元与 17,510.00 元两口径")].sort(), ["17510", "178310"]);
+  assert.deepEqual([...amountTokens("160,000.00 元与 150,000.00 元两口径")].sort(), ["150000", "160000"]);
 });
 
 test("grounding：论断含金额但缺 claims → REFUSE", () => {
-  const r = validateBenchmarkBasis("P09/P09-C1", { ...baseCheck, negativeImpact: "结算服务费多计 17,510.00 元", benchmark: GOOD_BENCH });
+  const r = validateBenchmarkBasis("P09/P09-C1", { ...baseCheck, negativeImpact: "结算服务费多计 150,000.00 元", benchmark: GOOD_BENCH });
   assert.equal(r.ok, false);
   assert.match(r.reason, /缺 benchmark\.claims 原子论断数组/);
-  assert.match(r.reason, /17510/);
+  assert.match(r.reason, /150000/);
 });
 
 test("grounding：claims 证据指向未登记路径 → REFUSE（论断证据必须落在 evidence 清单内）", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", {
-    ...baseCheck, negativeImpact: "结算服务费多计 17,510.00 元",
-    benchmark: { ...GOOD_BENCH, claims: [{ claim: "台账分母下多计 17,510.00 元", evidence: "analysis/别处/未登记.csv" }] },
+    ...baseCheck, negativeImpact: "结算服务费多计 150,000.00 元",
+    benchmark: { ...GOOD_BENCH, claims: [{ claim: "台账分母下多计 150,000.00 元", evidence: "analysis/别处/未登记.csv" }] },
   });
   assert.equal(r.ok, false);
   assert.match(r.reason, /不在本条核查的 evidence 清单内/);
@@ -241,21 +241,21 @@ test("grounding：claims 证据指向未登记路径 → REFUSE（论断证据�
 
 test("grounding：金额未被任何原子论断覆盖 → REFUSE（两口径金额只挂了一个）", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", {
-    ...baseCheck, negativeImpact: "多计 17,510.00 元（台账分母）至 178,310.00 元（招标 22 天分母）",
-    benchmark: { ...GOOD_BENCH, claims: [{ claim: "按招标 22 天分母多计 178,310.00 元", evidence: "analysis/P09/U4/in_js122.csv" }] },
+    ...baseCheck, negativeImpact: "多计 150,000.00 元（台账分母）至 160,000.00 元（招标 22 天分母）",
+    benchmark: { ...GOOD_BENCH, claims: [{ claim: "按招标 22 天分母多计 160,000.00 元", evidence: "analysis/P09/U4/in_js122.csv" }] },
   });
   assert.equal(r.ok, false);
-  assert.match(r.reason, /论断金额未挂原子论断：17510 元/);
+  assert.match(r.reason, /论断金额未挂原子论断：150000 元/);
 });
 
 test("grounding：逐条原子论断各挂已登记证据 → 过", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", {
-    ...baseCheck, negativeImpact: "多计 17,510.00 元（台账分母）至 178,310.00 元（招标 22 天分母）",
+    ...baseCheck, negativeImpact: "多计 150,000.00 元（台账分母）至 160,000.00 元（招标 22 天分母）",
     benchmark: {
       ...GOOD_BENCH,
       claims: [
-        { claim: "按台账自载分母口径多计 17,510.00 元", evidence: "analysis/P09/U4/in_js122.csv" },
-        { claim: "按招标文件 22 天分母口径多计 178,310.00 元", evidence: "extracted/招标文件.md 第五章" },
+        { claim: "按台账自载分母口径多计 150,000.00 元", evidence: "analysis/P09/U4/in_js122.csv" },
+        { claim: "按招标文件 22 天分母口径多计 160,000.00 元", evidence: "extracted/招标文件.md 第五章" },
       ],
     },
   });

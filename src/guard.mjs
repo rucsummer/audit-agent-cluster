@@ -175,10 +175,10 @@ import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
 import { authorizeFinalPath } from "./final-path-policy.mjs"; // C04：最终路径裁决（注册表钩子层与参数/底层共用同一规则）
 
 export const FORBIDDEN_PATTERNS = [
-  "dh_blind",        // 试点项目各 blind 轮（dh_blind1/2/3）产物与现场
+  "dh_blind",        // 历史盲测轮产物与现场
   "p0_pilot",        // 试点项目各轮产出
-  "p1_pilot_blind",// 试点项目 blind 轮（不含本工作区 p1_pilot_cluster2，模式精确到 _blind 后缀）
-  "blind5",
+  "p1_pilot_blind",   // 历史盲测轮（模式精确到 _blind 后缀）
+  "blind5",   // 历史盲测轮
   "/benchmark/",     // 答案键区（评分卡/基准）
   "/eval/",
   "答案键",

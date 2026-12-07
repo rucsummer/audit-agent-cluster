@@ -1,4 +1,4 @@
-// 问题清单人读渲染器（2026-11-29 人读化批，cluster2 侧；audit-agents issue_render 共享仓只读不改）。
+// 问题清单人读渲染器（2026-11-29 人读化批；与 tools/issue_render.py 同属本仓）。
 // 唯一通道：问题片段（issues/frag-*.json）＋ programs.json ＋ 主清单.json ＋ 底稿问题建议 → 人读 问题清单.xlsx。
 // 三 sheet：读我导读（首表，机扫受检）／问题清单（纯中文八列，标题点明本质）／机器支撑（编号/原始证据路径指纹，机扫豁免区）。
 // 投影/闸规则单源 src/issues-human-view.mjs；语言净化单源 src/human-language.mjs；写出器单源 src/xlsx-min.mjs。

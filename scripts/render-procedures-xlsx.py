@@ -31,7 +31,7 @@ ROLE_CN = {
     "business-analyst": "业务实质分析岗",
     "audit-scientist": "数据分析岗",
 }
-# 审计禁机器词→人话（与 audit-agents/tools/human_readable_check.py AUDIT_BANNED_TERMS 同文，只读对齐不改该仓）。
+# 审计禁机器词→人话（与 tools/human_readable_check.py AUDIT_BANNED_TERMS 同文（同表对齐））。
 AUDIT_TERM_SUB = [
     ("零命中", "未查出"), ("不在卷", "未提供"), ("在卷无", "已提供资料中无"), ("无卷内", "资料中无"),
     ("偏离行", "不符记录"), ("勾稽", "核对"), ("闭合", "核实完整"), ("兜底", "保障"),

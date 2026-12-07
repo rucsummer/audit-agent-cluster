@@ -38,7 +38,7 @@ finish 要 idle 证据、release 要 kernelAbsent 证据，断档时两样都取
   reserve/attach/begin/... 都走 `_load`；只读 list/inspect 走 snapshot 不校验版本，仍能读（2026-11-24 实测）。
   回滚要连登记簿一起回滚，或把 schemaVersion 手工改回 1（多出来的字段旧版会忽略）。
 - **混版警告**：登记簿是全机唯一一份。本机已知还有两份本文件的旧副本指向同一路径
-  （audit-agents-dev-20260924/、runs/dh_blind3/，2026-11-24 与 HEAD 逐字节相同）：新版把登记簿写成 2 之后，
+  （历史仓旧副本，2026-11-24 与 HEAD 逐字节相同）：新版把登记簿写成 2 之后，
   用旧副本做写操作的泳道会被直接阻断。升级要连带把在用的副本一起换掉。
 
 不变量（本次不动）：检查与改动同一次持锁内完成；属主五元组校验；executionId fencing；

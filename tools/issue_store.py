@@ -18,7 +18,7 @@ import tempfile
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 DECIMAL = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
 # 审计方法库 id（industry/_methods.yaml，tools/method_lint.py 校验）。
-# 可选字段：历史快照（schemaVersion 1，blind4/blind5 共 50+ 条）不带此键，不得因此判死；
+# 可选字段：历史快照（schemaVersion 1，历史盲测轮共 50+ 条）不带此键，不得因此判死；
 # 新轮次由 QA「发现可归因」项按覆盖率门禁要求填写——发现必须能归因到方法，否则
 # 方法级贡献表无从统计，改进方案的效果无法度量（v2r2 D7/§2.5）。
 METHOD_ID = re.compile(r"AM-[A-Z]{2,4}-[0-9]{2,}")

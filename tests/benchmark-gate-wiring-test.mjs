@@ -15,7 +15,7 @@ const CHECK = {
   subject: "结算服务月数折算口径", process: "按招标文件约定分母独立重算台账逐月表 150 条",
   logic: "台账折算分母与招标文件约定不一致，服务月数被放大", basis: "招标文件第五章 4.2（3）",
   facts: "台账服务时间列合计 134.26 月，按约定 22 天分母独立重算合计 127.03 月",
-  subjectEntity: "被审计单位", negativeImpact: "结算服务费多计 17,510.00 元",
+  subjectEntity: "被审计单位", negativeImpact: "结算服务费多计 150,000.00 元",
   consequenceEvidence: "6 份结算单据此金额付款，付款凭证见证据",
   evidence: [{ file: "extracted/招标文件.md", loc: "第五章 4.2（3）" }, { file: "analysis/P09/U4/in_js122.csv" }],
   trail: [{ read: "招标文件第五章 4.2（3）", conclusion: "约定每月按 22 天折算" }],
@@ -28,7 +28,7 @@ const GOOD = {
   source: "招标文件第五章 4.2（3）", ref: "第五章 4.2（3）",
   quote: "每天费用标准＝整月费用标准／22",
   denominator: "22 天／月（招标文件第五章 4.2（3）约定）",
-  claims: [{ claim: "按台账自载分母口径结算服务费多计 17,510.00 元", evidence: "analysis/P09/U4/in_js122.csv" }],
+  claims: [{ claim: "按台账自载分母口径结算服务费多计 150,000.00 元", evidence: "analysis/P09/U4/in_js122.csv" }],
 };
 
 // ── S3 机读闸：基准不符 → REFUSE ────────────────────────────────────────────
@@ -68,7 +68,7 @@ test("S3 接线 DH-07：折算类缺 denominator → REFUSE，并在退件语里
   const r = validateCheck("P09", { ...CHECK, benchmark: noDen });
   assert.equal(r.ok, false);
   assert.match(r.reason, /缺 benchmark\.denominator 折算分母/);
-  assert.match(r.reason, /17,510\.00 元 vs 招标 22 天分母 178,310\.00 元/, "退件语须把 M-01 的 10.18 倍差写出来，让执行岗知道代价");
+  assert.match(r.reason, /150,000 元 vs 招标 22 天分母 160,000 元/, "退件语须把两口径金额差写出来，让执行岗知道代价");
 });
 
 test("S3 接线 DH-07：折算分母只给制度出处 → REFUSE（折算基数是合同条款事项）", () => {
@@ -90,7 +90,7 @@ test("S3 接线 grounding：论断金额未挂原子论断 → REFUSE", () => {
 test("S3 接线 grounding：claims 证据指向未登记路径 → REFUSE", () => {
   const r = validateCheck("P09", {
     ...CHECK,
-    benchmark: { ...GOOD, claims: [{ claim: "多计 17,510.00 元", evidence: "analysis/别处/未登记.csv" }] },
+    benchmark: { ...GOOD, claims: [{ claim: "多计 150,000.00 元", evidence: "analysis/别处/未登记.csv" }] },
   });
   assert.equal(r.ok, false);
   assert.match(r.reason, /不在本条核查的 evidence 清单内/);
