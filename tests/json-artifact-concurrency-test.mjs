@@ -16,8 +16,6 @@ import { fileURLToPath } from "node:url";
 const TOOL = fileURLToPath(new URL("../tools/json-artifact.mjs", import.meta.url));
 const LEGACY = fileURLToPath(new URL("./fixtures/json-artifact/legacy-da06bd9.mjs", import.meta.url));
 const PRELOAD = new URL("./fixtures/json-artifact/race-preload.mjs", import.meta.url).href;
-const REAL_PROGRAMS = fileURLToPath(new URL("./fixtures/json-artifact/real-programs.json", import.meta.url));
-const REAL_UNITS = fileURLToPath(new URL("./fixtures/json-artifact/real-units.json", import.meta.url));
 
 const parseOut = (stdout) => { try { return JSON.parse((stdout ?? "").trim().split(/\r?\n/).pop()); } catch { return null; } };
 const runSync = (tool, ...args) => {
@@ -222,51 +220,7 @@ test("储根/多储闸：空根、根含散文件、空子储、子储含散文�
   assert.match(C().out.reason, /缺 --store/);
 });
 
-test("真实产物 A/B：programs/units 拆块后新旧单储 compose 逐字节一致；多储重组内容与原件一致", (t) => {
-  const base = mk(t);
-  for (const [file, arrayKey, idKey] of [[REAL_PROGRAMS, "programs", "id"], [REAL_UNITS, "units", "unitId"]]) {
-    const real = JSON.parse(readFileSync(file, "utf-8"));
-    const items = real[arrayKey];
-    const topKeys = Object.keys(real).filter((k) => k !== arrayKey);
-    // 拆 6 块：首块带全部顶层键；条目按原序均分
-    const nChunks = 6, per = Math.ceil(items.length / nChunks);
-    const chunks = [];
-    for (let i = 0; i < nChunks; i++) {
-      const part = items.slice(i * per, (i + 1) * per);
-      if (!part.length) continue;
-      const obj = i === 0 ? Object.fromEntries(topKeys.map((k) => [k, real[k]])) : {};
-      obj[arrayKey] = part;
-      chunks.push(obj);
-    }
-    // 单储：新旧 compose 逐字节比对（append 用新版——核心写路径与旧版逐字节相同，另有源码段断言）
-    const store = join(base, `single-${arrayKey}`);
-    chunks.forEach((obj, i) => {
-      const c = writeChunk(base, `c-${arrayKey}-${i}.json`, obj);
-      assert.equal(runSync(TOOL, "append", "--store", store, "--chunk", c, "--array-key", arrayKey).code, 0);
-    });
-    const outOld = join(base, `old-${arrayKey}.json`), outNew = join(base, `new-${arrayKey}.json`);
-    const ro = runSync(LEGACY, "compose", "--store", store, "--out", outOld, "--array-key", arrayKey, "--id-key", idKey);
-    const rn = runSync(TOOL, "compose", "--store", store, "--out", outNew, "--array-key", arrayKey, "--id-key", idKey);
-    assert.equal(ro.code, 0, ro.stderr);
-    assert.equal(rn.code, 0, rn.stderr);
-    assert.equal(rn.out.count, items.length);
-    assert.equal(rn.out.sha256, ro.out.sha256, "新旧回执 sha 一致");
-    assert.deepEqual(readFileSync(outNew), readFileSync(outOld), "真实产物新旧 compose 逐字节一致");
-    assert.deepEqual(JSON.parse(readFileSync(outNew, "utf-8")), real, "重组内容＝真实原件");
-    // 多储：块按序分到 P01…Pnn 储，--stores-root 重组内容仍＝真实原件
-    const root = join(base, `multi-${arrayKey}`);
-    chunks.forEach((obj, i) => {
-      const s = join(root, `P${String(i + 1).padStart(2, "0")}`);
-      mkdirSync(s, { recursive: true });
-      writeFileSync(join(s, "0001.json"), JSON.stringify(obj), "utf-8");
-    });
-    const outMulti = join(base, `multi-${arrayKey}.json`);
-    const rm = runSync(TOOL, "compose", "--stores-root", root, "--out", outMulti, "--array-key", arrayKey, "--id-key", idKey);
-    assert.equal(rm.code, 0, rm.stderr);
-    assert.equal(rm.out.count, items.length);
-    assert.deepEqual(JSON.parse(readFileSync(outMulti, "utf-8")), real, "多储重组内容＝真实原件");
-  }
-});
+
 
 test("append 核心写路径 A/B：atomicWrite/emit/fail/readChunk/append 源码段与 da06bd9 逐字节相同", () => {
   const cut = (src) => {

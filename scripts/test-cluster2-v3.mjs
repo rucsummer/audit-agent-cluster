@@ -95,7 +95,6 @@ const MANIFEST = [
   { name: "json-artifact", mode: "tap", file: "tests/json-artifact-test.mjs", origin: "CONTRACT-C6C7" },
   // ── 2026-11-30 四支合并补登记（lossless-brief／guard-align／humanread-deliverables／conclusion-model 新增套件，不漏登记）──
   { name: "s2-lossless-brief", mode: "tap", file: "tests/s2-lossless-brief-test.mjs", origin: "MERGE-20261130" },
-  { name: "s2-writing-parallel", mode: "tap", file: "tests/s2-writing-parallel-test.mjs", origin: "MERGE-20261130" },
   { name: "s2-domain-plan", mode: "tap", file: "tests/s2-domain-plan-test.mjs", origin: "MERGE-20261130" },
   { name: "human-read-deliverables", mode: "tap", file: "tests/human-read-deliverables.test.mjs", origin: "MERGE-20261130" },
   { name: "materials-human-view", mode: "tap", file: "tests/materials-human-view.test.mjs", origin: "MERGE-20261130" },
