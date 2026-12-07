@@ -1,4 +1,5 @@
 import test from "node:test";
+import { PY } from "../src/py-cmd.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync, readdirSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -10,7 +11,7 @@ import { TOOLS_DIR } from "../src/discipline-gates.mjs";
 const issueId = "ISS-ASSEMBLY";
 const assembler = join(import.meta.dirname, "../scripts/assemble-wp.mjs");
 const py = (script, args = [], input) => {
-  const result = spawnSync("py", ["-3.12", "-B", ...script, ...args], { input, encoding: "utf-8", timeout: 30_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  const result = spawnSync(PY.cmd, [...PY.args, "-B", ...script, ...args], { input, encoding: "utf-8", timeout: 30_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   return result.stdout.trim();
@@ -203,7 +204,7 @@ def save_then_edit(workbook, path):
             stream.write('\\n')
 Workbook.save = save_then_edit
 `;
-  const result = spawnSync("py", ["-3.12", "-B", "-c", `import sys\n${prefix}\nexec(sys.stdin.read())`, TOOLS_DIR, f.root, issueId, issueId, f.paper, ...sourceHashes(f), "assemble"], { input: body, encoding: "utf-8", timeout: 30_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  const result = spawnSync(PY.cmd, [...PY.args, "-B", "-c", `import sys\n${prefix}\nexec(sys.stdin.read())`, TOOLS_DIR, f.root, issueId, issueId, f.paper, ...sourceHashes(f), "assemble"], { input: body, encoding: "utf-8", timeout: 30_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   assert.ifError(result.error);
   return result;
 }

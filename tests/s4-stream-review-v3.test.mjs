@@ -1,6 +1,7 @@
 // C09 流水消费（方案 §13-4/5）：完成组即进入后续（冻结输入→机检→双复核）的消费，
 // 不等所有组编完；未就绪/失败包不假写已复核；变更后旧通过记录不得沿用（快照指纹对账）。
 import test from "node:test";
+import { PY } from "../src/py-cmd.mjs";
 import assert from "node:assert/strict";
 import { reviewReadyPackages } from "../src/delivery-closure.mjs";
 
@@ -154,7 +155,7 @@ function s5GateFixture(t, { narrativeExtra = "", dropIssue = false } = {}) {
   writeFileSync(join(root, "analysis", "审计发现结构.json"), JSON.stringify(structure), "utf-8");
   const fdFile = join(root, "analysis", "问题底稿", "问题底稿_FD-1_自测事项.xlsx");
   const py = "import sys,openpyxl\nwb=openpyxl.Workbook();ws=wb.active;ws.title='发现概述';ws.append(['并归溯源']);ws.append(['本发现由核查底稿 ISS-1 并归而来']);wb.save(sys.argv[1])";
-  const pr = spawnSync("py", ["-3.12", "-c", py, fdFile], { encoding: "utf-8" });
+  const pr = spawnSync(PY.cmd, [...PY.args, "-c", py, fdFile], { encoding: "utf-8" });
   if (pr.status !== 0) throw new Error(`夹具 FD xlsx 失败：${pr.stderr}`);
   const deps = {
     openRun: async (rd, opts = {}) => ({ ctx: {}, cwd: opts.cwd, runDir: rd, control: undefined, root: { id: "fake", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } }, close: async () => {} }),

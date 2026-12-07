@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
+import { PY } from "../src/py-cmd.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS_DIR } from "../src/discipline-gates.mjs";
 
 const py = (args, input) => {
-  const r = spawnSync("py", ["-3.12", "-B", ...args], { input, encoding: "utf-8", timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  const r = spawnSync(PY.cmd, [...PY.args, "-B", ...args], { input, encoding: "utf-8", timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`自测底稿生成失败：${r.stdout}${r.stderr}`);
   return r.stdout.trim();

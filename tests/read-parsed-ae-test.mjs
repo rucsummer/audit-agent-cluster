@@ -1,6 +1,7 @@
 // P2a 感知工具面自测：read_parsed（定位多路径/各层/schema 失败/边界截断）＋ ae_query（只读白名单/LIMIT/无表报错）＋ read 告警软引导。
 // 用法：node tests/read-parsed-ae-test.mjs（依赖 python＋duckdb——与 scripts/ae.py 同环境）
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { PY } from "../src/py-cmd.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -81,7 +82,7 @@ const dbPath = join(t, "analysis", "审计引擎", "ae.duckdb");
     + 'con.execute("insert into big select range from range(250)")\n'
     + 'con.execute("create table edges (src varchar, dst varchar)")\n'
     + 'con.execute("insert into edges values (\'a\',\'b\'),(\'b\',\'c\'),(\'c\',\'d\'),(\'d\',\'b\'),(\'x\',\'y\')")\ncon.close()';
-  const p = spawnSync("py", ["-3.12", "-c", script, dbPath], { encoding: "utf-8" });
+  const p = spawnSync(PY.cmd, [...PY.args, "-c", script, dbPath], { encoding: "utf-8" });
   if (p.status !== 0) { console.error("夹具建库失败：", String(p.stderr).slice(0, 400)); process.exit(1); }
 }
 

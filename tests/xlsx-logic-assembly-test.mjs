@@ -1,4 +1,5 @@
 import test from "node:test";
+import { PY } from "../src/py-cmd.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { TOOLS_DIR } from "../src/discipline-gates.mjs";
 const issueId = "ISS-LOGIC";
 const assembler = join(import.meta.dirname, "../scripts/assemble-wp.mjs");
 const py = (script, args = [], input) => {
-  const r = spawnSync("py", ["-3.12", "-B", ...script, ...args], { input, encoding: "utf-8", timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  const r = spawnSync(PY.cmd, [...PY.args, "-B", ...script, ...args], { input, encoding: "utf-8", timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   assert.ifError(r.error);
   return r;
 };
@@ -53,7 +54,7 @@ function buildLogicPaper(root, { formulaError = false } = {}) {
   if (formulaError) {
     // openpyxl 不计算公式，注入一个缓存错误值单元格（模拟 Excel 重算后的 #DIV/0!），触发公式健康扫描
     const inject = `import openpyxl,sys; p=sys.argv[1]; wb=openpyxl.load_workbook(p); ws=wb["问题明细"]; ws["E6"]="#DIV/0!"; ws["E6"].data_type="e"; wb.save(p)`;
-    const ri = spawnSync("py", ["-3.12", "-B", "-c", inject, spec.out], { encoding: "utf-8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+    const ri = spawnSync(PY.cmd, [...PY.args, "-B", "-c", inject, spec.out], { encoding: "utf-8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
     assert.equal(ri.status, 0, ri.stdout + ri.stderr);
   }
 }

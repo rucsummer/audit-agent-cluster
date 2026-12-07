@@ -39,23 +39,45 @@
 
 ## 快速开始
 
+### 1. 先跑起来——零配置、无需 API key、无需 Jupyter
+
+引擎自带一条合成全链测试：用假模型在虚构数据上跑完整 S1→S5 流水线。这是最快的上手方式：
+
 ```bash
-npm install                     # postinstall 自动施加两个 vendor 补丁（见 patches/README.md）
+npm install                          # postinstall 自动施加两个 vendor 补丁（见 patches/README.md）
+npm test                             # 版本/契约/注释卫生三套件
+node tests/flow2-e2e-v3.test.mjs     # 合成全链自测（不触真实数据、不调 API）
+```
+
+以上无需任何 `config/` 文件。更全的测试套件（`node tests/<名称>.mjs`）另需 Python 3.12＋
+`pip install -r requirements.txt`；若你的启动器不是 `py -3.12`（Windows）/ `python3`（POSIX），
+设 `AUDIT_PYTHON`。
+
+### 2. 跑真实项目——自带模型端点
+
+真实跑段需要**你自己的** OpenAI 兼容端点＋Jupyter 通道。集群在 run 启动时即打开 Jupyter MCP
+通道，且 **fail-closed**（不静默降级），因此这是**每个段**的硬前置，不只是分析段：
+
+- 一个 OpenAI 兼容 chat/completions 端点（任意厂商）→ `config/models.json`
+- 一个跑着的 Jupyter server＋PATH 上的 [`jupyter-mcp-server`](https://pypi.org/project/jupyter-mcp-server/)
+  → `config/mcp.json`（填 `JUPYTER_URL` / `JUPYTER_TOKEN`）
+
+```bash
 pip install -r requirements.txt
-
 cp config/models.example.json config/models.json   # 填 baseUrl / apiKey / 模型目录
-cp config/mcp.example.json    config/mcp.json      # 仅 Jupyter 分析通道需要
+cp config/mcp.example.json    config/mcp.json      # 填 JUPYTER_URL / JUPYTER_TOKEN
 
-npm test                        # 版本/契约/注释卫生三套件
-node tests/flow2-e2e-v3.test.mjs                   # 合成资料全链自测（不触真实数据、不调 API）
+# 项目工作区：project_profile/project_brief.md 是最小收件
+mkdir -p my_proj/project_profile my_proj/materials my_run
+printf -- "- 被审计单位：示例商贸有限公司。\n- 审计期间：2024 年度。\n- 审计范围：采购付款合规核查。\n" \
+  > my_proj/project_profile/project_brief.md
+
+# 先取调度租约，再跑段
+node scripts/pi-ctl.mjs bind --run-dir ./my_run --caller pi-main --flow-version flow-v2 --project-root ./my_proj
+node scripts/flow2-s1.mjs --project-root ./my_proj --run-dir ./my_run --caller pi-main
 ```
 
-对项目工作区跑段（每个项目一个目录：`project_profile/`、`materials/`、`deliverables/`、`analysis/`）：
-
-```bash
-node scripts/flow2-s1.mjs --project-root <路径> --run-dir <路径> --caller pi-main
-```
-
+每段跑完即停于人工门禁；批准与下一段都是显式的人工动作。
 段/门禁全图见 `docs/onboarding.md` 与 `docs/普通Pi会话编排_详细解决方案.md`；单发调试用 `scripts/cli.mjs`。
 
 ## 配置（环境变量）

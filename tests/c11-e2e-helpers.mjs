@@ -1,6 +1,7 @@
 // C11 全链验收共享夹具（方案 §15.1）：合成资料装载、真实 Office 写出、假模型派发脚本。
 // 全部输出标 TEST_ONLY；固定真值以 fixtures.manifest.json 为唯一来源。
 import { spawnSync } from "node:child_process";
+import { PY } from "../src/py-cmd.mjs";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,7 +62,7 @@ for p in spec["paras"]: d.add_paragraph(p)
 d.save(spec["out"])
 print("ok")`;
   mkdirSync(dirname(outAbs), { recursive: true });
-  const r = spawnSync("py", ["-3.12", "-B", "-c", code], {
+  const r = spawnSync(PY.cmd, [...PY.args, "-B", "-c", code], {
     input: JSON.stringify({ title, paras, out: outAbs }),
     encoding: "utf-8", timeout: 120_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" },
   });
@@ -96,7 +97,7 @@ with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEF
         zout.writestr(item, data)
 shutil.move(tmp, src)
 print("ok")`;
-  const r = spawnSync("py", ["-3.12", "-B", "-c", code, file], { encoding: "utf-8", timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  const r = spawnSync(PY.cmd, [...PY.args, "-B", "-c", code, file], { encoding: "utf-8", timeout: 60_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   if (r.error) throw r.error;
   if (r.status !== 0 || !r.stdout.trim().endsWith("ok")) throw new Error(`docx 时间戳规范化失败 ${file}：${r.stdout}${r.stderr}`);
 }

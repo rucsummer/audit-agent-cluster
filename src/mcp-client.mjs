@@ -9,13 +9,29 @@
 //   JUPYTER_TOKEN 因此只在运行时进内存，不进仓库任何文件/commit。
 // fail-closed：spawn 失败 / initialize 超时 / server 崩溃 → 全部 throw（可行动错误信息），不静默降级。
 import { spawn } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, accessSync, constants } from "node:fs";
+import { join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "./version.mjs";
 
 const MCP_CONFIG_PATH = process.env.AUDIT_MCP_CONFIG ?? fileURLToPath(new URL("../config/mcp.json", import.meta.url));
 const PROTOCOL_VERSION = "2025-06-18";
 const STDERR_CAP = 4000; // stderr 收集上限（防刷屏，错误信息里只带尾部）
+/** 命令解析：裸命令名按 PATH 找（Windows 补 PATHEXT 后缀）；找不到返回 null（fail-closed 由调用方报）。
+ *  背景：mcp.json 的 command 允许写裸名（如 jupyter-mcp-server），existsSync(裸名) 恒 false，
+ *  必须按 PATH 解析成绝对路径再 spawn，否则示例配置在任何机器上都跑不起来。 */
+function resolveCommand(command) {
+  if (!command) return null;
+  if (command.includes("/") || command.includes("\\")) return existsSync(command) ? command : null;
+  const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
+  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const candidate = join(dir, command + ext);
+      try { accessSync(candidate, constants.X_OK); return candidate; } catch { /* 继续找 */ }
+    }
+  }
+  return null;
+}
 
 export class McpStdioClient {
   /** 连接并握手完成才返回；任何一步失败都 throw（fail-closed） */
@@ -42,13 +58,14 @@ export class McpStdioClient {
   }
 
   #spawn(command, args, env) {
-    if (!command || !existsSync(command)) {
+    const resolved = resolveCommand(command);
+    if (!resolved) {
       this.dead = `MCP server 可执行文件不存在：${command ?? "(mcp.json 未给 command)"}`;
       throw new Error(`${this.dead}——请核对 ${MCP_CONFIG_PATH} 的 ${this.name} 条目（jupyter 通道不可用，不静默降级）`);
     }
     try {
       // env 并入 process.env：PATH 等继承，mcp.json 条目的 env（JUPYTER_URL/TOKEN 等）只进子进程内存
-      this.child = spawn(command, args, { env: { ...process.env, ...env }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      this.child = spawn(resolved, args, { env: { ...process.env, ...env }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch (e) {
       this.dead = `spawn 失败: ${e.message}`;
       throw new Error(`${this.dead}——jupyter 通道不可用（核对 ${command} 是否可执行）`);

@@ -2,6 +2,7 @@
 // 用法：node tests/graphrag-test.mjs [--no-python]（--no-python 跳过 parquet/duckdb 实库段）
 // 假模型注入（零网络零 token）；parquet/ingest/WITH RECURSIVE 段走真实 python duckdb（本机已有，零新依赖）。
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { PY } from "../src/py-cmd.mjs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -356,16 +357,16 @@ section("T10 store：版本幂等/冲突/CURRENT/parquet/ingest/WITH RECURSIVE")
     const ing = ingestVersion(p1.dir, dbPath);
     ok("runner ingest（ae.py parquet 分支）", ing.length === 1 && ing[0].ok === true && ing[0].rows === 2);
     const storePy = join(REPO, "scripts", "graphrag-store.py");
-    const cell = spawnSync("py", ["-3.12", storePy, "sql", dbPath, 'SELECT length(long) AS l FROM gr_demo WHERE id=\'a\''], { encoding: "utf-8" });
+    const cell = spawnSync(PY.cmd, [...PY.args, storePy, "sql", dbPath, 'SELECT length(long) AS l FROM gr_demo WHERE id=\'a\''], { encoding: "utf-8" });
     ok("单元格≤500截断", JSON.parse(cell.stdout.trim()).rows[0][0] <= 500);
     const full = loadTables(p1.dir).demo.find((r) => r.id === "a").long;
     ok("JSONL 全保真（截断不丢事实）", full.length === 800);
     // WITH RECURSIVE 子查询包裹（P0-B 口径）：图 2 跳可达
-    spawnSync("py", ["-3.12", join(REPO, "scripts", "ae.py"), "ingest", join(p1.dir, "tables", "demo.jsonl"), "--table", "gr_edges_demo", "--db", dbPath], { encoding: "utf-8" });
+    spawnSync(PY.cmd, [...PY.args, join(REPO, "scripts", "ae.py"), "ingest", join(p1.dir, "tables", "demo.jsonl"), "--table", "gr_edges_demo", "--db", dbPath], { encoding: "utf-8" });
     const edgesJsonl = join(WORK, "edges.jsonl");
     writeFileSync(edgesJsonl, [{ src: "a", dst: "b" }, { src: "b", dst: "c" }, { src: "c", dst: "a" }].map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
-    spawnSync("py", ["-3.12", join(REPO, "scripts", "ae.py"), "ingest", edgesJsonl, "--table", "edges", "--db", dbPath], { encoding: "utf-8" });
-    const rec = spawnSync("py", ["-3.12", storePy, "sql", dbPath, "select * from (WITH RECURSIVE reach(node) AS (SELECT 'a' UNION SELECT e.dst FROM edges e JOIN reach r ON e.src=r.node) SELECT node FROM reach) _q"], { encoding: "utf-8" });
+    spawnSync(PY.cmd, [...PY.args, join(REPO, "scripts", "ae.py"), "ingest", edgesJsonl, "--table", "edges", "--db", dbPath], { encoding: "utf-8" });
+    const rec = spawnSync(PY.cmd, [...PY.args, storePy, "sql", dbPath, "select * from (WITH RECURSIVE reach(node) AS (SELECT 'a' UNION SELECT e.dst FROM edges e JOIN reach r ON e.src=r.node) SELECT node FROM reach) _q"], { encoding: "utf-8" });
     const recOut = JSON.parse(rec.stdout.trim());
     ok("WITH RECURSIVE 子查询包裹（环图终止）", recOut.ok === true && recOut.rowCount === 3);
   }
@@ -473,7 +474,7 @@ if (!NO_PY) {
   writeFileSync(csv, "姓名,金额\n张三,100\n李四,200\n", "utf-8");
   const jsonl = join(abDir, "t.jsonl");
   writeFileSync(jsonl, '{"姓名":"张三","金额":100}\n{"姓名":"李四","金额":200}\n', "utf-8");
-  const runAe = (script, file, table, db) => spawnSync("py", ["-3.12", script, "ingest", file, "--table", table, "--db", db], { encoding: "utf-8" });
+  const runAe = (script, file, table, db) => spawnSync(PY.cmd, [...PY.args, script, "ingest", file, "--table", table, "--db", db], { encoding: "utf-8" });
   let abOk = true;
   for (const [file, name] of [[csv, "csv"], [jsonl, "jsonl"]]) {
     const dbOld = join(abDir, `old_${name}.duckdb`), dbNew = join(abDir, `new_${name}.duckdb`);
@@ -481,7 +482,7 @@ if (!NO_PY) {
     const rn = runAe(join(REPO, "scripts", "ae.py"), file, "t", dbNew);
     const strip = (s) => s.replace(/"input_fp":\s*"[0-9a-f]+"/, '"input_fp":"X"');
     if (ro.status !== 0 || rn.status !== 0 || strip(ro.stdout) !== strip(rn.stdout)) abOk = false;
-    const q = (db) => spawnSync("py", ["-3.12", join(REPO, "scripts", "graphrag-store.py"), "sql", db, 'SELECT * FROM t ORDER BY "金额"'], { encoding: "utf-8" }).stdout;
+    const q = (db) => spawnSync(PY.cmd, [...PY.args, join(REPO, "scripts", "graphrag-store.py"), "sql", db, 'SELECT * FROM t ORDER BY "金额"'], { encoding: "utf-8" }).stdout;
     if (q(dbOld) !== q(dbNew)) abOk = false;
   }
   ok("csv/jsonl 旧格式 A/B 输出与库内容全等", abOk);

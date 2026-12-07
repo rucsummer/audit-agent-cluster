@@ -37,24 +37,49 @@ Research-grade, extracted from production internal-audit practice (v0.9.x). Inte
 
 ## Quickstart
 
+### 1. Try it — zero config, no API key, no Jupyter
+
+The engine ships with a synthetic end-to-end test that runs the full S1→S5 pipeline on
+fabricated data with a faux model. This is the fastest way to see it work:
+
 ```bash
-npm install                     # postinstall applies the two vendor patches (see patches/README.md)
+npm install                          # postinstall applies the two vendor patches (patches/README.md)
+npm test                             # version / contract / comment hygiene suites
+node tests/flow2-e2e-v3.test.mjs     # synthetic full pipeline, no real data, no API calls
+```
+
+No `config/` files are needed for the above. The broader test suite (`node tests/<name>.mjs`)
+additionally needs Python 3.12 with `pip install -r requirements.txt`; set `AUDIT_PYTHON`
+if your launcher is not `py -3.12` (Windows) / `python3` (POSIX).
+
+### 2. Run a real engagement — bring your own endpoint
+
+Real stage runs need **your own** OpenAI-compatible endpoint and a Jupyter channel.
+The cluster opens the Jupyter MCP channel at run start and is **fail-closed** (it will not
+silently degrade), so these are hard prerequisites for every stage, not just analysis:
+
+- An OpenAI-compatible chat/completions endpoint (any vendor) → `config/models.json`
+- A running Jupyter server + [`jupyter-mcp-server`](https://pypi.org/project/jupyter-mcp-server/)
+  on PATH → `config/mcp.json` (fill `JUPYTER_URL` / `JUPYTER_TOKEN`)
+
+```bash
 pip install -r requirements.txt
-
 cp config/models.example.json config/models.json   # fill baseUrl / apiKey / model catalog
-cp config/mcp.example.json    config/mcp.json      # only needed for Jupyter-backed analysis
+cp config/mcp.example.json    config/mcp.json      # fill JUPYTER_URL / JUPYTER_TOKEN
 
-npm test                        # version/contract/comment hygiene suites
-node tests/flow2-e2e-v3.test.mjs                   # synthetic end-to-end (no real data, no API calls)
+# a project workspace: project_profile/project_brief.md is the minimum intake
+mkdir -p my_proj/project_profile my_proj/materials my_run
+printf -- "- 被审计单位：示例商贸有限公司。\n- 审计期间：2024 年度。\n- 审计范围：采购付款合规核查。\n" \
+  > my_proj/project_profile/project_brief.md
+
+# acquire the scheduling lease, then run a stage
+node scripts/pi-ctl.mjs bind --run-dir ./my_run --caller pi-main --flow-version flow-v2 --project-root ./my_proj
+node scripts/flow2-s1.mjs --project-root ./my_proj --run-dir ./my_run --caller pi-main
 ```
 
-Run a stage against a project workspace (each project is a directory with `project_profile/`, `materials/`, `deliverables/`, `analysis/`):
-
-```bash
-node scripts/flow2-s1.mjs --project-root <path> --run-dir <path> --caller pi-main
-```
-
-See `docs/onboarding.md` and `docs/普通Pi会话编排_详细解决方案.md` for the full stage/gate map, and `scripts/cli.mjs` for single-dispatch debugging.
+Each stage stops at its human gate; approval and the next stage are explicit human actions.
+See `docs/onboarding.md` and `docs/普通Pi会话编排_详细解决方案.md` for the full stage/gate map,
+and `scripts/cli.mjs` for single-dispatch debugging.
 
 ## Configuration (environment)
 

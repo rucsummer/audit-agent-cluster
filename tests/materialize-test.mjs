@@ -3,6 +3,7 @@
 // 零网络零模型（身份映射 client=null，语义档全落人工——保守纪律本身被测）；
 // parquet/ingest/export 段走真实 python duckdb（本机已有，零新依赖）。夹具全通用名（张三/李四…），零项目词。
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { PY } from "../src/py-cmd.mjs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -317,7 +318,7 @@ ok("CURRENT无派生键污染", !("identityDir" in JSON.parse(readFileSync(store
 // ---------- T9 python 实库段（parquet/ingest/export/CLI e2e） ----------
 if (!NO_PY) {
   section("T9 实库：parquet→ingest→mt_表只读查询＋CLI全链路");
-  const py = (args) => spawnSync("py", ["-3.12", ...args], { encoding: "utf-8", timeout: 300_000 });
+  const py = (args) => spawnSync(PY.cmd, [...PY.args, ...args], { encoding: "utf-8", timeout: 300_000 });
   const node = (args) => spawnSync(process.execPath, [join(REPO, "scripts", "materialize.mjs"), ...args], { encoding: "utf-8", timeout: 300_000 });
   const E2E = join(WORK, "e2e");
   mkdirSync(E2E, { recursive: true });

@@ -3,6 +3,7 @@
 //   flow2-s4:fdwp:g<i>:<fp>（working-paper-writer FD 问题底稿）→ 真实 xlsx（首表含并归溯源行）＋回执。
 // 用法：在假 dispatch 的未知派发抛错前调用 findingsAnswer({requestId, prompt, root})，非 null 即按本夹具回执。
 import { mkdirSync } from "node:fs";
+import { PY } from "../src/py-cmd.mjs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -35,7 +36,7 @@ export function findingsAnswer({ requestId, prompt, root }) {
     mkdirSync(dir, { recursive: true });
     const files = fds.map((f) => ({ path: join(dir, `问题底稿_${f.fdId}_自测事项.xlsx`), trace: `本发现由核查底稿 ${f.ids.join("、")} 并归而来` }));
     const py = "import sys,json,openpyxl\nfor f in json.loads(sys.argv[1]):\n wb=openpyxl.Workbook();ws=wb.active;ws.title='发现概述';ws.append(['并归溯源']);ws.append([f['trace']]);wb.save(f['path'])";
-    const r = spawnSync("py", ["-3.12", "-c", py, JSON.stringify(files)], { encoding: "utf-8" });
+    const r = spawnSync(PY.cmd, [...PY.args, "-c", py, JSON.stringify(files)], { encoding: "utf-8" });
     if (r.status !== 0) throw new Error(`findings 夹具：FD xlsx 写入失败：${r.stderr}`);
     return { done: true, fdPapers: fds.map((f) => ({ fdId: f.fdId, file: `analysis/问题底稿/问题底稿_${f.fdId}_自测事项.xlsx` })) };
   }

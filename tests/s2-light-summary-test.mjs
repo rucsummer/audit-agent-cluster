@@ -5,6 +5,7 @@
 //      失败落缺口不停线/主清单单写者无丢失。
 // 运行：node --test tests/s2-light-summary-test.mjs
 import { test } from "node:test";
+import { PY } from "../src/py-cmd.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -171,7 +172,7 @@ ws.append(["姓名","月份","天数"])
 for i in range(450): ws.append([f"人{i}", "2023-07", 22])
 wb.save(sys.argv[1])
 `;
-  const r = spawnSync("py", ["-3.12", "-B", "-c", code, xlsx], { encoding: "utf-8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  const r = spawnSync(PY.cmd, [...PY.args, "-B", "-c", code, xlsx], { encoding: "utf-8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
   assert.equal(r.status, 0, r.stderr);
   const corpus = await assembleCorpus(root, ["资料/台账.xlsx"]);
   assert.ok(corpus[0].text.includes("## 工作表：服务时间（共 451 行）"));

@@ -1,6 +1,7 @@
 // 交付结构 redesign 专项测试（2026-12-03 用户审准）：并归引擎机闸 / 审计发现渲染 / 问题底稿溯源 / 编号一致 / 通用性。
 // 运行：node tests/delivery-redesign-test.mjs
 import { test } from "node:test";
+import { PY } from "../src/py-cmd.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,7 +118,7 @@ test("问题底稿并归溯源闸：首表溯源行来源号集合与结构一�
   const dir = join(root, FD_PAPER_DIR); mkdirSync(dir, { recursive: true });
   const writeXlsx = (file, trace) => {
     const py = "import sys,openpyxl\nwb=openpyxl.Workbook();ws=wb.active;ws.title='发现概述';ws.append(['并归溯源']);ws.append([sys.argv[2]]);wb.save(sys.argv[1])";
-    const r = spawnSync("py", ["-3.12", "-c", py, join(dir, file), trace], { encoding: "utf-8" });
+    const r = spawnSync(PY.cmd, [...PY.args, "-c", py, join(dir, file), trace], { encoding: "utf-8" });
     assert.equal(r.status, 0, r.stderr);
   };
   const finding = { fdId: "FD-1", sourceIssues: ["ISS-1", "ISS-10"] };
