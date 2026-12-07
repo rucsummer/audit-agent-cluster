@@ -1,4 +1,5 @@
-// 外部工具链仓路径单源（评审 M11）：TOOLS_DIR/REPO1 只在此定义，全仓 import；
+// 工具链路径单源（评审 M11）：TOOLS_DIR/REPO1 只在此定义，全仓 import；
+// 工具链已收编进本仓 tools/，REPO1 默认=本仓根（自包含，无外部仓依赖）；
 // 环境变量 AUDIT_TOOLS_DIR / AUDIT_REPO1 可覆盖（跨机部署不用改码）
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import { spawnPyCapture } from "./py-spawn.mjs";
 
 export const REPO1 = process.env.AUDIT_REPO1 ?? fileURLToPath(new URL("..", import.meta.url));
-export const TOOLS_DIR = process.env.AUDIT_TOOLS_DIR ?? `${REPO1}/tools`; // 外部审计工具链，只读调用
+export const TOOLS_DIR = process.env.AUDIT_TOOLS_DIR ?? `${REPO1}/tools`; // 本仓审计工具链（tools/），只读调用
 export const POLICY_KB_DIR = process.env.AUDIT_POLICY_KB_DIR ?? ""; // 制度库（AI 分域研判检索源，只读；未配置=空，提示词降级为"制度库未配置"）
 
 // TOOLS_DIR 钉版留痕：工具链变更会静默改变闸语义；模块级缓存只查一次，
@@ -28,7 +29,7 @@ export function toolsDirStamp() {
 }
 
 /**
- * 跑单条机检工具闸：spawn 显式 utf-8（外部 Python 工具 Windows GBK 前科，同 src/gates.mjs 口径），
+ * 跑单条机检工具闸：spawn 显式 utf-8（Python 工具 Windows GBK 前科，同 src/gates.mjs 口径），
  * 与 runMachineGates 的区别是捕获 stdout/stderr——工具报错原文要进 STATUS.md 回执。
  * 返回 { gate, exitCode, pass, output, toolsDir }；spawn 失败/异常关闭按 fail-closed 记 exitCode=1。
  * toolsDir = 工具链目录当轮 commit short-sha（钉版留痕，查不到 = "unknown"）；

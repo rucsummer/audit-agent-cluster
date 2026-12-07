@@ -96,7 +96,7 @@ const verifierGateReceiptSchema = Type.Object({
   deliverables: Type.Optional(Type.Number()),// PASS 时产出物数
 });
 
-export const makeVerifierGateTool = (run) => auditTool("verifier_gate", "verifier 回执闸（外部工具链 tools/verifier_gate.py，只读；缺省 cwd=本轮项目根）", "verifier_gate.py",
+export const makeVerifierGateTool = (run) => auditTool("verifier_gate", "verifier 回执闸（本仓工具链 tools/verifier_gate.py，只读；缺省 cwd=本轮项目根）", "verifier_gate.py",
   { receipt: { schema: verifierGateReceiptSchema, derive: deriveVerifierGateReceipt }, wsProvider: () => run.cwd });
 
 // 评审 20261014 裁定：契约正文与能力脱节必须机制化补上（不是改措辞），contact_supervisor / jupyter 两工具真配：
