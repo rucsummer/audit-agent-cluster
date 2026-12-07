@@ -16,7 +16,7 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 AUDIT_TOOLS = Path(__file__).resolve().parent.parent / "tools"
-PERIOD = "2023—2024"  # 历史项目 IT23 轮期间（project_brief 口径）
+PERIOD = "2023—2024"  # 项目期间（project_brief 口径，按项目改）
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f]")
 LONG_PAREN = re.compile(r"[（(]([^（）()]{18,})[)）]")
 
@@ -74,7 +74,7 @@ def convert(workspace: Path, issues_path: Path) -> Path:
     snapshot = {
         "schemaVersion": 1,
         "revision": 1,
-        "project": {"id": workspace.name, "name": "历史项目 IT23 专项审计", "period": PERIOD},
+        "project": {"id": workspace.name, "name": "<项目名>专项审计", "period": PERIOD},
         "stage": "S4",
         "runStatus": "completed",
         "issues": issues,

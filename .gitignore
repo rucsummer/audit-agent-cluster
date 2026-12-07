@@ -29,4 +29,4 @@ nul
 
 # 测试产物（可再生）
 tests/_artifacts/
-tests/xlsx-assembly-*/
+tests/xlsx-assembly-*/analysis/

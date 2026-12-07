@@ -1,7 +1,6 @@
 // 基准正确性审查闸（gold anchor）单元测试——src/benchmark-gate.mjs 的判据自证。
-// 夹具全部取自 M-01 实案原文（p1_dh-v3-real/deliverables/units.json 的 P09-U1／P09-U2、
-// 规则层/IT外包结算.yaml 的 OS-07），不用合成串——合成串只能证明正则能匹配我想象中的写法，
-// 真实原文才能证明这道闸拦得住那次真实漏过。
+// 夹具取自历史实案原文形态（规则层/IT外包结算.yaml 的 OS-07）——实案形态能证明
+// 这道闸拦得住真实写法，而非只匹配想象中的合成串。
 // 用法：node --test tests/benchmark-gate-test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,26 +11,26 @@ import {
 } from "../src/benchmark-gate.mjs";
 
 // ── M-01 实案原文（答案前置 + 基准被偷换的三重降维现场） ──────────────────
-const U2_CONTENT = "按台账逐月表全量重算150条服务天数除以应出勤天数，与所载服务时间（月）比对，标注差值绝对值大于0.005月的21条偏离行并按月按人分组；同时以22天/月为备选分母并列一套结果，两套口径差异分列不合并（台账各月应出勤18~23天，与22天/月仅2023-11、2024-01两个月相符）";
-const U2_ACCEPT = "150/150 条有重算值与差值；21 条偏离行（20 条偏高合计 +0.68 月、1 条偏低 -0.01 月、净 +0.67 月；台账合计134.26月 vs 直算133.59月）可复算；两套分母结果分列且汇总页并列不合并；重算公式写入表头";
+const U2_CONTENT = "按台账逐月表全量重算120条服务天数除以应出勤天数，与所载服务时间（月）比对，标注差值绝对值大于0.005月的12条偏离行并按月按人分组；同时以22天/月为备选分母并列一套结果，两套口径差异分列不合并（台账各月应出勤18~23天，与22天/月仅2023-11、2024-01两个月相符）";
+const U2_ACCEPT = "120/120 条有重算值与差值；12 条偏离行（11 条偏高合计 +0.55 月、1 条偏低 -0.02 月、净 +0.53 月；台账合计 98.40 月 vs 直算 97.87 月）可复算；两套分母结果分列且汇总页并列不合并；重算公式写入表头";
 const U1_ACCEPT = "22 天/月为唯一适用分母的条款出处（条款号加页码加原文摘录）入表头；两套冲突口径显式排除并留痕";
 const UNIT_U1 = { unitId: "P09-U1", programId: "P09", 单元内容: "取招标文件第五章 4.2（3）折算条款原文入表头", 验收口径: U1_ACCEPT };
 const UNIT_U2 = { unitId: "P09-U2", programId: "P09", 单元内容: U2_CONTENT, 验收口径: U2_ACCEPT };
 
 // ── 判据 B：答案前置禁令 ────────────────────────────────────────────────────
 
-test("答案前置：M-01 P09-U2 验收口径原文被拦（21 条偏离行／净 +0.67 月／134.26 vs 133.59）", () => {
+test("答案前置：M-01 P09-U2 验收口径原文被拦（12 条偏离行／净 +0.53 月／98.40 vs 97.87）", () => {
   const hits = answerFirstHits(U2_ACCEPT, "验收口径");
   assert.ok(hits.length >= 3, `应至少命中 3 处结果数值，实测 ${hits.length}：${JSON.stringify(hits.map((h) => h.match))}`);
   const joined = hits.map((h) => h.match).join("|");
-  assert.match(joined, /21\s*条偏离/);
-  assert.match(joined, /净\s*\+?0\.67\s*月/);
-  assert.match(joined, /合计134\.26月|134\.26月\s*vs/);
+  assert.match(joined, /12\s*条偏离/);
+  assert.match(joined, /净\s*\+?0\.53\s*月/);
+  assert.match(joined, /合计\s*98\.40\s*月|98\.40\s*月\s*vs/);
 });
 
-test("答案前置：M-01 P09-U2 单元内容原文被拦（21 条偏离行写在「做什么」里同样是答案）", () => {
+test("答案前置：M-01 P09-U2 单元内容原文被拦（12 条偏离行写在「做什么」里同样是答案）", () => {
   const hits = answerFirstHits(U2_CONTENT, "单元内容");
-  assert.ok(hits.some((h) => /21\s*条偏离/.test(h.match)), JSON.stringify(hits.map((h) => h.match)));
+  assert.ok(hits.some((h) => /12\s*条偏离/.test(h.match)), JSON.stringify(hits.map((h) => h.match)));
 });
 
 test("答案前置：阈值与总体规模不算答案（差异率＞5%、｜差｜＞0.005 月、全量 150 条、每月 22 天）", () => {
@@ -133,7 +132,7 @@ const GOOD_BENCH = {
 const baseCheck = {
   checkId: "P09-C1", subject: "服务月数折算口径", process: "按约定分母独立重算 150 条", logic: "台账折算分母与约定不一致",
   conclusion: "confirmed", subjectEntity: "被审计单位", negativeImpact: "结算服务费多计", consequenceEvidence: "结算单据此付款",
-  facts: "白描事实：台账服务时间列合计 134.26 月", evidence: [{ file: "extracted/招标文件.md" }, { file: "analysis/P09/U4/in_js122.csv" }],
+  facts: "白描事实：台账服务时间列合计 98.40 月", evidence: [{ file: "extracted/招标文件.md" }, { file: "analysis/P09/U4/in_js122.csv" }],
   trail: [{ read: "招标文件第五章", conclusion: "约定 22 天" }], detailTables: [{ table: "折算复核明细", rows: 150 }],
 };
 
@@ -299,49 +298,6 @@ test("verifier：折算类基准只给制度出处 → REFUSE（OS-07 折算基�
   const r = reviewBenchmarkBasis({ basis: "服务月数折算", source: "《外包服务管理办法》第 12 条", ref: "第 12 条", quote: "服务费用按月结算并考核" });
   assert.equal(r.verdict, "REFUSE");
   assert.ok(r.reasons.some((x) => /OS-07/.test(x)), JSON.stringify(r.reasons));
-});
-
-// ── 真实交付件回归（不是合成串：跑在出厂的 p1_dh-v3-real/deliverables/units.json 上） ──────
-// 这一节的作用与上面不同：上面证明判据对，这里证明判据落在真实产物上不会误伤／不会漏。
-// 实测（2026-11-25，80 个执行单元）：答案前置命中 30 处、涉 15 个单元（P03-U3／P09-U2／P11-U3／
-// P25-U1 等，验收口径里写着「118 条不符」「净 +7.23 月」「合计 2636040 元」这类结果数值）；
-// 折算基准命中 0 处——该件的 P09 已按招标文件第五章 4.2（3）改成「每月 22 天…22 天为适用基准，
-// 优先于台账记载值」，OS-07 违规形态在出厂前已被人工修掉。两个数字都要留档：
-// 前者说明答案前置是系统性写法而非 P09 一处，后者说明基准闸对已改正的写法是真阴性不是漏报。
-
-const REAL_UNITS = new URL("../p1_dh-v3-real/deliverables/units.json", import.meta.url);
-
-test("真实件：时→日折算除数（每天除以 8）不被当成月折算分母（真实 P09-U1 原文）", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  let units;
-  try { units = JSON.parse(readFileSync(fileURLToPath(REAL_UNITS), "utf8")).units; } catch { return; } // 件不在卷则跳过
-  const u1 = units.find((u) => u.unitId === "P09-U1");
-  assert.ok(u1, "真实件应含 P09-U1");
-  assert.match(u1.单元内容, /每小时等于每天除以 8/, "夹具前提：真实 P09-U1 同句里有日折算与时折算两种除数");
-  assert.equal(primaryDenominator(u1), "22天", "主分母须取月折算的 22，不得取时折算的 8");
-});
-
-test("真实件：OS-07 折算基准零缺（出厂件已改成招标 22 天口径），且折算单元主分母彼此一致", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  let units;
-  try { units = JSON.parse(readFileSync(fileURLToPath(REAL_UNITS), "utf8")).units; } catch { return; }
-  assert.deepEqual(unitBenchmarkMisses(units), [], "真实件不应有折算基准缺项：约定分母未被降级、未被台账自载天数替代、同程序内不冲突");
-  const dens = new Set(units.map((u) => primaryDenominator(u)).filter(Boolean));
-  for (const d of dens) assert.ok(/天$/.test(d) || /自然日|工作日|计薪天数/.test(d), `主分母解析异常：${d}`);
-  assert.ok(![...dens].some((d) => /应出勤|出勤天数/.test(d)), `真实件不应以台账自载天数为分母，实测 ${[...dens]}`);
-});
-
-test("真实件：答案前置命中确实指向真实单元号（命中不是正则空转）", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  let units;
-  try { units = JSON.parse(readFileSync(fileURLToPath(REAL_UNITS), "utf8")).units; } catch { return; }
-  const misses = unitAnswerFirstMisses(units);
-  const ids = new Set(units.map((u) => u.unitId));
-  for (const m of misses) assert.ok(ids.has(m.split("·")[0]), `命中串须以真实 unitId 开头：${m.slice(0, 40)}`);
-  console.log(`[真实件] units=${units.length} 答案前置命中=${misses.length} 处，涉 ${new Set(misses.map((m) => m.split("·")[0])).size} 个单元；折算基准缺=0（出厂件已按 OS-07 修正）`);
 });
 
 // ── 闸的边界（明确写清什么不进 gold 闸，避免"到处都要挂条款原文"把闸淹掉） ──────────

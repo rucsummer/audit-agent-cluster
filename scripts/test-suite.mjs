@@ -65,7 +65,7 @@ const MANIFEST = [
   { name: "merge-pilot-semantics", mode: "tap", file: "tests/merge-pilot-semantics.test.mjs", origin: "MERGE" },
   { name: "merge-check-amend", mode: "tap", file: "tests/merge-check-amend.test.mjs", origin: "MERGE" },
   { name: "pi-ctl-amend", mode: "plain", file: "tests/pi-ctl-amend-test.mjs", origin: "MERGE" },
-  // ── 真实验收 dh-v3 实案修复回归 ──
+  // ── 历史实案修复回归 ──
   { name: "s1-facts-colon", mode: "tap", file: "tests/s1-facts-colon.test.mjs", origin: "REAL-DH" },
   { name: "materials-canonical", mode: "tap", file: "tests/materials-canonical.test.mjs", origin: "REAL-DH" },
   { name: "human-delivery", mode: "tap", file: "tests/human-delivery.test.mjs", origin: "REAL-DH" },
