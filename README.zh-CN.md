@@ -3,6 +3,29 @@
 **基于 [`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable) 的可恢复多 agent 内审集群**：分段流水线、人工审批门禁、fail-closed 机器闸、崩溃接续。
 
 > English: [README.md](README.md)
+<p align="center">
+  <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT">
+  <img src="https://img.shields.io/badge/Node-%E2%89%A520-339933?logo=node.js&logoColor=white" alt="Node >=20">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome">
+</p>
+
+<p align="center">
+  <img src="docs/architecture/pipeline.png" alt="审计流水线：S1→S5 五段、五道人工门禁、fail-closed 机器闸、可恢复底座" width="860">
+</p>
+
+## 目录
+
+- [这是什么](#这是什么)
+- [状态](#状态)
+- [环境要求](#环境要求)
+- [快速开始](#快速开始)
+- [跑完长什么样](#跑完长什么样)
+- [配置（环境变量）](#配置环境变量)
+- [目录地图](#目录地图)
+- [常见问题](#常见问题)
+- [安全与边界](#安全与边界)
+- [许可证](#许可证)
 
 ## 这是什么
 
@@ -80,6 +103,31 @@ node scripts/flow2-s1.mjs --project-root ./my_proj --run-dir ./my_run --caller p
 每段跑完即停于人工门禁；批准与下一段都是显式的人工动作。
 段/门禁全图见 `docs/onboarding.md` 与 `docs/普通Pi会话编排_详细解决方案.md`；单发调试用 `scripts/cli.mjs`。
 
+## 跑完长什么样
+
+一个项目就是一个目录。各段跑完（并逐道门禁批准后）长这样（下列数字均为**合成示例**，见 `examples/`）：
+
+```
+my_proj/
+├── project_profile/project_brief.md   # 收件：被审计单位/期间/范围
+├── materials/                         # 你提供的源资料
+├── deliverables/                      # 只出 Word 与 Excel（人读交付件）
+│   ├── 审计通知书.docx                 # S1 通知书
+│   ├── 资料清单.xlsx                   # S1 资料索取清单
+│   ├── 审计方案.docx                   # S1 审计方案（九章）
+│   ├── 审计程序明细.xlsx               # S2 程序明细
+│   ├── 问题清单.xlsx                   # 证实问题，一行一条
+│   └── 审计发现.docx                   # S5 叙述式发现（逐问题）
+├── analysis/
+│   ├── 底稿/底稿_ISS-1_*.xlsx          # 三段式底稿（原始/过程/结论）
+│   ├── issues.json                    # 机读问题账（稳定编号）
+│   └── evidence/                      # 冻结源证据，逐条绑定发现
+└── my_run/                            # 运行账、中间稿、回执
+```
+
+`问题清单.xlsx`／`审计发现.docx` 里每条发现都能回溯到一份底稿（`ISS-x`）和一个冻结证据件。
+金额是记录额而非损失认定——定性与签章出具始终归你。
+
 ## 配置（环境变量）
 
 | 变量 | 用途 | 默认 |
@@ -110,10 +158,32 @@ pipeline/   文档提取引擎（文本层检测→VL 分派、质量自校验�
 industry/   行业参数层（示例基准、阈值、报告结构）
 docs/sop/   审计 playbook 与规格（方法论权威）
 gates/      门禁证据协议与提示词模板
-tests/      自包含测试脚本＋合成夹具（tests/fixtures/synthetic 为 TEST_ONLY 合成资料；真实项目出厂件与依赖它们的测试不随仓发布）
+tests/      自包含测试脚本＋合成夹具（tests/fixtures/synthetic 为 TEST_ONLY 合成资料）
 skills/     随仓技能契约（xlsx、de-AI-writing、internal-audit-data-scientist）
 patches/    pi-durable/chord 1.3.0 审计补丁（附逐字节原版备份）
+examples/   合成 demo 项目（采购对账）＋零配置试玩指引
 ```
+
+## 常见问题
+
+**只想试玩，要装 Jupyter 吗？** 不用。零配置路径（`npm test`＋合成全链测试）既不需要 Jupyter
+也不需要 API key。Jupyter 只是**真实跑段**的前置——集群在 run 启动时打开 Jupyter MCP 通道且 fail-closed。
+
+**要装 MinerU 吗？** 不用。MinerU 是可选的增强解析层（复杂表格，`parse_engine=mineru`，需
+`MINERU_API_BASE`）。默认 `parse_engine=none` 时扫描件/图片直接由你的视觉模型提取；`paddle-vl` 是本地断网兜底。
+
+**需要什么模型？** 任意 OpenAI 兼容 chat/completions 端点（扫描件需视觉模型）。填进
+`config/models.json` 即可，不绑定任何厂商。
+
+**能 pip install 吗？有脚手架命令吗？** 这是 git-clone-即跑的集群，不是 PyPI 包。段用
+`node scripts/flow2-sN.mjs` 跑；`scripts/cli.mjs` 做单发。没有 `create project` 脚手架——项目就是一个带
+`project_profile/project_brief.md` 的目录。
+
+**Windows 还是 Linux？** Windows 是主测平台（`py -3.12`）；Linux/macOS 经 `AUDIT_PYTHON=python3`
+可用（测试较少）。需 Node≥20＋Python 3.12＋`requirements.txt`。
+
+**仓里有真实审计数据吗？** 没有。夹具全合成（`TEST_ONLY`），规则册案例数字是合成示例。
+制度库与项目数据请自备。
 
 ## 安全与边界
 

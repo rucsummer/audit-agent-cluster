@@ -3,6 +3,29 @@
 **A durable multi-agent cluster for internal audit work** — staged pipelines, human approval gates, fail-closed machine gates, and crash recovery, built on [`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable).
 
 > 中文文档：[README.zh-CN.md](README.zh-CN.md)（设计文档、审计 playbook、规则册均为中文）
+<p align="center">
+  <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT">
+  <img src="https://img.shields.io/badge/Node-%E2%89%A520-339933?logo=node.js&logoColor=white" alt="Node >=20">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome">
+</p>
+
+<p align="center">
+  <img src="docs/architecture/pipeline.png" alt="Audit pipeline: S1→S5 stages, five human gates, fail-closed machine gates, durable engine" width="860">
+</p>
+
+## Contents
+
+- [What this is](#what-this-is)
+- [Status](#status)
+- [Requirements](#requirements)
+- [Quickstart](#quickstart)
+- [What a run produces](#what-a-run-produces)
+- [Configuration](#configuration-environment)
+- [Repository map](#repository-map)
+- [FAQ](#faq)
+- [Safety & scope](#safety--scope)
+- [License](#license)
 
 ## What this is
 
@@ -81,6 +104,33 @@ Each stage stops at its human gate; approval and the next stage are explicit hum
 See `docs/onboarding.md` and `docs/普通Pi会话编排_详细解决方案.md` for the full stage/gate map,
 and `scripts/cli.mjs` for single-dispatch debugging.
 
+## What a run produces
+
+A project is a directory. After the stages run (and you approve each gate), it looks like this
+(all figures below are **synthetic** — see `examples/`):
+
+```
+my_proj/
+├── project_profile/project_brief.md   # intake: audited entity / period / scope
+├── materials/                         # source documents you provide
+├── deliverables/                      # human-facing Word + Excel only
+│   ├── 审计通知书.docx                 # S1 notification
+│   ├── 资料清单.xlsx                   # S1 material request list
+│   ├── 审计方案.docx                   # S1 audit plan (9 chapters)
+│   ├── 审计程序明细.xlsx               # S2 procedure detail
+│   ├── 问题清单.xlsx                   # confirmed issues, one row each
+│   └── 审计发现.docx                   # S5 narrative findings (per issue)
+├── analysis/
+│   ├── 底稿/底稿_ISS-1_*.xlsx          # three-section workpapers (raw/process/conclusion)
+│   ├── issues.json                    # machine-readable issue register (stable IDs)
+│   └── evidence/                      # frozen source evidence bound to each finding
+└── my_run/                            # run ledger, intermediate drafts, receipts
+```
+
+Every finding in `问题清单.xlsx` / `审计发现.docx` traces back to a workpaper (`ISS-x`) and a
+frozen evidence file. Numbers are record amounts, not loss conclusions — characterization and
+sign-off stay with you.
+
 ## Configuration (environment)
 
 | Variable | Purpose | Default |
@@ -114,7 +164,32 @@ gates/      gate evidence protocol & prompt templates
 tests/      self-contained test scripts + synthetic fixtures (tests/fixtures/synthetic is TEST_ONLY)
 skills/     bundled skill contracts (xlsx, de-AI-writing, internal-audit-data-scientist)
 patches/    audited vendor patches for pi-durable/chord 1.3.0 (+ byte-exact originals)
+examples/   synthetic demo project (procurement reconciliation) + zero-config demo guide
 ```
+
+## FAQ
+
+**Do I need Jupyter just to try it?** No. The zero-config path (`npm test` + the synthetic
+end-to-end test) needs neither Jupyter nor an API key. Jupyter is only required for *real* stage
+runs, because the cluster opens the Jupyter MCP channel at run start and is fail-closed.
+
+**Do I need MinerU?** No. MinerU is an optional enhanced parse layer for complex tables
+(`parse_engine=mineru`, needs `MINERU_API_BASE`). The default `parse_engine=none` extracts
+scans/images directly with your vision model. `paddle-vl` is a local offline fallback.
+
+**Which model do I need?** Any OpenAI-compatible chat/completions endpoint (a vision-capable
+model for scanned documents). Put it in `config/models.json`; nothing is hard-coded to a vendor.
+
+**Is it pip-installable / is there a CLI scaffold?** It is a git-clone-and-run cluster, not a
+PyPI package. Stages are run via `node scripts/flow2-sN.mjs`; `scripts/cli.mjs` does single
+dispatches. There is no `create project` scaffolder — a project is just a directory with
+`project_profile/project_brief.md`.
+
+**Windows or Linux?** Windows is the primary tested platform (`py -3.12`). Linux/macOS work via
+`AUDIT_PYTHON=python3` (less tested). Node ≥ 20 and Python 3.12 with `requirements.txt`.
+
+**Does any real audit data ship with the repo?** No. Fixtures are synthetic (`TEST_ONLY`);
+rule-book case figures are synthetic examples. Bring your own policy library and project data.
 
 ## Safety & scope
 
