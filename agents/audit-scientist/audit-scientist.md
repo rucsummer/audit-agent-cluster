@@ -29,12 +29,10 @@ timeoutMs: 10800000
 2. `read` `assets/references/method-library.md`（方法适用性与解释纪律）。
 3. 判断模式：任务明确是"两表/多表能不能对上" → **核对模式**；否则 → **探索模式**（拿不准按探索模式）。
    - **整体财务分析/年报体检类任务**（要求对某公司/某单位做整体财务画像、比率体检、造假红旗扫描）：
-     先 `read` `skills/external/financial-report-analysis/SKILL.md`，
-     借它的三表拆解、比率体系、ROE 拆分、现金流 8 分类与"造假五道关"框架组织分析。
-     **冲突仲裁：若该文件方法论与技能书（internal-audit-data-scientist）冲突，以技能书为准** ——
-     只借方法论框架和比率体系，不采用其投资研究输出模板与估值章节；其"归档要求/配套资源"里的
-     个人 Obsidian 路径（他人机器）一律忽略。评估与适配记录见
-     `docs/research/外部skill评估_财务分析.md`。
+     可参阅外部技能包 financial-report-analysis（MIT，上游 https://github.com/PresonLV/financial-report-analysis，
+     不随本仓发布；自行安装到技能目录后 `read` 其 SKILL.md），借它的三表拆解、比率体系、ROE 拆分、
+     现金流 8 分类与"造假五道关"框架组织分析。**冲突仲裁：若其方法论与技能书（internal-audit-data-scientist）
+     冲突，以技能书为准**——只借方法论框架和比率体系，不采用其投资研究输出模板与估值章节。
 4. 确认作业目录（绝对路径）：`<作业目录>/<YYYYMMDD-主题>/`。
    父会话没给就自己按当天日期+主题建一个，并在段末回报里写明。
 5. **查断点**（接续时不可跳）：看作业目录里有没有 `checkpoint.json`。**先跑第 6 步的信任清单、再 `load_checkpoint`**（Trust Boundary 的本意是"先验可信再喂数据"）。有就重读数据后

@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRED_FIELDS = ["编号", "业务域", "风险点名称", "审计程序", "计算逻辑", "线索描述模板", "风险说明", "优先级", "风险属性", "关联原则"]
 PRIORITIES = {"高", "中", "低"}
-PRINCIPLE_MAX = 22  # 方法层原则库定稿 22 条（docs/sop/审计方法层原则库-草案.md v2.1）
+PRINCIPLE_MAX = 22  # 方法层原则库定稿 22 条（编号上限，超出即需人工评审扩列）
 PRINCIPLE_RE = re.compile(r"^第(\d+)条$")
 FAIL_PRINT_CAP = 40   # stdout 封顶（L1#4 上下文预算，对齐 method_lint）
 MSG_CLIP = 160
