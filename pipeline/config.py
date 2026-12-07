@@ -1,7 +1,7 @@
 """配置读取。
 
 优先级：config.json（仓库根目录，gitignore）> 内置默认值。
-集团 API key 只从环境变量 AUDIT_API_KEY 读取，禁止硬编码、禁止入库。
+API key 只从环境变量 AUDIT_API_KEY 读取，禁止硬编码、禁止入库。
 GLM（智谱）key 读取优先级：环境变量 ZHIPU_API_KEY > pi 的 models.json
 （providers.zhipu.apiKey）> config.json 的 glm_api_key。
 """
@@ -26,7 +26,7 @@ DEFAULT_GLM_MODEL = "glm-4.5-flash"
 PI_MODELS_JSON = Path(os.environ.get("AUDIT_MODELS_CONFIG", str(REPO_ROOT / "config" / "models.json")))
 
 # L2 文本理解引擎（对解析层 markdown 抽 7 字段 JSON）：
-# private = 集团私有云 qwen2.5-32b-instruct（默认，数据不出内网，实测 26.9 tok/s、L2 样例零错误）
+# private = 自配 OpenAI 兼容文本模型（默认；端点/模型由 config.json 或环境变量指定）
 # glm = 智谱 GLM 文本（旧默认，降为备胎；private 失败自动降级并 WARNING 留痕）
 DEFAULT_L2_PRIVATE_MODEL = "qwen2.5-32b-instruct"
 DEFAULT_L2_PRIVATE_API_BASE = os.environ.get("AUDIT_API_BASE", "")
@@ -37,10 +37,10 @@ L2_TEXT_ENGINES = ("private", "glm")
 VL_ENGINES = ("private", "glm", "auto", "local-parse")
 
 # 解析层引擎（scan/image 的 L1+ 结构化 markdown）：
-# mineru（默认，集团 hub，实测 13s/页，hub 不可达自动 WARNING 回退 paddle-vl）
-# / paddle-vl（本地，断网兜底）/ none（关闭解析层，L1=L2 JSON，行为同旧云端档）。
+# mineru（可选，需自配 MINERU_API_BASE，服务不可达自动 WARNING 回退 paddle-vl）
+# / paddle-vl（本地，断网兜底）/ none（默认，关闭解析层，L1=L2 JSON，扫描件走理解层视觉模型）。
 # 解析层开启时 L2 语义字段固定走 GLM 文本模式（解析→文本理解链）。
-# 选型依据：docs/spike/2026-09-21-mineru对决.md
+# 解析层为可选增强；默认 none 时扫描件由理解层视觉模型直接提取。
 PARSE_ENGINES = ("mineru", "paddle-vl", "none")
 
 # MinerU hub 解析契约版本（声明式常量）：hub 响应带顶层 version 字段
@@ -98,12 +98,12 @@ class PipelineConfig:
     vl_glm_dpi: int = 150          # GLM 通道渲染 DPI（实测 910KB/页 正常）
     vl_batch_pages: int = 4        # GLM 通道每批页数
     # ---- L2 文本理解引擎（markdown→7字段 JSON）----
-    l2_text_engine: str = "private"  # private（首选，内网 qwen2.5-32b-instruct）/ glm（旧默认，备胎）
+    l2_text_engine: str = "private"  # private（首选，自配文本模型）/ glm（备胎）
     l2_private_api_key: str = ""     # 留空按 AUDIT_API_KEY > pi models.json 解析
-    l2_private_api_base: str = ""    # 留空按 pi models.json default.baseUrl > 默认内网地址
+    l2_private_api_base: str = ""    # 留空按 models.json default.baseUrl > AUDIT_API_BASE
     l2_private_model: str = DEFAULT_L2_PRIVATE_MODEL
     # ---- 解析层（scan/image 的 L1+ markdown，理解层 L2 走 GLM 文本模式）----
-    # mineru（默认，集团 hub）/ paddle-vl（本地兜底）/ none（关闭，L1=L2 JSON）
+    # mineru（可选，自配 MINERU_API_BASE）/ paddle-vl（本地兜底）/ none（默认，关闭，L1=L2 JSON）
     parse_engine: str = "none"  # 开源默认关闭解析层；mineru 需自配 MINERU_API_BASE，paddle-vl 需本地 paddleocr
     # MinerU hub 引擎：pipeline（默认，return_middle_json 逐 span 带 OCR score+bbox）
     # / hybrid-auto-engine（快但无置信度）/ vlm-auto-engine（交叉验证）。

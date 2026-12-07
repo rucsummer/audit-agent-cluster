@@ -8,7 +8,7 @@
 | 分类 | 判定 | 引擎 | 成本 |
 |------|------|------|------|
 | digital | PDF 前 3 页文本 >50 字符 | PyMuPDF 文本层 | 零 |
-| scan | PDF 前 3 页文本 ≤50 字符 | 两层引擎矩阵见下（解析层默认 mineru，理解层 GLM 文本） | 模型 |
+| scan | PDF 前 3 页文本 ≤50 字符 | 两层引擎矩阵见下（解析层默认 none，理解层视觉模型） | 模型 |
 | office | docx/doc/xls/xlsx/ppt/pptx | MarkItDown；**xlsx/xls >5MB 走快速通道**（openpyxl read_only / pandas+xlrd，标 `[fast-xlsx]`）；MarkItDown 失败降级 python-docx/openpyxl/pandas+xlrd（标 `[degraded]`） | 零 |
 | image | jpg/png/tif 等 | 同 scan 视觉引擎矩阵 | 模型 |
 | skipped | 其他类型 / 损坏 / 加密 PDF | — | — |
@@ -16,15 +16,15 @@
 ## 两层引擎矩阵（正交可组合）
 
  scan/image 通道拆两层：**解析层**产 L1+ 结构化 markdown，**理解层**产 L2 语义
-字段。默认组合 = `parse_engine=mineru` + GLM 文本理解。
+字段。默认组合 = `parse_engine=none` + `vl_engine` 视觉理解（MinerU 为可选增强解析层）。
 
-### 解析层（`parse_engine`，scan/image 的 L1+，默认 mineru）
+### 解析层（`parse_engine`，scan/image 的 L1+，默认 none）
 
 | parse_engine | L1+ 产出 | 说明 |
 |--------------|---------|------|
-| `mineru`（默认） | **MinerU hub**（`tools/mineru_hub.py`，集团内网 hub，实测 13s/页）md_content 真 markdown 落 l1_text/ | 首选：零部署维护、质量与 Paddle 同档、印章环文更优（实测对比结论）。hub 不可达（连接错/超时/空结果）自动 WARNING 留痕并回退 paddle-vl |
+| `mineru`（可选） | **MinerU 服务**（`tools/mineru_hub.py`，需自配 `MINERU_API_BASE`）md_content 真 markdown 落 l1_text/ | 复杂表格还原质量高、印章环文更优。服务不可达（连接错/超时/空结果）自动 WARNING 留痕并回退 paddle-vl |
 | `paddle-vl` | 本地 PaddleOCR-VL（`tools/doc_vl.py` 子进程，提速补丁版 473s→37s/密表页） | 断网兜底；补丁代码冻结不再投入 |
-| `none` | —（L1=L2 JSON，同旧云端档） | 关闭解析层 |
+| `none`（默认） | —（L1=L2 JSON） | 关闭解析层，扫描件直接走理解层视觉模型 |
 
 ### 理解层（L2 语义字段）
 
@@ -35,19 +35,19 @@
 
 | vl_engine（仅 parse_engine=none 时生效） | L2 路径 | 适用 |
 |------------------------------------------|---------|------|
-| `private`（默认） | 集团 Qwen3-VL-32B 整卷→分页降级 | 通用，质量优先 |
+| `private`（默认） | 自配 OpenAI 兼容视觉模型（Qwen3-VL 类）整卷→分页降级 | 通用，质量优先 |
 | `glm` | 智谱 GLM 分批 4 页→逐页 | private 不可达 |
 | `auto` | private 失败自动降级 glm（WARNING 留痕） | 稳妥档 |
 | `local-parse` | 旧写法，等价 `--parse-engine paddle-vl`（保留兼容） | — |
 
 - `parse_engine` 档：L1 是结构化 markdown（真表格，对下游 agent 友好）；
   L2 JSON 挂 `parse` 块（engine/backend/pages/elapsed_s，回退时多
-  `fallback_from`，见 spike 对决文档）。
+  `fallback_from`）。
 - 子进程纪律（paddle-vl 档）：每文件按 `local_parse_pages_per_proc`（默认 4 页）
   拆独立子进程，防多页累积显存 segfault（集成设计 §5.1 红线2）；CPU 路径默认拒绝。
 - 部署前提：本地 paddleocr-vl（断网兜底通道）
   §4/§5.1（paddlepaddle-gpu 3.3.1 + paddleocr[doc-parser]，≥8GB 显存，权重 ~2.2GB；
-  该文档已降级为断网兜底方案，首选解析层为 MinerU hub）。
+  该通道为断网兜底方案；如需更高质量表格解析可选配 MinerU 服务）。
 - 提速补丁依赖 paddlex 3.7.x 内部实现：**升级 paddleocr/paddlex 必须复核补丁**
   （版本不符时 tools/doc_vl.py 自动 WARNING 回退无 patch 模式，不炸但慢）。
 
@@ -73,7 +73,7 @@ python -m pipeline run --input X --output Y \
     [--types digital,scan]   # 只跑指定类别
     [--list-only]            # 只分类不提取
     [--retry-failed]         # 重跑 manifest 中失败的文件
-    [--parse-engine X]       # 解析层：mineru(默认)/paddle-vl/none(关闭)
+    [--parse-engine X]       # 解析层：mineru(可选)/paddle-vl/none(默认，关闭)
     [--keep-pages]           # 保留 _pages/ 渲染 PNG（默认跑完删除）
 ```
 
@@ -138,7 +138,7 @@ manifest 行示例：
   引擎 `extract_quality_engine`（默认 auto=private→mineru-vlm→glm，**请求级失败才换
   引擎**；found=False 是有效响应进下一轮）。mineru-vlm=候选页渲染成 PDF 走 hub
   vlm-auto-engine 独立 VL 重读（与 hybrid 首选引擎盲区不重合，hub 不可达才降级）；
-  private key 回退链 AUDIT_API_KEY > pi models.json（同一集团平台）。
+  private key 回退链 AUDIT_API_KEY > models.json（同一端点）。
 - **产物（additive）**：`quality/<子路径>/<原件名>.json` 校验回执 sidecar（逐表锚点
   结果/重提轮次/abstain 项/置信度）；manifest 行加 `quality` 摘要、`output_quality`、
   `input_version`。修复/abstain 的表在 md 内带 `<!-- extract-quality: … -->` 标记；

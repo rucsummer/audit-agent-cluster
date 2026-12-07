@@ -4,20 +4,19 @@
 OpenAI 兼容 /chat/completions（messages content 数组 = text prompt + image_url）。
 
 引擎（config.vl_engine 或 extract_document_vl 的 engine 参数）：
-- private：集团模型平台 Qwen3-VL-32B-Instruct（默认）
+- private：自配 OpenAI 兼容视觉模型（Qwen3-VL 类，默认）
 - glm：智谱 GLM（默认 glm-4.5-flash），dpi=vl_glm_dpi、每批 vl_batch_pages
 - auto：private 整体失败（请求/解析重试耗尽）后自动降级 glm，降级写 WARNING
 - local-parse：旧解析档，等价 parse_engine=paddle-vl（保留兼容）
 
 两层正交（见 pipeline/README.md 两层矩阵）：
-- 解析层 config.parse_engine（scan/image 的 L1+ 结构化 markdown，默认 mineru）：
-  mineru = 集团 hub MinerU（tools/mineru_hub.py，13s/页，hub 不可达 WARNING
+- 解析层 config.parse_engine（scan/image 的 L1+ 结构化 markdown，默认 none）：
+  mineru = 可选 MinerU 服务（tools/mineru_hub.py，需 MINERU_API_BASE，不可达 WARNING
   回退 paddle-vl）；paddle-vl = 本地 PaddleOCR-VL（tools/doc_vl.py 子进程，
-  提速补丁版）；none = 关闭（L1=L2 JSON，行为同旧云端档）。
+  提速补丁版）；none = 关闭（L1=L2 JSON，扫描件走理解层视觉模型）。
 - 理解层（L2 语义字段）：解析层开启时固定走 GLM 文本模式对 L1 markdown
   抽 JSON（解析→文本理解链，与 local-parse 链路同构）；parse_engine=none
-  时由 vl_engine（private/glm/auto）直接出 L2。选型依据：
-  docs/spike/2026-09-21-mineru对决.md（MinerU hub 为解析层首选）。
+  时由 vl_engine（private/glm/auto）直接出 L2。
 
 模型输出 JSON 字段与 spike 一致：
 doc_type / parties / key_dates / amounts / key_clauses / signatures_seals / other
@@ -1080,7 +1079,7 @@ def call_private_text(md: str, cfg: PipelineConfig,
     """private 私有云文本模式（默认 qwen2.5-32b-instruct）：对解析层 markdown 抽 7 字段 JSON。
 
     与 call_glm_text 同构（OpenAI 兼容 /chat/completions，纯文本无图），
-    数据不出集团内网。失败按 cfg.retries 指数退避重试，耗尽抛 RuntimeError。
+    失败按 cfg.retries 指数退避重试，耗尽抛 RuntimeError。
     """
     if not cfg.l2_private_api_key:
         raise RuntimeError("未设置 private L2 key（AUDIT_API_KEY / pi models.json）")

@@ -459,9 +459,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "--parse-engine paddle-vl)")
     run.add_argument("--parse-engine", default=None,
                      choices=("mineru", "paddle-vl", "none"),
-                     help="解析层引擎（scan/image 的 L1+ markdown）：mineru(默认，"
-                          "集团hub，不可达自动回退paddle-vl)/paddle-vl(本地断网兜底)/"
-                          "none(关闭，L1=L2 JSON)")
+                     help="解析层引擎（scan/image 的 L1+ markdown）：mineru(可选，需 MINERU_API_BASE，"
+                          "不可达自动回退paddle-vl)/paddle-vl(本地断网兜底)/none(默认，关闭，L1=L2 JSON)")
     run.add_argument("--keep-pages", action="store_true",
                      help="保留 _pages/ 渲染 PNG（默认跑完删除）")
     run.add_argument("--no-extract-quality", action="store_true",

@@ -706,7 +706,7 @@ def _default_vl(png_pages: list[bytes], prompt: str, cfg):
     """缺省 VL 调用（惰性导入 extract_vl 避免循环导入）。
 
     private key 回退链：cfg.api_key（AUDIT_API_KEY 环境变量）> l2_private_api_key
-    （pi models.json，同一集团平台）。引擎由重提链逐步指定（auto 链在
+    （models.json，同一端点）。引擎由重提链逐步指定（auto 链在
     repair_table 内编排：private→mineru-vlm→glm，请求级失败才换引擎）。
     """
     from . import extract_vl as ev
