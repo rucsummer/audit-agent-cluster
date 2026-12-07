@@ -5,8 +5,8 @@ import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 export const FIXTURE_ENTITIES = {
-  companies: ["华信软件股份公司", "华信软股份公司", "华信软件股份公司滨海分公司", "中原粮贸（滨海）数据有限公司"],
-  persons: ["赵建国", "钱小明", "孙丽华", "赵建因"], // 赵建因＝OCR 一字差（模型档/人工档，不自动并）
+  companies: ["示例软件股份公司", "示例软股份公司", "示例软件股份公司滨海分公司", "示例招标数据有限公司"],
+  persons: ["张三", "李四", "王五", "张三一差（一字差变体）"], // 张三一差（一字差变体）＝OCR 一字差（模型档/人工档，不自动并）
   amounts: ["28,000元/月", "12,000元", "15500元"],
 };
 
@@ -20,26 +20,26 @@ export function makeFixtureCorpus(root) {
   mkdirSync(join(root, "extracted", "l2_struct", "结算单"), { recursive: true });
 
   const settle1 = [
-    "中原粮贸（滨海）数据有限公司采购结算单", "合同编号：HX-FW-20240615-01", "结算期间：2024年6月1日至2024年6月30日",
-    "供应商名称：华信软件股份公司",
+    "示例招标数据有限公司采购结算单", "合同编号：EX-DEMO-20240615-01", "结算期间：2024年6月1日至2024年6月30日",
+    "供应商名称：示例软件股份公司",
     "| 序号 | 服务人员姓名 | 服务时间（月） | 月单价 | 结算金额 |",
     "| --- | --- | --- | --- | --- |",
-    "| 1 | 赵建国 | 0.5 | 28,000元/月 | 14000元 |",
-    "| 2 | 钱小明 | 1 | 15500元 | 15500元 |",
-    "| 3 | 孙丽华 | 1 | 12,000元 | 12,000元 |",
-    "甲方（盖章）：中原粮贸（滨海）数据有限公司", "乙方（签字）：华信软件股份公司",
+    "| 1 | 张三 | 0.5 | 28,000元/月 | 14000元 |",
+    "| 2 | 李四 | 1 | 15500元 | 15500元 |",
+    "| 3 | 王五 | 1 | 12,000元 | 12,000元 |",
+    "甲方（盖章）：示例招标数据有限公司", "乙方（签字）：示例软件股份公司",
   ].join("\n");
   const settle2 = [
-    "## 2024年7月", "华信软股份公司服务结算表（OCR 异写件）",
+    "## 2024年7月", "示例软股份公司服务结算表（OCR 异写件）",
     "| 序号 | 服务人员姓名 | 服务天数 | 结算金额 |",
     "| --- | --- | --- | --- |",
-    "| 1 | 赵建国 | 21 | 28,000元/月 |",
-    "| 2 | 赵建因 | 21 | 15500元 |",
-    "华信软件股份公司滨海分公司 复核",
+    "| 1 | 张三 | 21 | 28,000元/月 |",
+    "| 2 | 张三一差（一字差变体） | 21 | 15500元 |",
+    "示例软件股份公司滨海分公司 复核",
   ].join("\n");
-  const labor1 = "劳动合同书\n甲方：华信软件股份公司\n乙方：赵建国 身份证号：11010119900101004X\n合同期限：2021年1月6日至2024年1月5日\n月工资：伍仟元/月（5000元/月）\n岗位：项目经理\n甲方（盖章） 乙方（签字）\n".repeat(3);
-  const labor2 = "劳动合同续签书\n甲方：华信软件股份公司滨海分公司\n乙方：钱小明\n续签期限：2023年8月9日至2026年8月8日\n原劳动合同内容不变。\n";
-  const ledger = "## 2024年6月\n| 序号 | 服务人员姓名 | 应出勤天数 | 服务天数 |\n| --- | --- | --- | --- |\n| 1 | 赵建国 | 21 | 10.5 |\n| 2 | 钱小明 | 21 | 21 |\n| 3 | 孙丽华 | 21 | 21 |\n## 2024年7月\n| 序号 | 服务人员姓名 | 应出勤天数 | 服务天数 |\n| --- | --- | --- | --- |\n| 1 | 赵建国 | 23 | 23 |\n";
+  const labor1 = "劳动合同书\n甲方：示例软件股份公司\n乙方：张三 身份证号：11010119900101004X\n合同期限：2021年1月6日至2024年1月5日\n月工资：伍仟元/月（5000元/月）\n岗位：项目经理\n甲方（盖章） 乙方（签字）\n".repeat(3);
+  const labor2 = "劳动合同续签书\n甲方：示例软件股份公司滨海分公司\n乙方：李四\n续签期限：2023年8月9日至2026年8月8日\n原劳动合同内容不变。\n";
+  const ledger = "## 2024年6月\n| 序号 | 服务人员姓名 | 应出勤天数 | 服务天数 |\n| --- | --- | --- | --- |\n| 1 | 张三 | 21 | 10.5 |\n| 2 | 李四 | 21 | 21 |\n| 3 | 王五 | 21 | 21 |\n## 2024年7月\n| 序号 | 服务人员姓名 | 应出勤天数 | 服务天数 |\n| --- | --- | --- | --- |\n| 1 | 张三 | 23 | 23 |\n";
 
   writeFileSync(join(l1, "结算单", "结算单A.pdf.md"), settle1, "utf-8");
   writeFileSync(join(l1, "结算单", "结算单B.pdf.md"), settle2, "utf-8");
@@ -58,7 +58,7 @@ export function makeFixtureCorpus(root) {
   const spans = [];
   for (const line of settle2.split("\n")) {
     if (!line.trim()) continue;
-    const junk = line.includes("赵建因");
+    const junk = line.includes("张三一差（一字差变体）");
     spans.push({ page: 1, bbox: [0, 0, 100, 10], text: line.replace(/\|/g, "").trim().slice(0, 40), score: junk ? 0.59 : 0.98, type: "table_cell" });
   }
   writeFileSync(join(root, "extracted", "l2_struct", "结算单", "结算单B.pdf.spans.json"), JSON.stringify({ parser_version: "fixture", backend: "fixture", spans }), "utf-8");
@@ -133,7 +133,7 @@ export function makeFakeFetch(opts = {}) {
     }
     if (prompt.includes("背景简报员") && prompt.includes("资料路径：")) {
       const units = unitIdsIn(prompt);
-      return reply(JSON.stringify({ what: "测试资料导航摘要", period: "2024年6月", parties: ["华信软件股份公司"], contents: "表格与条款", notable: "无", refs: [{ topic: "结算表", unit_ids: units.slice(0, 2) }] }), "brief_map");
+      return reply(JSON.stringify({ what: "测试资料导航摘要", period: "2024年6月", parties: ["示例软件股份公司"], contents: "表格与条款", notable: "无", refs: [{ topic: "结算表", unit_ids: units.slice(0, 2) }] }), "brief_map");
     }
     if (prompt.includes("背景简报员")) {
       const items = JSON.parse(prompt.slice(prompt.indexOf("[\n")));
@@ -149,7 +149,7 @@ export function makeFakeFetch(opts = {}) {
     if (prompt.includes("审计资料问答员")) {
       if (opts.answerHandler) return reply(opts.answerHandler(prompt), "local_answer");
       const units = unitIdsIn(prompt);
-      return reply(JSON.stringify({ insufficient: false, answer: "赵建国结算金额为 14000元。", evidence: [{ unit_id: units[0] ?? "", quote: "14000元" }] }), "local_answer");
+      return reply(JSON.stringify({ insufficient: false, answer: "张三结算金额为 14000元。", evidence: [{ unit_id: units[0] ?? "", quote: "14000元" }] }), "local_answer");
     }
     return reply("{}", "unknown");
   };

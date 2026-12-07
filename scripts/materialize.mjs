@@ -289,7 +289,7 @@ if (cmd === "tabularize") {
 } else if (cmd === "check") {
   // 通用性自检：src/materialize 剥注释后代码行零硬编码路径/零项目词（graphrag check 同构）
   const dir = join(import.meta.dirname, "..", "src", "materialize");
-  const PROJECT_WORDS = [/试点项目/, /示例集团/, /示例集团/, /双诚/, /ZLDSJ/, /p1_dh/];
+  const PROJECT_WORDS = [/试点项目/, /示例集团/, /示例集团/, /<历史代号>/, /ZLDSX/, /p1_xy/];
   const PATH_PATTERNS = [/[A-Za-z]:[\\/]/, /C:\\Users/, /\/Users\//, /workspace[\\/]/];
   let hits = 0;
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) {

@@ -401,7 +401,7 @@ if (!NO_PY) {
 // ---------- T10 通用性 ----------
 section("T10 通用性：src/materialize 零项目词/零硬编码路径");
 {
-  const PROJECT_WORDS = [/试点项目/, /示例集团/, /示例集团/, /双诚/, /ZLDSJ/, /p1_dh/];
+  const PROJECT_WORDS = [/试点项目/, /示例集团/, /示例集团/, /<历史代号>/, /ZLDSX/, /p1_xy/];
   const PATH_PATTERNS = [/[A-Za-z]:[\\/]/, /C:\\Users/, /\/Users\//, /workspace[\\/]/];
   let hits = 0;
   const dir = join(REPO, "src", "materialize");

@@ -36,7 +36,7 @@ function mirrorFixture(root) {
   files.push({ path: "资料/投标文件/投标件_试点项目.pdf", 类型: "采购程序", 期间: "2023年（投标时点）", note: "承接方投标文件，含报价与职级单价、派驻人员配置与承诺。" });
   files.push({ path: "资料/社保证明/社保证明.pdf", 类型: "社保合规", 期间: "2023-09", note: "社会保险个人参保证明，核参保单位与在职期间。" });
   files.push({ path: "资料/2023年试点项目服务时间台账.xlsx", 类型: "考勤工时", 期间: "2023-06~2024-04、2024-09", note: "承接方编制的按月服务人员出勤与服务时间台账。" });
-  files.push({ path: "资料/22年_双诚.xlsx", 类型: "结算付款", 期间: "2022-02~2023-01", note: "2022年度同类项目结算明细，可作单价横向比对参照件。" });
+  files.push({ path: "资料/22年_某参照.xlsx", 类型: "结算付款", 期间: "2022-02~2023-01", note: "2022年度同类项目结算明细，可作单价横向比对参照件。" });
   for (const f of files) {
     reg.demand(root, { name: f.path, source: "已有登记", status: "已到位" }); // 直登（无类型/期间）
     reg.demand(root, { name: f.path, 类型: f.类型, 期间: f.期间, note: f.note, source: "已有登记", status: "已到位" }); // agent 登记
@@ -63,7 +63,7 @@ test("33+28 镜像：主表按类聚合 6 已提供＋28 拟索取，文件明�
     const main = sheets[SHEET_MAIN].slice(1);
     const detail = sheets[SHEET_DETAIL].slice(1);
     const app = sheets[SHEET_APPENDIX].slice(1);
-    // 主表按业务类聚合：劳动合同23份＋结算单6份＋投标/社保/台账/双诚各 1 行＝6 已提供；不 inflate 件数
+    // 主表按业务类聚合：劳动合同23份＋结算单6份＋投标/社保/台账/某参照各 1 行＝6 已提供；不 inflate 件数
     assert.equal(main.filter((x) => x[4] === "已提供").length, 6, "已提供区按类聚合 6 行（23 劳动合同→1 行、6 结算单→1 行）");
     assert.equal(main.filter((x) => x[4] === "拟索取").length, 28);
     assert.equal(main.length, 34, "主表 34 行＝6＋28");
@@ -94,10 +94,10 @@ test("33+28 镜像：主表按类聚合 6 已提供＋28 拟索取，文件明�
     // 期间取值断言（明细取同文件 agent 登记值）
     const detailByName = new Map(detail.map((x) => [x[1], x]));
     assert.equal(detailByName.get("2023年试点项目服务时间台账")[3], "2023-06~2024-04、2024-09");
-    assert.equal(detailByName.get("22年_双诚")[3], "2022-02~2023-01");
+    assert.equal(detailByName.get("22年_某参照")[3], "2022-02~2023-01");
     assert.equal(detailByName.get("劳动合同_人员1")[3], "以合同载明期限为准");
-    assert.equal(detailByName.get("22年_双诚")[2], "结算付款");
-    assert.ok(detailByName.get("22年_双诚")[8].includes("参照"), "双诚备注含参照件说明");
+    assert.equal(detailByName.get("22年_某参照")[2], "结算付款");
+    assert.ok(detailByName.get("22年_某参照")[8].includes("参照"), "某参照备注含参照件说明");
     // 摘要诚实占位（S1 分析未跑）——明细逐份占位
     for (const row of detail.filter((x) => x[4] === "已提供")) assert.equal(row[5], SUMMARY_PLACEHOLDER);
     // 拟索取理由逐字（模型业务语言不许改写）——主表拟索取区
