@@ -14,7 +14,7 @@ const CHECK = {
   checkId: "P09-C1", programId: "P09", conclusion: "confirmed",
   subject: "结算服务月数折算口径", process: "按招标文件约定分母独立重算台账逐月表 150 条",
   logic: "台账折算分母与招标文件约定不一致，服务月数被放大", basis: "招标文件第五章 4.2（3）",
-  facts: "台账服务时间列合计 134.26 月，按约定 22 天分母独立重算合计 127.03 月",
+  facts: "台账服务时间列合计 98.40 月，按约定 22 天分母独立重算合计 91.02 月",
   subjectEntity: "被审计单位", negativeImpact: "结算服务费多计 150,000.00 元",
   consequenceEvidence: "6 份结算单据此金额付款，付款凭证见证据",
   evidence: [{ file: "extracted/招标文件.md", loc: "第五章 4.2（3）" }, { file: "analysis/P09/U4/in_js122.csv" }],
