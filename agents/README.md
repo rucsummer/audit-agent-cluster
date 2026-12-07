@@ -2,9 +2,9 @@
 
 > **本目录管什么**：agent 契约本体、装载口径（白名单字段）、变更登记纪律。**不管什么**：段编排（归 docs/普通Pi会话编排_详细解决方案.md——flow-v2 权威；docs/阶段编排.md 为 flow-v1 冻结基线仅历史对照）、SOP 业务口径（归 docs/sop/）。
 
-## 清单（13 个 agent）
+## 清单（15 个 agent）
 
-audit-scientist / business-analyst / **contract-analyst（目录形式，含 references/clause-taxonomy.md 与 review-checklist.md）** / doc-extractor / plan-writer / policy-checker / project-scribe / qa-gatekeeper / 复盘官 / report-writer / synthesis-analyst / verifier / working-paper-writer。
+audit-scientist / business-analyst / **contract-analyst（目录形式，含 references/clause-taxonomy.md 与 review-checklist.md）** / doc-extractor / plan-writer / policy-checker / project-scribe / qa-gatekeeper / 复盘官 / report-writer / section-writer / synthesis-analyst / unit-writer / verifier / working-paper-writer。（section-writer/unit-writer 为 write-only brief 驱动写手，2026-12-07 补登）
 
 `_retired/` 不装载（audit-orchestrator 已退役：段编排 = host 代码，orchestrator agent 从未被派发）。
 
@@ -18,7 +18,7 @@ audit-scientist / business-analyst / **contract-analyst（目录形式，含 ref
 
 装载层 `src/agents.mjs` **只接白名单字段，不是全字段生效**：
 
-- **生效字段（8 个）**：`name` / `description` / `model` / `thinking` / `timeoutMs` / `tools`（经 TOOL_MAP 映射，`replace→edit`）/ `defaultReads` / 正文 instructions。
+- **生效字段（9 个）**：`name` / `description` / `model` / `thinking` / `timeoutMs` / `idleTimeoutMs`（长思考岗保活预算，host progress 钟读取，src/agents.mjs WIRED_KEYS 在列）/ `tools`（经 TOOL_MAP 映射，`replace→edit`）/ `defaultReads` / 正文 instructions。
 - **model 缺省**：frontmatter 不写 `model` 时取环境变量 `AUDIT_DEFAULT_MODEL`（默认 `default/qwen-max`）；provider 目录见 `config/models.json`。写死模型名进契约 = 部署绑定，开源版一律走缺省。
 - 白名单外字段一律装载时 WARN 点名（每 agent 首见各打一次），防止"写了就当有"。新机制字段若要生效，必须先改装载层并在本节登记。
 
@@ -33,5 +33,5 @@ audit-scientist / business-analyst / **contract-analyst（目录形式，含 ref
 ## 写范围与只读取证
 
 - **只读复核角色的写范围收敛**在 `src/guard.mjs`（WRITE_ALLOWLIST：verifier→`verification/`、qa-gatekeeper→`qa/`、复盘官→`复盘/`，三岗的 bash 写出同拦）。执行点是 host 注册表级的唯一一道 PathGuard：每次 write/edit/bash 调用时从派发抬头 `[agent: <名> | dispatch: …]` 认出调用岗位，再按岗套白名单。
-- **只读取证三件**（`src/audit-read-tools.mjs`，作注册表扩展 `read-tools` 装入）：`search_files` / `xlsx_read` 13 岗全给；`render_pdf_page` 只给 10 个非复核岗（verifier / qa-gatekeeper / 复盘官不给——渲染落 `analysis/`，越其写白名单）。
+- **只读取证三件**（`src/audit-read-tools.mjs`，作注册表扩展 `read-tools` 装入）：`search_files` / `xlsx_read` 全岗给；`render_pdf_page` 只给非复核岗（verifier / qa-gatekeeper / 复盘官不给——渲染落 `analysis/`，越其写白名单）。
 - resume 孤儿任务补超时熔断（host `armResumeTimeouts`）；compaction 失败经 `pi.live.compactionFailure` 观测落 RunLedger receipt。

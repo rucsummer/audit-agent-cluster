@@ -8,15 +8,15 @@
 
 This project orchestrates a team of specialized LLM agents to carry out an internal-audit engagement end to end:
 
-- **S1 Plan** — intake project facts, draft the audit plan and a structured procedure list (`programs.json`); human gate **G1** approves.
-- **S2 Domain split** — decompose procedures into business domains and writing units; parallel section writers with contract-checked outputs.
-- **S3 Execution** — data analysis agents (Jupyter-backed `audit-scientist`, business/contract analysts) run full-population checks; every finding carries evidence bindings.
+- **S1 Plan** — notification + initial material list go to gate **G2** first; intake analysis merges into the plan sent to **G1** for approval.
+- **S2 Domain split** — decompose procedures into business domains and writing units; parallel section writers with contract-checked outputs (no separate stop; rides the G1 plan version).
+- **S3 Execution** — data analysis agents (Jupyter-backed `audit-scientist`, business/contract analysts) run full-population checks; every finding carries evidence bindings. No independent stop (former G3 abolished); confirmed issues feed S4 immediately.
 - **S4 Evidence & working papers** — evidence packages, three-section workpapers (raw / process / conclusion), issue register with stable numbering.
 - **S5 Reporting** — human-readable summaries and reports rendered from the approved issue register; final conclusions and sign-off always belong to humans (**G4/G6**).
 
 Design principles:
 
-- **Humans decide, agents prepare.** Six approval gates (G1–G6) are human-only. Agents produce facts, evidence, and *suggested* characterizations — never final audit conclusions.
+- **Humans decide, agents prepare.** Five approval gates (G2→G1→G4→G5→G6) are human-only. Agents produce facts, evidence, and *suggested* characterizations — never final audit conclusions.
 - **Fail-closed gates.** Machine gates (completeness, evidence binding, human-readability scans, version/contract hygiene) block delivery on failure; nothing silently degrades.
 - **Durable execution.** Every dispatch is persisted (SQLite) with request-id idempotency; a crashed run resumes by re-running the same command. Vendor mitigations for two upstream pi-stack bugs are applied as audited patches (`patches/`).
 - **Evidence-first.** Findings must cite real source rows/clauses; fabricated clause numbers or numbers are rejected by gates and by the independent `verifier` agent.
