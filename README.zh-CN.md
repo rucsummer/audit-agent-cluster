@@ -1,0 +1,106 @@
+# audit-agent-cluster（审计 agent 集群）
+
+**基于 [`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable) 的可恢复多 agent 内审集群**：分段流水线、人工审批门禁、fail-closed 机器闸、崩溃接续。
+
+> English: [README.md](README.md)
+
+## 这是什么
+
+把一支分工明确的 LLM agent 团队编排起来，端到端跑完一个专项审计项目：
+
+| 段 | 干什么 | 人工门禁 |
+|---|---|---|
+| S1 方案 | 收件项目事实、拟审计方案与结构化程序清单（programs.json） | G1 方案批准 |
+| S2 分域 | 程序拆业务域与写作单元，并行写手按契约产出 | G2 |
+| S3 执行 | audit-scientist（Jupyter 内核）/业务/合同分析 agent 全量核查，发现逐条绑证据 | G3 |
+| S4 证据与底稿 | 证据包、三段式底稿（原始/过程/结论）、稳定编号的问题账 | G4 定性批准 |
+| S5 报告 | 从批准后的问题账渲染人读小结与报告 | G5/G6 出具归人 |
+
+设计原则：
+
+- **人拍板，agent 备料。** G1–G6 六道审批门禁只归人。agent 出事实、证据与定性*建议*，不出最终审计结论。
+- **fail-closed 闸。** 完整性三查、证据绑定、人读机扫、版本/契约卫生等机器闸不过即阻断交付，不静默降级。
+- **可恢复执行。** 每次派发落 SQLite、requestId 幂等；进程崩溃后重跑同命令即接续。pi 库栈两个上游缺陷的缓解补丁经审计后随仓分发（`patches/`，附逐字节原版备份）。
+- **证据先行。** 发现必须引用真实源行/条款；编造条款号与数字会被闸和独立 `verifier` agent 打回。
+
+方法论随仓发布：`docs/sop/`（审计 playbook 与规格）、`规则层/`（分域规则册）、`industry/`（行业参数层）。**规则册中的案例数字全部为合成示例**；制度库与项目数据请自备。
+
+## 状态
+
+研究级（v0.9.x），从真实内审生产实践提炼而来。可跑，但请预期粗糙边缘。文档以中文为主；主测试平台为 Windows（Python 启动器 `py -3.12`），Linux/macOS 经 `AUDIT_PYTHON=python3` 可用（测试较少）。
+
+## 环境要求
+
+- Node.js ≥ 20
+- Python 3.12（`pip install -r requirements.txt`）
+- 任一 OpenAI 兼容 chat/completions 端点
+- 可选：Jupyter server + `jupyter-mcp-server`（audit-scientist 的内核通道）
+- 可选：MinerU 兼容解析端点（扫描件解析层，`MINERU_API_BASE`）
+
+## 快速开始
+
+```bash
+npm install                     # postinstall 自动施加两个 vendor 补丁（见 patches/README.md）
+pip install -r requirements.txt
+
+cp config/models.example.json config/models.json   # 填 baseUrl / apiKey / 模型目录
+cp config/mcp.example.json    config/mcp.json      # 仅 Jupyter 分析通道需要
+
+npm test                        # 版本/契约/注释卫生三套件
+node tests/flow2-e2e-v3.test.mjs                   # 合成资料全链自测（不触真实数据、不调 API）
+```
+
+对项目工作区跑段（每个项目一个目录：`project_profile/`、`materials/`、`deliverables/`、`analysis/`）：
+
+```bash
+node scripts/flow2-s1.mjs --project-root <路径> --run-dir <路径> --caller pi-main
+```
+
+段/门禁全图见 `docs/onboarding.md` 与 `docs/阶段编排.md`；单发调试用 `scripts/cli.mjs`。
+
+## 配置（环境变量）
+
+| 变量 | 用途 | 默认 |
+|---|---|---|
+| `AUDIT_MODELS_CONFIG` | models.json 路径（provider 目录＋key） | `config/models.json` |
+| `AUDIT_PROVIDER` | models.json 里的 provider id | `default` |
+| `AUDIT_DEFAULT_MODEL` | 干活 agent 默认模型 | `default/qwen-max` |
+| `AUDIT_ROOT_MODEL` | host/root 任务模型 | `default/glm-4.6` |
+| `AUDIT_MCP_CONFIG` | 含 `jupyter-mcp` 条目的 MCP 配置 | `config/mcp.json` |
+| `AUDIT_POLICY_KB_DIR` | 制度库根目录（合规比对检索源） | 未配置→提示词如实降级 |
+| `AUDIT_EXPERIENCE_VAULT` | 经验库根目录（可选） | 未配置 |
+| `AUDIT_PYTHON` | Python 启动器 | `py -3.12`（win）/ `python3` |
+| `AUDIT_API_KEY` / `AUDIT_BASE_URL` | Python 工具链凭据（pipeline/identify_materials/contract_linker） | 从 models.json 读 |
+| `MINERU_API_BASE` | MinerU 解析端点（可选） | 未配置→解析层关闭 |
+| `CONSOLE_DIR` | 外部驾驶舱同步（可选） | 未配置→跳过 |
+
+key 运行时只进内存；`config/models.json`、`config/mcp.json`、`config.json` 永不入库（已 gitignore）。
+
+## 目录地图
+
+```
+src/        引擎：host/dispatch、闸、问题账、证据绑定、交付物、graphrag/物化层
+scripts/    段入口（flow2-s1…s5）、渲染器、CLI、数据执行引擎（ae.py）
+agents/     agent 角色契约（frontmatter＋指令）
+tools/      Python 工具链：底稿工厂、人读机扫、规则引擎、提取辅助
+pipeline/   文档提取引擎（文本层检测→VL 分派、质量自校验自纠）
+规则层/      审计规则册（YAML，分域核查逻辑）
+industry/   行业参数层（示例基准、阈值、报告结构）
+docs/sop/   审计 playbook 与规格（方法论权威）
+gates/      门禁证据协议与提示词模板
+tests/      自包含测试脚本＋合成夹具（tests/fixtures/cluster2-v3 为 TEST_ONLY 合成资料）
+skills/     随仓技能契约（xlsx、de-AI-writing、internal-audit-data-scientist、financial-report-analysis）
+patches/    pi-durable/chord 1.3.0 审计补丁（附逐字节原版备份）
+```
+
+## 安全与边界
+
+- 本软件辅助**内审专业人员**，不替代职业判断；产出在人工批准前一律是草稿。
+- 仓内不含任何真实项目数据：夹具为合成或匿名化，规则册案例数字为合成示例。
+- 喂给你所配置模型端点的数据，其保密责任由使用者承担。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
+
+第三方：`@earendil-works/pi-durable`、`pi-ai`、`chord`（MIT）；`skills/external/financial-report-analysis`（MIT，© PresonLV，原 LICENSE 随目录保留）。`patches/*.orig-1.3.0` 为 MIT npm 产物的逐字节备份，供补丁审计。

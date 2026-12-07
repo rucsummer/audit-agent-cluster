@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "jupyter-mcp": {
+      "command": "jupyter-mcp-server",
+      "args": [],
+      "env": {
+        "JUPYTER_URL": "http://127.0.0.1:8888",
+        "JUPYTER_TOKEN": "REPLACE_ME"
+      }
+    }
+  }
+}

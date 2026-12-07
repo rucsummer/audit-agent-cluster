@@ -1,0 +1,28 @@
+# 项目级数据血缘声明（pipeline/sources.py 消费）
+# 用途：审计签字负责时的字段级血缘凭据——哪个字段来自哪一页/哪一批 VL、置信度多少。
+# 没有本文件时管线行为与旧版完全一致（向后兼容）；格式错误会显式报错，不静默跳过。
+version: 1
+sources:
+  - id: meter_reading_2023
+    type: scan_pdf
+    path_pattern: "电费/2023-2024/抄表单/2023/*.pdf"
+    parser: qwen3-vl-32b
+    confidence_threshold: 0.90
+    fields:
+      doc_type: vl                  # 简写：默认 ref=vl、confidence=0.95
+      parties:
+      key_dates:
+      key_clauses:
+      amounts:
+      signatures_seals: {source: vl, ref: "batch1/L2", confidence: 0.95}
+  - id: meter_reading_2024
+    type: scan_pdf
+    path_pattern: "电费/2023-2024/抄表单/2024/*.pdf"
+    parser: qwen3-vl-32b
+    confidence_threshold: 0.90
+    fields:
+      doc_type: {source: vl, ref: "batch1/L2", confidence: 0.95}
+      parties: {source: vl, ref: "batch1/L2", confidence: 0.95}
+      key_dates: {source: vl, ref: "batch1/L2", confidence: 0.95}
+      key_clauses: {source: vl, ref: "batch1/L2", confidence: 0.95}
+      amounts: {source: vl, ref: "batch1/L2", confidence: 0.95}

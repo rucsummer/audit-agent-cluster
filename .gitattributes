@@ -1,0 +1,3 @@
+# 全仓不做 EOL 归一化：patches/*.orig-1.3.0 是 npm 产物逐字节备份，
+# apply-vendor-patches.mjs 按字节比对施加补丁，CRLF 转换会破坏校验。
+* -text

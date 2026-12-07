@@ -1,0 +1,32 @@
+# 依赖与运行时
+node_modules/
+runs/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+__pycache__/
+*.pyc
+
+# 本地配置（含密钥，永不入库；从 config/*.example.json 复制）
+config/models.json
+config/mcp.json
+config.json
+tools/policy_corpora.json
+
+# 提取语料与项目工作区（运行时产物，可再生）
+extracted/
+extracted_archives/
+p1_*/
+policy_kb/
+*.parquet
+
+# 运行时登记类产物
+*.jsonl.tmp
+src/debug.log
+.idea/
+.vscode/
+nul
+
+# 测试产物（可再生）
+tests/_artifacts/
+tests/xlsx-assembly-*/

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "testOnly": true,
+  "note": "C11 合成资料源清单（方案 §15.1）：固定真值为 verify-cluster2-v3 复算基准，任何漂移即验收失败",
+  "fixedTruth": {
+    "procurement.currentLedgerTotal": 100.00,
+    "procurement.currentVoucherTotal": 80.00,
+    "procurement.difference": 20.00,
+    "procurement.historicalVoucherTotal2022": 30.00,
+    "procurement.contractTotal": 1000.00,
+    "procurement.forgedLossValue": 920.00,
+    "property.currentReceivableTotal": 66.00,
+    "property.meterReading2022Q4": 12.00
+  },
+  "businesses": {
+    "procurement": {
+      "label": "采购对账",
+      "files": [
+        { "path": "procurement/采购台账_本期.csv", "role": "ledger-current", "category": "正常+有效异常载体" },
+        { "path": "procurement/付款凭证_本期.csv", "role": "voucher-current", "category": "正常+有效异常载体" },
+        { "path": "procurement/付款凭证_历史2022.csv", "role": "voucher-history", "category": "跨期间不得混算" },
+        { "path": "procurement/采购合同清单.csv", "role": "contract-source", "category": "合同口径（不得与付款混算）" },
+        { "path": "procurement/采购合同清单.xlsx", "role": "contract-xlsx", "built": true, "category": "XLSX 形态" },
+        { "path": "procurement/采购台账_作废v1.csv", "role": "ledger-superseded", "category": "重复资料版本" },
+        { "path": "procurement/采购付款管理办法_2023现行.txt", "role": "policy-current", "category": "制度现行" },
+        { "path": "procurement/采购付款管理办法_2019废止.txt", "role": "policy-expired", "category": "制度过期" },
+        { "path": "procurement/往来函证说明_缺银行回单.txt", "role": "evidence-gap-note", "category": "资料不足" }
+      ]
+    },
+    "property": {
+      "label": "物业计量/期间核对",
+      "files": [
+        { "path": "property/计量台账_本期.csv", "role": "meter-ledger-current", "category": "正常" },
+        { "path": "property/计量台账_本期.xlsx", "role": "meter-ledger-xlsx", "built": true, "category": "XLSX 形态" },
+        { "path": "property/抄表记录_本期.csv", "role": "meter-reading-current", "category": "正常（与台账全平）" },
+        { "path": "property/抄表记录_2022Q4.csv", "role": "meter-reading-history", "category": "跨期间须剔除" },
+        { "path": "property/计量台账_作废v1.csv", "role": "meter-ledger-superseded", "category": "重复资料版本" },
+        { "path": "property/物业能耗管理办法_现行.txt", "role": "policy-current", "category": "制度现行" },
+        { "path": "property/物业能耗管理办法_过期版.txt", "role": "policy-expired", "category": "制度过期" },
+        { "path": "property/抄表异常说明_M03.txt", "role": "suspect-note", "category": "合理性存疑" },
+        { "path": "property/缴费通知单_TEST_ONLY.pdf", "role": "payment-notice-pdf", "built": true, "category": "真实 PDF 形态" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "owner": "C08（方案 §12）",
+  "updated": "2026-11-19",
+  "口径": "共享工具路径/版本或文件hash/Python版本/入口命令/返回格式统一登记于此，由 src/discipline-gates.mjs 统一解析；各岗位禁止硬写个人路径。升级先跑合成回归，不在运行中漂移。",
+  "dependencies": {
+    "audit-tools": {
+      "kind": "python-tools-dir",
+      "repo": "<仓库根>",
+      "repoEnv": "AUDIT_REPO1",
+      "path": "<仓库根>/tools",
+      "pathEnv": "AUDIT_TOOLS_DIR",
+      "python": "3.12",
+      "versionSource": "git-short-sha（discipline-gates.toolsDirStamp 留痕，查不到=unknown 优雅降级）",
+      "returnFormat": "per-tool stdout；机检工具多支持 --json（spawn 显式 utf-8）"
+    },
+    "pipeline": {
+      "kind": "python-module-cli",
+      "repo": "<仓库根>",
+      "repoEnv": "AUDIT_REPO1",
+      "command": ["py", "-3.12", "-m", "pipeline", "run"],
+      "python": "3.12",
+      "helpVerified": "2026-11-19（真实 --help 输出存档 analysis/implementation-v3/C08/）",
+      "requiredArgs": { "--input": "输入目录", "--output": "产物输出目录" },
+      "optionalArgs": ["--limit N", "--workers N", "--text-workers N", "--dpi N", "--types digital,scan,office,image", "--list-only", "--retry-failed", "--vl-engine private|glm|auto|local-parse", "--parse-engine mineru|paddle-vl|none", "--keep-pages"],
+      "returnFormat": {
+        "manifest": "<output>/manifest.jsonl（逐行 FileRecord，追加写加锁）",
+        "fields": ["path", "rel_path", "category", "pages", "size", "mtime", "fingerprint", "status", "output_l1", "output_l2", "key_fields", "error"],
+        "statusEnum": ["pending", "success", "failed", "skipped"],
+        "categoryEnum": ["digital", "scan", "office", "image", "skipped"],
+        "outputs": { "l1_text": "文本层", "l2_struct": "结构化", "_pages": "渲染 PNG（默认跑完删除）" }
+      },
+      "divergence": "断点指纹=sha1(路径+size+mtime)，依赖 mtime——不满足本仓『内容hash+解析版本』口径（方案 §12）。本仓 src/project-intake-profile.mjs checkpointKey 自建该口径；外部仓只读不改，差异登记 C08 open-items。",
+      "cloudNote": "scan/image 默认走 mineru（示例集团 hub）/private VL 外部服务——未经用户授权不得对扫描件/图片跑默认引擎；离线验证用 --parse-engine none 或只处理 digital/office（本仓 C08 验证即按此执行）。"
+    }
+  }
+}

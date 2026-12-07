@@ -1,0 +1,778 @@
+diff --git a/src/host.mjs b/src/host.mjs
+index eb6041e..cd665a0 100644
+--- a/src/host.mjs
++++ b/src/host.mjs
+@@ -2,6 +2,7 @@
+ // 职责：段编排 = host 代码（child conversations + fanout），机器闸/恢复 = pi-durable 原生机制
+ // 纪律：G1—G6 人审在段边界由人触发，host 不代替；agent 间禁互聊，通信唯一介质 = Documents + 文件
+ import { mkdirSync } from "node:fs";
++import { createHash } from "node:crypto";
+ import { join, resolve, sep } from "node:path";
+ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+ import { defineDoc, defineTask, createRegistry, Harness, defineExtension, LiveDoc, configure } from "@earendil-works/pi-durable";
+@@ -81,9 +82,127 @@ export const RunLedger = defineDoc({
+   scope: "conversation",
+   history: "rewindable",
+   fork: "initial",
+-  initial: () => ({ stages: [], receipts: [] }),
++  initial: () => ({ stages: [], receipts: [], deadlines: {} }),
+ });
+ 
++const deadlineKey = (conversationId, requestId) => JSON.stringify([conversationId, requestId]);
++// 只落定长指纹，不把增长中的 partial 文本复制进持久黑板。
++const liveFingerprint = (value) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
++const timeoutReason = (reason, firedBy) => `${reason ?? ""}${firedBy ? `（${firedBy === "idle-watchdog" ? "空闲看门狗掐断" : "硬超时掐断"}）` : ""}`;
++
++// 墙钟先判到期再接纳进展，避免恢复后的首个快照把已过期请求救活；平手归硬期限。
++function expiredBy(b, now) {
++  if (b.firedBy) return b.firedBy;
++  const idleAt = b.lastProgressAt + b.idleTimeoutMs;
++  if (now < Math.min(b.deadlineAt, idleAt)) return undefined;
++  return b.deadlineAt <= idleAt ? "hard-timeout" : "idle-watchdog";
++}
++
++async function deadlineTx(tx, run, identity, { now = Date.now(), samples = {}, baseline = false, evaluate = true } = {}) {
++  const ledger = await tx.doc(RunLedger, run.root.id);
++  const key = deadlineKey(identity.conversationId, identity.requestId);
++  ledger.deadlines ??= {};
++  const budgets = ledger.deadlines;
++  budgets[key] ??= { ...identity, liveFps: {} };
++  // 赋值表达式返回未跟踪的右值，后续修改必须重取 tx.doc 草稿，首次已过期时也要原子落盘。
++  const b = budgets[key];
++  let newlyFired = false;
++  const firedBy = b.settled || !evaluate ? b.firedBy : expiredBy(b, now);
++  if (firedBy && !b.firedBy) {
++    b.firedBy = firedBy;
++    b.firedAt = now;
++    newlyFired = true; // tx.doc 的同一事务把首次触发锁定，abort 必须在提交完成之后。
++  }
++  if (!b.firedBy && !b.settled) {
++    const fps = b.liveFps ??= {};
++    for (const [id, fp] of Object.entries(samples)) {
++      if (!baseline && fps[id] !== undefined && fps[id] !== fp) b.lastProgressAt = Math.max(b.lastProgressAt, now);
++      fps[id] = fp; // 新 watch/新发现子会话只建立基线，不赠送空闲时间。
++    }
++  }
++  return { budget: JSON.parse(JSON.stringify(b)), newlyFired };
++}
++
++async function updateDeadline(run, identity, options) {
++  return run.root.commit((tx) => deadlineTx(tx, run, identity, options), run.ctx);
++}
++
++// 本卡的常驻资源集中登记；先置 stopped，再等待扫描/订阅创建落定，防 finally 后重新挂回 watch。
++function deadlineScope(run) {
++  const scopes = run._deadlineScopes ??= new Set();
++  const scope = {
++    stopped: !!run._closed, timers: new Set(), watches: new Set(), pending: new Set(),
++    track(promise) {
++      const p = Promise.resolve(promise);
++      scope.pending.add(p);
++      p.then(() => scope.pending.delete(p), () => scope.pending.delete(p));
++      return p;
++    },
++    timer(handle) { if (scope.stopped) { clearTimeout(handle); clearInterval(handle); } else scope.timers.add(handle); handle.unref?.(); return handle; },
++    async watch(id, listener) {
++      if (scope.stopped) return;
++      const w = await run.harness.watchDoc(LiveDoc, id, run.ctx);
++      if (!w) return;
++      if (scope.stopped) { await w.stop(); return; }
++      scope.watches.add(w);
++      // CommittedWatch 的初值在 value，start 只递送后续帧；不能把首个真实更新当初值吞掉。
++      await listener(w.value, true);
++      if (scope.stopped) return;
++      w.start((value) => {
++        if (scope.stopped) return;
++        return scope.track(listener(value, false)).catch((e) => console.error(`[host] 期限观测失败: ${String(e?.message ?? e).slice(0, 200)}`));
++      });
++      return w;
++    },
++    async stop() {
++      if (scope.closing) return scope.closing;
++      scope.stopped = true;
++      scope.closing = (async () => {
++        for (const h of scope.timers) { clearTimeout(h); clearInterval(h); }
++        scope.timers.clear();
++        for (const w of scope.watches) await w.stop().catch(() => {});
++        scope.watches.clear();
++        await Promise.allSettled([...scope.pending]);
++        scopes.delete(scope);
++      })();
++      return scope.closing;
++    },
++  };
++  scopes.add(scope);
++  return scope;
++}
++
++async function abortDeadline(run, conv, identity, checked, context = run.ctx) {
++  if (!checked.budget.firedBy || checked.budget.settled || run._closed || conv.id === run.root.id) return;
++  const key = deadlineKey(identity.conversationId, identity.requestId);
++  const aborts = run._deadlineAborts ??= new Map();
++  if (aborts.has(key)) return aborts.get(key);
++  const p = (async () => {
++    const submission = (await run.harness.inspect(context)).submissions.find((s) => s.type === "input" && s.conversationId === conv.id && s.requestId === identity.requestId);
++    // queued 预算不属于当前 placed 请求；原子撤回若报告 already_placed 才升级为会话取消。
++    if (submission?.status === "queued") {
++      const result = await run.harness.abortSubmission(submission.id, context, conv.id);
++      if (result !== "already_placed") return;
++    } else if (!submission && !identity.requestId.startsWith("resume-task:")) return;
++    if (checked.newlyFired) console.error(`[host] ${identity.agentName ?? "?"}(${identity.requestId}) ${checked.budget.firedBy === "idle-watchdog" ? "空闲看门狗触发：pi.live 停更" : "硬超时"}，abort 会话 ${conv.id}`);
++    await conv.abort(context);
++  })();
++  aborts.set(key, p);
++  // 失败可再检查重试，首次归因仍由持久文档锁定。
++  p.catch(() => { if (aborts.get(key) === p) aborts.delete(key); });
++  return p;
++}
++
++async function finishDeadline(run, identity) {
++  let budget;
++  await run.root.commit(async (tx) => {
++    const b = (await tx.doc(RunLedger, run.root.id)).deadlines?.[deadlineKey(identity.conversationId, identity.requestId)];
++    if (b) { b.settled = true; budget = JSON.parse(JSON.stringify(b)); }
++  }, run.ctx);
++  run._deadlineAborts?.delete(deadlineKey(identity.conversationId, identity.requestId));
++  return budget;
++}
++
+ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _storageRetried = false, models: modelsOverride, mcp = true } = {}) {
+   mkdirSync(runDir, { recursive: true });
+   const models = modelsOverride ?? loadProviderModels(); // models 可注入：真 harness 自测用 faux provider（tests/program-task-test.mjs）
+@@ -148,10 +267,8 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
+     return openRun(runDir, { cwd, readOnly, _storageRetried: true, models: modelsOverride, mcp });
+   }).catch(fail);
+   // runRef 先就位再 resume：续跑回来的 program 任务相位随时可能开火，闭包不能拿到空 run
+-  runRef.current = { harness, runDir, cwd: resolve(cwd), ctx, mcpJupyter, control: undefined, _compactionWatches: new Map() };
+-  // readOnly（纯查询）：不 resume——不开调度就没有续跑副作用，框架 viewer 语义（pi-durable：
+-  // "Read-only viewers never start scheduling"）。这是 C01"观察连接不得触发执行"的落点。
+-  if (!readOnly) { try { harness.resume(); } catch (e) { await fail(e); } } // 续跑上次进程遗留的未完成任务（pi-durable 内生崩溃恢复）
++  runRef.current = { harness, runDir, cwd: resolve(cwd), ctx, mcpJupyter, readOnly, control: undefined, _compactionWatches: new Map(), _deadlineScopes: new Set() };
++  // root/资源登记先齐，再检查遗留期限及 resume，任务相位不能见到半装配的 run。
+   const root = await harness.root(ctx, { agent: { model: { provider: "default", modelId: "glm-4.6" } } }).catch(fail);
+   // 早期 run 目录里的 index.json 是历史遗物：本文件早就不读也不写它，权威状态只在 session.sqlite。
+   // resume 孤儿任务补超时：dispatch-wait 路径的超时定时器随父进程一同死掉，harness.resume() 续跑起来的
+@@ -162,13 +279,19 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
+     root, readOnly, programTask,
+     // compaction 观测句柄按会话登记，close 时统一摘（watch 不摘会一直占着 pi.live 内存态）
+     close: async () => {
+-      for (const w of runRef.current._compactionWatches.values()) { try { await w.stop(); } catch { /* 观测旁路不拦关闭 */ } }
+-      runRef.current._compactionWatches.clear();
++      run._closed = true;
++      await Promise.all([...run._deadlineScopes].map((s) => s.stop()));
++      for (const w of run._compactionWatches.values()) { try { await w.stop(); } catch { /* 观测旁路不拦关闭 */ } }
++      run._compactionWatches.clear();
++      run._deadlineAborts?.clear();
+       await mcpJupyter.close();
+     },
+   });
+-  // readOnly 下跳过：resume  orphans 的超时熔断只对"会被续跑的任务"有意义，viewer 不开调度无孤儿可补。
+-  if (!readOnly) await armResumeTimeouts(run).catch((e) => console.error(`[host] resume 超时补挂失败（孤儿任务失去保护）: ${String(e?.message ?? e).slice(0, 200)}`));
++  // viewer 不检查执行期限、不补 timer，也不启动调度。
++  if (!readOnly) {
++    try { await armResumeTimeouts(run); harness.resume(); }
++    catch (e) { await run.close(); await fail(e); }
++  }
+   return run;
+ }
+ 
+@@ -203,38 +326,111 @@ async function taskTimeoutMs(run, rec, fallback) {
+   return { timeoutMs: fallback, agent: null };
+ }
+ 
+-/** 给 resume 后仍在飞的 task 逐个补挂超时熔断，防止孤儿任务无限占用（时限见 taskTimeoutMs，兜底 1h）。
+- *  真正熔断前再核一次该 task 是否仍在飞——已终了（正常跑完，或同 rid 重派已取回）就不 abort，避免误伤。
+- *  abort 粒度是任务所在 conversation（框架对宿主暴露的可用杠杆就这么多）：
+- *  - root 会话身上的任务只告警不 abort——否则一条 1h 兜底会连带收掉整条 run；
+- *  - background 任务默认不在 abort 范围（框架口径：abort 只收普通任务），对它们只能算尽力观测。
+- *  导出是为了自测能用假 harness + 短超时实跑验证。 */
++/** 恢复前核对所有普通请求的持久预算，旧任务按 startedAt + 角色预算兼容。
++ *  placed 熔断会话，queued 只撤自身 input；全部过期范围预标完才允许 API 启用全局调度。
++ *  root 与 background ownership 子树不补普通熔断；活祖先只替代没有自身预算的旧 idle 探活。
++ *  真正熔断前再核请求是否在飞，资源归 run.close 管理。 */
+ export async function armResumeTimeouts(run, { now = Date.now(), timeoutMs = 3_600_000 } = {}) {
+-  const ins = await run.harness.inspect(run.ctx);
+-  const armed = [];
+-  for (const t of ins.tasks) {
+-    if (t.state.kind === "blocked") continue; // blocked（缺定义）调度器自会 orphaned，不浪费表
+-    const rec = t.record;
+-    const { timeoutMs: taskMs, agent } = await taskTimeoutMs(run, rec, timeoutMs);
+-    const base = typeof rec.startedAt === "number" ? rec.startedAt : now; // 旧记录无 startedAt → 全量
+-    const remain = Math.max(base + taskMs - now, 0);
+-    const timer = setTimeout(() => {
+-      run.harness.inspect(run.ctx)
+-        .then((ins2) => {
+-          if (!ins2.tasks.some((x) => x.record.id === rec.id)) return; // 已终了，不误伤
+-          if (rec.conversationId === run.root.id) {
+-            console.error(`[host] resume 孤儿任务超时：task=${rec.id} 挂在 root 会话，跳过 abort（避免带走整条 run）`);
+-            return;
+-          }
+-          console.error(`[host] resume 孤儿任务超时熔断：task=${rec.id} kind=${rec.kind} agent=${agent ?? "?"}（>${taskMs}ms 未终了，abort 会话 ${rec.conversationId}）`);
+-          return run.harness.conversation(rec.conversationId, run.ctx).then((c) => c.abort(run.ctx));
+-        })
+-        .catch(() => {});
+-    }, remain);
+-    timer.unref(); // 不拦宿主进程自然退出（熔断只在进程活着时有意义，死了下次 resume 再补挂）
+-    armed.push({ taskId: rec.id, remain, agent });
+-  }
+-  return armed;
++  if (run.readOnly || run._closed) return [];
++  const scope = deadlineScope(run);
++  try {
++    return await scope.track((async () => {
++      const ins = await run.harness.inspect(run.ctx);
++      const persisted = await run.harness.snapshot(RunLedger, run.root.id, run.ctx);
++      const reader = { commit: (fn, context) => run.root.commit(fn, context), snapshot: (doc, id, context) => run.harness.snapshot(doc, id, context) };
++      const candidates = [];
++      const armed = [];
++      const seen = new Set();
++      const ordinaryTasks = new Set();
++      const ordinaryConversations = new Set();
++      await run.root.commit(async (tx) => {
++        for (const t of ins.tasks) if (!await hasBackgroundOwner(tx, { taskId: t.record.id })) ordinaryTasks.add(t.record.id);
++        for (const s of ins.submissions ?? []) if (!await hasBackgroundOwner(tx, { conversationId: s.conversationId })) ordinaryConversations.add(s.conversationId);
++      }, run.ctx);
++      // 排队 input 尚无 generation task，不能从 placed 或 tasks 反推它的独立期限。
++      for (const submissionRec of ins.submissions ?? []) {
++        if (scope.stopped) break;
++        if (submissionRec.type !== "input" || submissionRec.conversationId === run.root.id || !ordinaryConversations.has(submissionRec.conversationId)) continue;
++        const key = deadlineKey(submissionRec.conversationId, submissionRec.requestId);
++        const identity = persisted?.deadlines?.[key];
++        if (!identity || identity.settled) continue;
++        const conv = await run.harness.conversation(submissionRec.conversationId, run.ctx);
++        if (!conv) continue;
++        seen.add(key);
++        const rec = ins.tasks.find((t) => ordinaryTasks.has(t.record.id) && t.record.conversationId === conv.id)?.record;
++        const descendants = await subtreeIds(reader, conv.id, run.ctx, true);
++        candidates.push({ rec, identity, conv, submissionRec, descendants, protected: true });
++      }
++      for (const t of ins.tasks) {
++        if (scope.stopped) break;
++        const rec = t.record;
++        if (t.state.kind === "blocked" || !ordinaryTasks.has(rec.id) || rec.conversationId === run.root.id) continue;
++        const submissionRec = ins.submissions?.find((s) => s.type === "input" && s.conversationId === rec.conversationId && s.status === "placed");
++        // program 本体挂在 root，但预算属于其子会话请求；旧库只有 checkpoint 时也不能被角色兜底覆盖。
++        const program = ins.tasks.find((x) => x.record.kind === "cluster2.program" && x.record.state?.checkpoint?.conversationId === rec.conversationId && (!submissionRec?.requestId || x.record.state.checkpoint.requestId === submissionRec.requestId));
++        const cp = program?.record.state.checkpoint ?? t.state.checkpoint ?? rec.state?.checkpoint;
++        const requestId = submissionRec?.requestId ?? cp?.requestId ?? `resume-task:${rec.id}`;
++        const key = deadlineKey(rec.conversationId, requestId);
++        if (seen.has(key)) continue;
++        seen.add(key);
++        const { timeoutMs: taskMs, agent } = await taskTimeoutMs(run, rec, timeoutMs);
++        const base = typeof rec.startedAt === "number" ? rec.startedAt : now;
++        const identity = { conversationId: rec.conversationId, requestId, agentName: program?.record.input.agent ?? agent ?? "?", startedAt: cp?.startedAt ?? base, deadlineAt: cp?.deadlineAt ?? base + taskMs, lastProgressAt: cp?.lastProgressAt ?? cp?.lastChangeAt ?? base, idleTimeoutMs: program?.record.input.idleTimeoutMs ?? IDLE_TIMEOUT_MS, ...(cp?.fired ? { firedBy: cp.fired } : {}) };
++        const conv = await run.harness.conversation(rec.conversationId, run.ctx);
++        if (!conv || scope.stopped) continue;
++        const descendants = await subtreeIds(reader, conv.id, run.ctx, true);
++        const ancestorBudget = persisted?.deadlines?.[key];
++        candidates.push({ rec, identity, conv, submissionRec, descendants, protected: !!program || (!!ancestorBudget && !ancestorBudget.settled) });
++      }
++      const selected = candidates;
++      for (const candidate of selected) {
++        if (scope.stopped) return armed;
++        // 活祖先只消除旧 idle 兜底；把它推至 hard 平手，旧 hard 本身仍须检查与监控。
++        if (!candidate.protected && candidates.some((ancestor) => ancestor !== candidate && ancestor.protected && ancestor.descendants.includes(candidate.conv.id))) {
++          candidate.identity.idleTimeoutMs = Math.max(candidate.identity.deadlineAt - candidate.identity.lastProgressAt, 0);
++        }
++        candidate.checked = await updateDeadline(run, candidate.identity);
++      }
++      // Conversation.abort 会启用全局调度，恢复前先用不启调度的 API 标完全部过期范围。
++      for (const candidate of selected) {
++        if (scope.stopped) return armed;
++        if (!candidate.checked.budget.firedBy || candidate.checked.budget.settled) continue;
++        if (candidate.submissionRec?.status === "queued") {
++          await run.harness.abortSubmission(candidate.submissionRec.id, run.ctx, candidate.conv.id);
++          continue;
++        }
++        const ids = new Set([candidate.conv.id, ...candidate.descendants]);
++        for (const submission of ins.submissions ?? []) {
++          if (submission.type === "input" && submission.status === "queued" && ids.has(submission.conversationId)) await run.harness.abortSubmission(submission.id, run.ctx);
++        }
++        for (const task of ins.tasks) {
++          if (ordinaryTasks.has(task.record.id) && ids.has(task.record.conversationId)) await run.harness.abortTask(task.record.id, run.ctx);
++        }
++      }
++      for (const { rec, identity, conv, submissionRec, checked } of selected) {
++        if (scope.stopped) break;
++        const requestId = identity.requestId;
++        const agent = identity.agentName;
++        const submission = submissionRec ? await run.harness.submission(submissionRec.id, run.ctx) : undefined;
++        const active = async () => {
++          if (submission) { const s = await submission.status(run.ctx); return s.status === "placed" || s.status === "queued"; }
++          return (await run.harness.inspect(run.ctx)).tasks.some((x) => x.record.id === rec.id);
++        };
++        let settledWork;
++        const onSettled = () => settledWork ??= (async () => {
++          if (!submission) return;
++          const s = await submission.status(run.ctx);
++          if (s.status !== "done" && s.status !== "unanswered") return;
++          const b = await finishDeadline(run, identity);
++          if (s.status === "unanswered" && b?.firedBy) await recordDispatchFault(run, { agentName: b.agentName, rid: requestId, conversationId: conv.id, cls: classifyFault(s.reason, s.detail), reason: timeoutReason(s.reason, b.firedBy), detail: s.detail, firedBy: b.firedBy });
++        })();
++        const monitor = await monitorDeadline(run, conv, identity, active, onSettled, checked);
++        if (scope.stopped) await monitor.scope.stop();
++        armed.push({ taskId: rec?.id, remain: Math.max(monitor.budget.deadlineAt - now, 0), agent });
++      }
++      return armed;
++    })());
++  } finally { await scope.stop(); }
+ }
+ 
+ /** 派发会话：每次派发一个独立 conversation——上下文彻底隔离（fresh 纪律：
+@@ -268,6 +464,7 @@ export async function dispatch(run, agentName, prompt, { requestId, timeoutMs, i
+     if (!gate.ok) throw new Error(`[control] 派发拒绝：${gate.reason}`);
+   }
+   if (run.readOnly) throw new Error("[control] 派发拒绝：readOnly（纯查询）入口禁止派发（C01）");
++  if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
+   const rid = requestId ?? `dispatch:${agentName}:${Date.now()}`;
+   const prev = dispatchLocks.get(rid) ?? Promise.resolve();
+   const next = prev.then(() => dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idleTimeoutMs));
+@@ -302,11 +499,11 @@ export async function watchCompactionFailures(run, conv, { agentName, rid }) {
+   const seen = (run._compactionSeen ??= new Set());
+   const watches = (run._compactionWatches ??= new Map());
+   const prev = watches.get(conv.id);
+-  if (prev) { watches.delete(conv.id); await prev.stop().catch(() => {}); } // 同一会话重挂前先摘旧 watch
+-  const watch = await run.harness.watchDoc(LiveDoc, conv.id, run.ctx);
+-  if (watch) watches.set(conv.id, watch);
+-  watch?.start(async (value) => {
+-    (run._liveActivity ??= new Map()).set(conv.id, Date.now()); // 空闲看门狗的"活"信号：pi.live 每次更新都算进展
++  if (prev) { watches.delete(conv.id); await prev.stop().catch(() => {}); }
++  if (run._closed || run.readOnly) return;
++  const scope = deadlineScope(run);
++  watches.set(conv.id, scope);
++  const watch = await scope.track(scope.watch(conv.id, async (value) => {
+     try {
+       const f = value?.compactionFailure;
+       if (!f || seen.has(f.taskId)) return;
+@@ -322,7 +519,7 @@ export async function watchCompactionFailures(run, conv, { agentName, rid }) {
+       // 观测旁路不阻塞主链（与 fanout 的观测口径一致）
+       console.error(`[host] compactionFailure 落账失败（观测丢失，不影响派发）: ${String(e?.message ?? e).slice(0, 200)}`);
+     }
+-  });
++  })).catch(async (e) => { watches.delete(conv.id); await scope.stop(); throw e; });
+   return watch;
+ }
+ 
+@@ -384,17 +581,23 @@ async function ensureDispatchConversation(run, agentName, spec, rid) {
+ }
+ 
+ async function dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idleTimeoutMs) {
++  if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
+   const conv = await ensureDispatchConversation(run, agentName, spec, rid);
+-  const submission = await conv.submit({ type: "input", content: prompt, requestId: rid }, ctx);
+-  return awaitSubmission(run, conv, submission, { agentName, rid, timeoutMs: timeoutMs ?? spec?.timeoutMs, idleTimeoutMs });
++  const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? spec?.timeoutMs, idleTimeoutMs);
++  try {
++    await updateDeadline(run, identity, { evaluate: false }); // 提交之前落盘，submit 后崩溃也不能重新赠预算。
++    if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
++    const submission = await conv.submit({ type: "input", content: prompt, requestId: rid }, ctx);
++    return await awaitSubmission(run, conv, submission, identity);
++  } finally { await stopCompactionWatch(run, conv.id); }
+ }
+ 
+ // ─── durable 派发任务（cluster2.program）：S3 程序的执行单元 ─────────────────
+ // 设计来源：pi-durable 官方示例 24-child-tasks（子任务 + on/policy 等待）与 23-subagent-background
+ // （requestId exactly-once、重启后续跑）。三相状态机：dispatch（建会话+提交）→ poll（sleepUntil 持久轮询，
+ // 不占 invocation，进程崩溃重开后睡眠自己醒来）→ retry（sleepUntil 持久退避后回 dispatch 发续跑提示）。
+-// 看门狗与硬超时的判定状态（lastFp/lastChangeAt/deadlineAt）全在 checkpoint 里——崩溃恢复后计时不断档，
+-// 这是进程内 setTimeout 方案（P0 版）给不了的。
++// 期限与首次归因（startedAt/deadlineAt/lastProgressAt/fired）进 checkpoint，真实进展指纹进 RunLedger。
++// 与普通提交共用墙钟判定，恢复时必须先判到期再读当前快照。
+ 
+ /** 续跑提示：abort 后部分产出已留在会话 transcript（引擎 convertPartial 实证），中间文件也在盘上——
+  *  明确告知 agent 从断点继续，是从"从零重做"省出整轮工时的关键一句。 */
+@@ -415,8 +618,14 @@ export const isTransientFault = (s) => {
+ };
+ 
+ /** 故障回执落 RunLedger（tx 变体：任务相位里用 runtime.commit 调它；宿主路径用 recordDispatchFault） */
+-async function recordDispatchFaultTx(tx, run, { agentName, rid, cls, reason, detail, firedBy }) {
+-  (await tx.doc(RunLedger, run.root.id)).receipts.push({ gate: "dispatch", agent: agentName, requestId: rid, mode: "fault", class: cls, reason: String(reason ?? "").slice(0, 200), ...(detail ? { detail: String(detail).slice(0, 300) } : {}), ...(firedBy ? { firedBy } : {}), at: new Date().toISOString(), ...(run.control ? { generation: run.control.generation } : {}) });
++async function recordDispatchFaultTx(tx, run, { agentName, rid, cls, reason, detail, firedBy, conversationId }) {
++  const ledger = await tx.doc(RunLedger, run.root.id);
++  const b = conversationId !== undefined ? ledger.deadlines?.[deadlineKey(conversationId, rid)] : undefined;
++  if (firedBy && b) {
++    if (b.faultRecorded) return; // resume 熔断与重新取回 submission 可能同时收尸，同一掐断只签一条回执。
++    b.faultRecorded = true;
++  }
++  ledger.receipts.push({ gate: "dispatch", agent: agentName, requestId: rid, mode: "fault", class: cls, reason: String(reason ?? "").slice(0, 200), ...(detail ? { detail: String(detail).slice(0, 300) } : {}), ...(firedBy ? { firedBy } : {}), at: new Date().toISOString(), ...(run.control ? { generation: run.control.generation } : {}) });
+ }
+ 
+ /** 故障回执落 RunLedger（宿主级路径：awaitSubmission 用） */
+@@ -424,36 +633,110 @@ async function recordDispatchFault(run, args, context = ctx) {
+   await run.root.commit((tx) => recordDispatchFaultTx(tx, run, args), context);
+ }
+ 
+-/** program 任务 poll 相位的子树探活指纹（同 awaitSubmission 的 BUG-8 修法，路径不同）：父会话
+- *  委派子代理期间自身 LiveDoc 停更，子会话（父会话名下任务持有，ownerTaskId 链）的 LiveDoc
+- *  变化也算进展。任务 runtime 的 commit 回调返回值会被当下一状态——扫描结果只能闭包带出。 */
+-export async function subtreeLiveFp(runtime, conversationId, context) {
+-  let convIds = [];
+-  let broken = false;
++// background 属性只在 owner 上也能隔断 ordinary 范围；恢复须读持久 owner，不能仅看 live task 标志。
++async function hasBackgroundOwner(tx, { taskId, conversationId }) {
++  while (taskId !== undefined || conversationId !== undefined) {
++    if (taskId !== undefined) {
++      const task = await tx.task(taskId);
++      if (!task) return false;
++      if (task.background) return true;
++      taskId = task.owner;
++      conversationId = taskId === undefined ? task.conversationId : undefined;
++    } else {
++      const conv = await tx.conversation(conversationId);
++      taskId = conv?.owner?.taskId;
++      conversationId = undefined;
++    }
++  }
++  return false;
++}
++
++/** 父会话委派期间，子树 LiveDoc 真变化也算进展，包括 background 可见进展。
++ *  ordinary 仅供取消/旧预算筛选，不能收窄进展观测；runtime.commit 的扫描结果只能闭包带出。 */
++async function subtreeIds(runtime, conversationId, context, ordinary = false) {
++  const ids = new Set([conversationId]);
+   await runtime.commit(async (tx) => {
+-    try {
++    for (const parent of ids) {
+       let cursor;
+       do {
+-        const page = await tx.scanTasks({ conversationId }, 100, cursor);
++        const page = await tx.scanTasks({ conversationId: parent }, 100, cursor);
+         for (const t of page.items) {
+-          const convs = await tx.scanConversations({ ownerTaskId: t.id }, 20);
+-          for (const c of convs.items) convIds.push(c.id);
++          if (ordinary && await hasBackgroundOwner(tx, { taskId: t.id })) continue;
++          let next;
++          do {
++            const convs = await tx.scanConversations({ ownerTaskId: t.id }, 20, next);
++            for (const c of convs.items) ids.add(c.id);
++            next = convs.next;
++          } while (next);
+         }
+         cursor = page.next;
+       } while (cursor);
+-    } catch {
+-      broken = true; // 子树探活失败不阻断：父 LiveDoc 判定仍生效
+     }
+-  }, context);
+-  if (broken) return "";
++  }, context); // 不返回业务值：runtime.commit 会把返回值当任务 state。
++  ids.delete(conversationId);
++  return [...ids].sort((a, b) => a - b);
++}
++
++export async function subtreeLiveFp(runtime, conversationId, context) {
++  const ids = await subtreeIds(runtime, conversationId, context).catch(() => []);
+   let fp = "";
+-  for (const id of convIds) {
+-    const kl = await runtime.snapshot(LiveDoc, id, context).catch(() => undefined);
+-    fp += "|" + JSON.stringify(kl ?? null);
+-  }
++  for (const id of ids) fp += "|" + JSON.stringify(await runtime.snapshot(LiveDoc, id, context).catch(() => null));
+   return fp;
+ }
+ 
++async function monitorDeadline(run, conv, identity, active, onSettled = async () => {}, initialCheck) {
++  const scope = deadlineScope(run);
++  const retire = async () => { await onSettled(); void scope.stop(); };
++  const reader = { commit: (fn, context) => run.root.commit(fn, context), snapshot: (doc, id, context) => run.harness.snapshot(doc, id, context) };
++  const watched = new Set();
++  let budget;
++  let checking;
++  const check = () => {
++    if (scope.stopped) return Promise.resolve();
++    if (checking) return checking;
++    checking = (async () => {
++      if (scope.stopped) return;
++      if (!await active()) { await retire(); return; }
++      const checked = await updateDeadline(run, identity);
++      budget = checked.budget;
++      if (!scope.stopped) await abortDeadline(run, conv, identity, checked);
++    })().finally(() => { checking = undefined; });
++    return checking;
++  };
++  const scan = async () => {
++    if (scope.stopped) return;
++    if (!await active()) { await retire(); return; }
++    const ids = [conv.id, ...await subtreeIds(reader, conv.id, run.ctx)];
++    for (const id of ids) {
++      if (scope.stopped) return;
++      if (watched.has(id)) continue;
++      watched.add(id);
++      const w = await scope.watch(id, async (value, baseline) => {
++        if (scope.stopped) return;
++        if (!await active()) { await retire(); return; }
++        const checked = await updateDeadline(run, identity, { samples: { [id]: liveFingerprint(value) }, baseline });
++        budget = checked.budget;
++        if (!scope.stopped) await abortDeadline(run, conv, identity, checked);
++      });
++      if (!w) watched.delete(id); // 子会话初建时 LiveDoc 可能尚不存在，下次发现窗必须重试。
++    }
++  };
++  try {
++    const checked = await updateDeadline(run, identity);
++    checked.newlyFired ||= initialCheck?.newlyFired ?? false;
++    budget = checked.budget;
++    if (await active() && !scope.stopped) await abortDeadline(run, conv, identity, checked);
++    else await retire();
++    if (!scope.stopped) {
++      await scope.track(scan());
++      scope.timer(setInterval(() => { scope.track(check()).catch((e) => console.error(`[host] 期限检查失败: ${String(e?.message ?? e).slice(0, 200)}`)); }, 30_000));
++      scope.timer(setInterval(() => { scope.track(scan()).catch((e) => console.error(`[host] 子树期限扫描失败: ${String(e?.message ?? e).slice(0, 200)}`)); }, 5_000));
++      scope.timer(setTimeout(() => { scope.track(check()).catch(() => {}); }, Math.max(budget.deadlineAt - Date.now(), 0)));
++    }
++    return { scope, check, get budget() { return budget; } };
++  } catch (e) { await scope.stop(); throw e; }
++}
++
+ /** program 任务的落定判定：done（含截断检测）/ 瞬时→backoff 相位退避重试 / 终败落账。 */
+ async function finalizeProgramAttempt(task, runtime, context, run, conv, rec, cp) {
+   let truncated = false;
+@@ -467,9 +750,9 @@ async function finalizeProgramAttempt(task, runtime, context, run, conv, rec, cp
+     return runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: { status: "done", answer: rec.answer, conversationId: conv.id, retries: cp.attempt } } }), context);
+   }
+   const status = truncated ? "truncated" : rec.status;
+-  const reason = truncated ? "maxTokens 截断（stopReason=length）" : rec.reason;
++  const reason = truncated ? "maxTokens 截断（stopReason=length）" : timeoutReason(rec.reason, cp.fired);
+   const cls = truncated ? "truncated" : classifyFault(rec.reason, rec.detail);
+-  await runtime.commit((tx) => recordDispatchFaultTx(tx, run, { agentName: task.input.agent, rid: cp.requestId, cls, reason, detail: rec.detail, firedBy: cp.fired }), context);
++  await runtime.commit((tx) => recordDispatchFaultTx(tx, run, { agentName: task.input.agent, rid: cp.requestId, cls, reason, detail: rec.detail, firedBy: cp.fired, conversationId: conv.id }), context);
+   const maxRetries = task.input.maxRetries ?? MAX_TRANSIENT_RETRIES;
+   if (!truncated && cp.attempt < maxRetries && isTransientFault({ status, reason: rec.reason, detail: rec.detail })) {
+     const backoff = (task.input.backoffMs ?? RETRY_BACKOFF_MS)[cp.attempt] ?? 120_000;
+@@ -492,6 +775,7 @@ function makeProgramTask(runRef) {
+       dispatch: async (task, runtime, context) => {
+         const run = runRef.current;
+         if (!run) throw new Error("run 尚未装配（openRun 未完成）");
++        if (run.readOnly || run._closed) throw new Error("run 不允许执行");
+         // 调度权断言与 dispatch 同口径（B01/G05；readOnly 不会走到这——只读入口不开调度）
+         if (run.control) {
+           const gate = assertCanDispatch(run.runDir, run.control.holder);
+@@ -527,50 +811,71 @@ function makeProgramTask(runRef) {
+         // 首轮发程序原文，重试轮发续跑提示；requestId exactly-once——崩溃重跑本相位不会重复提交
+         const requestId = cp.attempt === 0 ? task.input.jobId : `${task.input.jobId}#cont${cp.attempt}`;
+         const conv = await runtime.conversation(conversationId, context);
++        const identity = submissionBudget(conv, task.input.agent, requestId, task.input.timeoutMs ?? spec?.timeoutMs, task.input.idleTimeoutMs);
++        let checked;
++        await runtime.commit(async (tx) => { checked = await deadlineTx(tx, run, identity, { evaluate: false }); }, context);
+         await conv.submit({ type: "input", content: cp.attempt === 0 ? task.input.prompt : continuePrompt(), requestId }, context);
+-        const now = runtime.now();
++        const b = checked.budget;
+         await runtime.commit(() => ({ status: "running", checkpoint: {
+           phase: "poll", attempt: cp.attempt, conversationId, requestId,
+-          deadlineAt: now + (task.input.timeoutMs ?? spec?.timeoutMs ?? 3_600_000),
+-          lastFp: "", lastChangeAt: now, nextAt: now + (task.input.pollMs ?? 30_000),
++          startedAt: b.startedAt, deadlineAt: b.deadlineAt, lastProgressAt: b.lastProgressAt,
++          lastFp: "", lastChangeAt: b.lastProgressAt, ...(b.firedBy ? { fired: b.firedBy } : {}), nextAt: Date.now() + (task.input.pollMs ?? 30_000),
+         } }), context);
+       },
+       poll: async (task, runtime, context) => {
+-        const cp = task.state.checkpoint;
+-        if (cp.nextAt && runtime.now() < cp.nextAt) await runtime.sleep(cp.nextAt, context); // 绝对时间：崩溃重开接着睡
++        let cp = task.state.checkpoint;
+         const run = runRef.current;
++        if (run.readOnly || run._closed) throw new Error("run 不允许执行");
+         const conv = await runtime.conversation(cp.conversationId, context);
+         if (!conv) {
+           await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: { status: "error", reason: "会话丢失（conversation 不存在）", retries: cp.attempt, conversationId: cp.conversationId } } }), context);
+           return;
+         }
+-        // 重提交同一 requestId 取回同一 submission（exactly-once），status 查询不等待
++        const base = cp.startedAt ?? cp.lastProgressAt ?? cp.lastChangeAt ?? Date.now();
++        const identity = { conversationId: conv.id, requestId: cp.requestId, agentName: task.input.agent, startedAt: base, deadlineAt: cp.deadlineAt ?? base + (task.input.timeoutMs ?? loadAgents()[task.input.agent]?.timeoutMs ?? 3_600_000), lastProgressAt: cp.lastProgressAt ?? cp.lastChangeAt ?? base, idleTimeoutMs: task.input.idleTimeoutMs ?? IDLE_TIMEOUT_MS, ...(cp.fired ? { firedBy: cp.fired } : {}) };
+         const submission = await conv.submit({ type: "input", content: cp.attempt === 0 ? task.input.prompt : continuePrompt(), requestId: cp.requestId }, context);
+-        const rec = await submission.status(context);
++        const check = async (samples = {}) => {
++          let checked;
++          await runtime.commit(async (tx) => {
++            checked = await deadlineTx(tx, run, identity, { samples });
++            const b = checked.budget;
++            cp = { ...cp, startedAt: b.startedAt, deadlineAt: b.deadlineAt, lastProgressAt: b.lastProgressAt, lastChangeAt: b.lastProgressAt, ...(b.firedBy ? { fired: b.firedBy } : {}) };
++            return { status: "running", checkpoint: cp };
++          }, context);
++          // checkpoint 与文档都先提交，abort 中断相位也不会丢首次归因。
++          await abortDeadline(run, conv, identity, checked, context);
++        };
++        let rec = await submission.status(context);
++        if (rec.status !== "done" && rec.status !== "unanswered") await check();
++        if (!cp.fired && cp.nextAt && Date.now() < cp.nextAt) await runtime.sleep(cp.nextAt, context);
++        rec = await submission.status(context);
+         if (rec.status === "done" || rec.status === "unanswered") {
++          // resume 熔断可能先于本相位落定，归因从持久文档再取一次，不只信旧 checkpoint。
++          await runtime.commit(async (tx) => {
++            const b = (await tx.doc(RunLedger, run.root.id)).deadlines?.[deadlineKey(conv.id, cp.requestId)];
++            if (b) { b.settled = true; if (b.firedBy) cp = { ...cp, fired: b.firedBy }; }
++          }, context);
++          run._deadlineAborts?.delete(deadlineKey(conv.id, cp.requestId));
+           await finalizeProgramAttempt(task, runtime, context, run, conv, rec, cp);
+           return;
+         }
+-        // 在飞：看门狗判定（pi.live 指纹停更 = 真挂死；流式生成每 ~100ms 有一次 partial 提交，健康会话不会停更）
+-        const now = runtime.now();
+-        let { lastFp = "", lastChangeAt = now, seenCompactionFailure } = cp;
+-        const live = await runtime.snapshot(LiveDoc, cp.conversationId, context).catch(() => undefined);
+-        // compaction 失败顺带观测（替代宿主路径的 watchDoc——任务相位挂不了常驻 watch，轮询快照正好覆盖）
+-        const cf = live?.compactionFailure;
+-        if (cf && cf.taskId !== seenCompactionFailure) {
+-          seenCompactionFailure = cf.taskId;
+-          await runtime.commit((tx) => recordDispatchFaultTx(tx, run, { agentName: task.input.agent, rid: cp.requestId, cls: "compaction-failure", reason: cf.reason, detail: String(cf.error ?? "") }), context);
+-        }
+-        const fp = JSON.stringify(live ?? null) + await subtreeLiveFp(runtime, cp.conversationId, context);
+-        if (fp !== lastFp) { lastFp = fp; lastChangeAt = now; }
+-        let fired = cp.fired;
+-        if (!fired && now >= (cp.deadlineAt ?? now)) fired = "hard-timeout";
+-        else if (!fired && now - lastChangeAt > (task.input.idleTimeoutMs ?? IDLE_TIMEOUT_MS)) fired = "idle-watchdog";
+-        if (fired) {
+-          console.error(`[host] ${task.input.agent}(${cp.requestId}) ${fired === "idle-watchdog" ? "空闲看门狗触发：pi.live 停更" : "硬超时"}，abort 会话 ${cp.conversationId}`);
+-          await conv.abort(context).catch(() => {}); // abort 后提交落 unanswered，下一轮 poll 收尸分类
++        // 唤醒后先判到期，再读取当前快照；首次/新增子会话快照只建立基线。
++        await check();
++        if (!cp.fired) {
++          const live = await runtime.snapshot(LiveDoc, cp.conversationId, context).catch(() => undefined);
++          const cf = live?.compactionFailure;
++          if (cf && cf.taskId !== cp.seenCompactionFailure) {
++            cp = { ...cp, seenCompactionFailure: cf.taskId };
++            await runtime.commit((tx) => recordDispatchFaultTx(tx, run, { agentName: task.input.agent, rid: cp.requestId, cls: "compaction-failure", reason: cf.reason, detail: String(cf.error ?? "") }), context);
++          }
++          const samples = { [conv.id]: liveFingerprint(live) };
++          for (const id of await subtreeIds(runtime, conv.id, context).catch(() => [])) {
++            const value = await runtime.snapshot(LiveDoc, id, context).catch(() => undefined);
++            if (value !== undefined) samples[id] = liveFingerprint(value);
++          }
++          await check(samples);
+         }
+-        await runtime.commit(() => ({ status: "running", checkpoint: { ...cp, lastFp, lastChangeAt, ...(seenCompactionFailure ? { seenCompactionFailure } : {}), ...(fired ? { fired } : {}), nextAt: now + (task.input.pollMs ?? 30_000) } }), context);
++        await runtime.commit(() => ({ status: "running", checkpoint: { ...cp, nextAt: Date.now() + (task.input.pollMs ?? 30_000) } }), context);
+       },
+       backoff: async (task, runtime, context) => {
+         const cp = task.state.checkpoint;
+@@ -611,81 +916,48 @@ export async function findProgramTask(run, jobId, { liveOnly = true } = {}) {
+  *  placed 后只回 "already_placed"，见 pi-durable submissions.js；引擎内能停生成的杠杆是 Conversation.abort：
+  *  中止会话域内在飞任务、本次提交落 unanswered(reason:"aborted")，已产出的部分作为 aborted 条目留在
+  *  transcript 里，同会话续跑可见（pi-durable generation.js abort 处理器 + live.js convertPartial 实证）。
+- *  看门狗信号源是 watchCompactionFailures 挂的 pi.live 监听：流式生成每 ~100ms 提交 partial、
+- *  工具运行写 slot 进度，健康会话不会 15 分钟零更新；P07 挂死 12h、P09 单轮 3948s 都是这条链断掉的实案。 */
+-async function awaitSubmission(run, conv, submission, { agentName, rid, timeoutMs, idleTimeoutMs = IDLE_TIMEOUT_MS }) {
+-  const limit = timeoutMs ?? 3_600_000;
++ *  父子 pi.live 的真实变化持久化为进展；watch 初值不算，timer 只加速同一绝对期限检查。
++ *  P07 挂死 12h、P09 单轮 3948s 是只依赖进程内探活/计时失效的实案。 */
++function submissionBudget(conv, agentName, rid, timeoutMs, idleTimeoutMs = IDLE_TIMEOUT_MS) {
+   const startedAt = Date.now();
+-  (run._liveActivity ??= new Map()).set(conv.id, startedAt);
+-  // 子树探活（2026-10-24，试点 verify 实案，BUG-8）：Subagent 委派期间父会话自身 LiveDoc
+-  //  停更、子会话持续干活——只看父会话会把"委派等待"误判挂死（两子会话 06:53→07:07 有进展，
+-  //  父 15min 无自身更新被空闲看门狗掐）。周期性发现子会话（父会话名下任务持有的会话，Subagent
+-  //  工具的建法）并挂 watch，子会话任何 pi.live 更新都 rollup 进父会话的活信号；落定即全摘。
+-  const childWatches = new Map();
+-  const scanChildren = async () => {
+-    const ids = await run.root.commit(async (tx) => {
+-      const out = [];
+-      let cursor;
+-      do {
+-        const page = await tx.scanTasks({ conversationId: conv.id }, 100, cursor);
+-        for (const t of page.items) {
+-          const convs = await tx.scanConversations({ ownerTaskId: t.id }, 20);
+-          for (const c of convs.items) out.push(c.id);
+-        }
+-        cursor = page.next;
+-      } while (cursor);
+-      return out;
+-    }, run.ctx);
+-    for (const id of ids) {
+-      if (childWatches.has(id)) continue;
+-      const w = await run.harness.watchDoc(LiveDoc, id, run.ctx).catch(() => undefined);
+-      if (w) {
+-        childWatches.set(id, w);
+-        w.start(() => { (run._liveActivity ??= new Map()).set(conv.id, Date.now()); });
+-      }
+-    }
+-  };
+-  scanChildren().catch(() => {}); // 首扫立即做（重试续跑可能有存量子会话），失败不阻断
+-  const childScan = setInterval(() => scanChildren().catch(() => {}), 5_000); // 5s 发现窗 << 15min 看门狗阈值，委派早期即被认领
+-  childScan.unref?.();
+-  let firedBy = null;
+-  const hardTimer = setTimeout(() => { firedBy = "hard-timeout"; conv.abort(ctx).catch(() => {}); }, limit);
+-  const idleTimer = setInterval(() => {
+-    const last = run._liveActivity.get(conv.id) ?? startedAt;
+-    if (Date.now() - last > idleTimeoutMs) {
+-      firedBy = "idle-watchdog";
+-      console.error(`[host] ${agentName}(${rid}) 空闲看门狗触发：pi.live ${Math.round((Date.now() - last) / 60000)} 分钟无进展，abort 会话 ${conv.id}`);
+-      conv.abort(ctx).catch(() => {});
+-    }
+-  }, 30_000);
+-  idleTimer.unref?.();
++  return { conversationId: conv.id, requestId: rid, agentName, startedAt, deadlineAt: startedAt + (timeoutMs ?? 3_600_000), lastProgressAt: startedAt, idleTimeoutMs };
++}
++
++async function stopCompactionWatch(run, conversationId) {
++  const scope = run._compactionWatches?.get(conversationId);
++  if (scope) { run._compactionWatches.delete(conversationId); await scope.stop(); }
++}
++
++async function awaitSubmission(run, conv, submission, identity) {
++  let monitor;
++  const { agentName, requestId: rid } = identity;
+   try {
++    monitor = await monitorDeadline(run, conv, identity, async () => {
++      const s = await submission.status(ctx);
++      return s.status === "placed" || s.status === "queued";
++    });
+     const settled = await submission.wait(ctx);
++    // 已落定先摘观测，防结束边界的 LiveDoc 更新和 timer 在组装结果期间继续改预算。
++    await monitor.scope.stop();
++    const budget = await finishDeadline(run, identity);
++    const firedBy = budget?.firedBy;
+     let truncated = false;
+     if (settled.status === "done" && settled.answer !== undefined) {
+-      // 截断检测：GLM 类推理模型顶到 maxTokens 时 stopReason=length，pi-durable 仍报 done——
+-      // 如实标 truncated（scribe/plan-writer 事故：截断答案被当完成，产物从未落盘）
+       const { AssistantEntry } = await import("@earendil-works/pi-durable");
+       const entry = await conv.commit((tx) => tx.entry(AssistantEntry, settled.answer), ctx);
+       truncated = (entry?.model ?? []).some((msg) => msg.stopReason === "length");
+     }
+     const finalStatus = truncated ? "truncated" : settled.status;
+-    // 看门狗/硬超时掐断的，把触发源并入口径——runner 据此按瞬时故障续跑，人工排查也能区分"掐断"与"模型自己死"
+-    const reason = settled.status === "done" ? undefined
+-      : `${settled.reason ?? ""}${firedBy ? `（${firedBy === "idle-watchdog" ? "空闲看门狗掐断" : "硬超时掐断"}）` : ""}`;
++    const reason = truncated ? "maxTokens 截断（stopReason=length）" : settled.status === "done" ? undefined : timeoutReason(settled.reason, firedBy);
+     if (finalStatus !== "done") {
+-      // 故障分类落账：dispatch 失败按类记一条 RunLedger receipt（rate-limit / model-error / abort / timeout / …），
+-      // 让"本轮 429 占比"这类问题能直接回答，不必再靠翻日志做取证（429 不可观测曾是明显病灶）。
+-      // detail 一并落账：model_error 的真实原因在 detail 里，只记 reason 分不清瞬时与确定性故障。
++      // 分类器输入保持 raw reason/detail；可读 reason 与 firedBy 分别落账，不能让装饰文案改变分类。
+       const cls = truncated ? "truncated" : classifyFault(settled.reason, settled.detail);
+-      await recordDispatchFault(run, { agentName, rid, cls, reason: settled.reason, detail: settled.detail, firedBy });
++      await recordDispatchFault(run, { agentName, rid, cls, reason, detail: settled.detail, firedBy, conversationId: conv.id });
+     }
+-    return { agent: agentName, conversationId: conv.id, requestId: rid, status: finalStatus, answer: settled.status === "done" ? settled.answer : undefined, reason: truncated ? "maxTokens 截断（stopReason=length）" : reason, detail: settled.detail };
++    return { agent: agentName, conversationId: conv.id, requestId: rid, status: finalStatus, answer: settled.status === "done" ? settled.answer : undefined, reason, detail: settled.detail, ...(firedBy ? { firedBy } : {}) };
+   } finally {
+-    clearTimeout(hardTimer);
+-    clearInterval(idleTimer);
+-    clearInterval(childScan);
+-    for (const w of childWatches.values()) w.stop().catch(() => {});
++    await monitor?.scope.stop();
++    await stopCompactionWatch(run, conv.id);
+   }
+ }
+ 
+@@ -698,10 +970,17 @@ export async function dispatchContinue(run, conversationId, agentName, prompt, {
+     if (!gate.ok) throw new Error(`[control] 派发拒绝：${gate.reason}`);
+   }
+   if (run.readOnly) throw new Error("[control] 派发拒绝：readOnly（纯查询）入口禁止派发（C01）");
++  if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
+   const conv = await run.harness.conversation(conversationId, ctx);
+-  await watchCompactionFailures(run, conv, { agentName, rid: requestId }).catch(() => {});
+-  const submission = await conv.submit({ type: "input", content: prompt, requestId }, ctx);
+-  return awaitSubmission(run, conv, submission, { agentName, rid: requestId, timeoutMs, idleTimeoutMs });
++  const rid = requestId ?? `continue:${conversationId}:${Date.now()}`;
++  const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? loadAgents()[agentName]?.timeoutMs, idleTimeoutMs);
++  try {
++    await watchCompactionFailures(run, conv, { agentName, rid });
++    await updateDeadline(run, identity, { evaluate: false });
++    if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
++    const submission = await conv.submit({ type: "input", content: prompt, requestId: rid }, ctx);
++    return await awaitSubmission(run, conv, submission, identity);
++  } finally { await stopCompactionWatch(run, conv.id); }
+ }
+ 
+ /** 段内并行 fanout（Promise.allSettled 批跑） */

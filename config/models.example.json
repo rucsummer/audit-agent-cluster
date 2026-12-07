@@ -1,0 +1,14 @@
+{
+  "providers": {
+    "default": {
+      "name": "OpenAI-compatible endpoint",
+      "baseUrl": "https://api.example.com/v1",
+      "apiKey": "REPLACE_ME",
+      "models": [
+        { "id": "qwen-max", "name": "qwen-max", "reasoning": false, "contextWindow": 128000, "maxTokens": 32768 },
+        { "id": "glm-4.6", "name": "glm-4.6", "reasoning": true, "contextWindow": 200000, "maxTokens": 32768 },
+        { "id": "deepseek-chat", "name": "deepseek-chat", "reasoning": false, "contextWindow": 64000, "maxTokens": 8192 }
+      ]
+    }
+  }
+}

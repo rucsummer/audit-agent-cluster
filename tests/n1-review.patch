@@ -1,0 +1,646 @@
+diff --git a/scripts/flow2-s4-selftest.mjs b/scripts/flow2-s4-selftest.mjs
+index 8dfa606..9d82c15 100644
+--- a/scripts/flow2-s4-selftest.mjs
++++ b/scripts/flow2-s4-selftest.mjs
+@@ -24,6 +24,7 @@ import { listJobs } from "../src/job-ledger.mjs";
+ import { reviewDeliverable as realReview } from "../src/review.mjs";
+ import * as ip from "../src/issue-package.mjs";
+ import * as dr from "../src/defect-registry.mjs";
++import { checkUniqueOccurrences, assertIntegrity } from "../src/index-check.mjs";
+ 
+ let pass = 0, fail = 0;
+ const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
+@@ -84,8 +85,9 @@ const mkDeps = (root, cfg = {}) => {
+         .filter((e) => !(cfg.dropRowFor === e.issueId))
+         .map((e) => ({ issueId: e.issueId, rowId: `L-${e.issueId}`, text: `白描事实 ${e.issueId}` }));
+       mkdirSync(join(root, "deliverables"), { recursive: true });
+-      writeFileSync(join(root, "deliverables", "问题清单候选.md"), `# 问题清单候选\n\n${rows.map((r) => `- ${r.rowId}｜${r.text}`).join("\n")}\n`, "utf-8");
+-      return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify({ segment: "flow2-s4", rows, done: true }) };
++      const published = cfg.published ? cfg.published(rows) : `# 问题清单候选\n\n${rows.map((r) => `- ${r.rowId}｜${r.text}`).join("\n")}\n`;
++      writeFileSync(join(root, "deliverables", "问题清单候选.md"), published, "utf-8");
++      return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: cfg.mergeAnswer ?? JSON.stringify({ segment: "flow2-s4", rows: cfg.responseRows ?? rows, done: true }) };
+     }
+     if (rid.startsWith("flow2-s4:wp:")) {
+       // 2026-10-24 按程序打包：jobId=flow2-s4:wp:<pid>:<批指纹>[-rN]；问题清单从提示词解析
+@@ -391,6 +393,208 @@ const verifyCallsOf = (calls) => calls.dispatch.filter((d) => d.requestId.starts
+   ok("verify 两轮到（初验 fail + 重验绿）", verifyCallsOf(calls).length === 2);
+ }
+ 
++// N1：闸必须看输入与真实发布行，不拿模型回执替代文件，也不在检测前吞掉重号。
++const n1Run = async (name, fragments, cfg = {}, prepare = () => {}) => {
++  const root = mkProject(`N1-${name}`);
++  const runDir = mkRun(`N1-${name}`, root);
++  const file = join(root, "fragments.json");
++  writeFileSync(file, JSON.stringify(fragments));
++  for (const f of fragments) mkPack(root, f.issueId, f.programId);
++  mkdirSync(join(root, "project_profile"), { recursive: true });
++  writeFileSync(join(root, "project_profile", "open_questions.md"), "原有待裁条目：不得覆盖\n");
++  prepare(runDir);
++  const before = reviewCalls.length;
++  const { deps, calls } = mkDeps(root, cfg);
++  const argv = ["--project-root", root, "--run-dir", runDir, "--issues-json", file];
++  let result = null, error = null;
++  try { result = await runFlow2S4(argv, deps); }
++  catch (e) { error = e; }
++  return { root, runDir, result, error, calls, deps, argv, reviews: reviewCalls.length - before };
++};
++const n1Frag = (issueId = "ISS-N1") => ({ issueId, ...FRAG(1000), checkRecord: { checkId: "CHA-1", step: "核对保证金" } });
++const n1Table = (body) => `| 问题编号 | 清单行号 | programId | 核查步骤 | issueRevision | 白描事实 | 证据引用 |\n| --- | --- | --- | --- | --- | --- | --- |\n${body}\n`;
++const n1Line = (pid = "P01", step = "核对保证金", facts = "保证金少记1000元", rev = "1") => `| ISS-N1 | L-ISS-N1 | ${pid} | ${step} | ${rev} | ${facts} | evidence/a.xlsx |`;
++const n1Stopped = (name, r) => {
++  ok(`N1 ${name} → GATE`, r.error?.code === "GATE");
++  ok(`N1 ${name} WP/G4 零调用、候选不标可送审`, !r.calls.dispatch.some((d) => d.requestId.startsWith("flow2-s4:wp:")) && r.reviews === 0 && ip.listPackages(r.runDir).every((p) => p.state !== "可送审"));
++};
++console.log("夹具 N1：编号唯一性、全文归并、发布行绑定");
++{
++  const base = { id: "ISS-N1", rowId: "L-ISS-N1", programId: "P01", check: "保证金核对", facts: "少记1000元", source: "甲" };
++  ok("N1 导出规则2候选检查：唯一、重复同事项均合法", checkUniqueOccurrences([base, { ...base, source: "乙" }], { candidate: true }).length === 0);
++  const conflict = checkUniqueOccurrences([base, { ...base, facts: "返还2000元", source: "乙" }, { ...base, programId: "P02", source: "丙" }], { candidate: true });
++  ok("N1 导出规则2保留全部occurrences", conflict[0]?.rule === "dup-id" && conflict[0]?.occurrences.length === 3);
++  ok("N1 原完整性闸仍严格抓跨清单重号", assertIntegrity({ 疑点清单: [{ "疑点编号(SUS-xxx)": "SUS-1" }], 核查清单: [{ "核查单号(=疑点号SUS-xxx)": "SUS-1" }] }).some((v) => v.rule === "dup-id"));
++  ok("N1 候选子集不推断完整流水缺号", checkUniqueOccurrences([{ id: "ISS-1" }, { id: "ISS-3" }], { candidate: true }).length === 0);
++  ok("N1 完整登记仍严格抓ISS-1/ISS-3缺号", assertIntegrity({ 问题清单: [{ "问题编号(ISS-xxx)": "ISS-1" }, { "问题编号(ISS-xxx)": "ISS-3" }] }).some((v) => v.rule === "serial-gap"));
++}
++{
++  const r = await n1Run("数字流水内部质量分流", [n1Frag("ISS-1"), { ...n1Frag("ISS-2"), kind: "quality_defect" }, n1Frag("ISS-3")]);
++  ok("N1 business1/quality2/business3不误拦并停G4", !r.error && r.result?.review?.awaitingClearance === true && r.reviews === 1);
++  ok("N1 分流仅编业务底稿", ["ISS-1", "ISS-3"].every((id) => existsSync(join(r.root, "working_papers", `WP-${id}.md`))) && !existsSync(join(r.root, "working_papers", "WP-ISS-2.md")));
++  const pkg2 = ip.getPackage(r.runDir, "PKG-ISS-2");
++  ok("N1 质量问题仍在册归口且不入业务候选", ip.listPackages(r.runDir).length === 3 && pkg2?.workingPapers.length === 0 && pkg2?.listRows.length === 0 && [...dr.readDefects(r.runDir).defects.values()].some((d) => d.objectId === "pkg:PKG-ISS-2"));
++}
++for (const [name, published] of [
++  ["无外侧pipe表格的重复行", n1Table(`${n1Line()}\n${n1Line("P02")}`).split("\n").map((l) => l.replace(/^\|\s*|\s*\|$/g, "")).join("\n")],
++  ["事实含编号不能当表头吞重复", n1Table(`${n1Line()}\n${n1Line("P02", "核对保证金", "编号")}`)],
++  ["发布跨问题复用rowId", n1Table(`${n1Line()}\n${n1Line().replace("ISS-N1 |", "ISS-N2 |")}`)],
++  ["传统表头程序与事实摘要撞号", "| 编号 | 程序 | 核查步骤 | 白描事实摘要 | 证据 |\n| --- | --- | --- | --- | --- |\n| ISS-N1 | P01 | 核对保证金 | 保证金少记1000元 | evidence/a.xlsx |\n| ISS-N1 | P02 | 核对保证金 | 保证金少记1000元 | evidence/a.xlsx |\n"],
++]) {
++  const r = await n1Run(name, name.includes("跨问题") ? [n1Frag(), n1Frag("ISS-N2")] : [n1Frag()], { published: () => published });
++  n1Stopped(name, r);
++  ok(`N1 ${name} 留具体冲突日志`, readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8").includes("问题清单候选.md:"));
++}
++{
++  const r = await n1Run("两套列表同事项合法", [n1Frag()], { published: () => `## 甲\n${n1Table(n1Line())}\n## 乙\n${n1Table(n1Line())}` });
++  ok("N1 两套列表同ID同事项正常且一问题一底稿", !r.error && ip.getPackage(r.runDir, "PKG-ISS-N1")?.workingPapers.length === 1);
++}
++{
++  const line = n1Line("P01", "核对保证金", "明确输入修订的事实1200元", "2");
++  const r = await n1Run("合法输入明确修订", [{ ...n1Frag(), issueRevision: 1 }, { ...n1Frag(), issueRevision: 2, facts: "明确输入修订的事实1200元" }], { published: () => n1Table(line) });
++  const issue = ip.readPackages(r.runDir).issues.get("ISS-N1");
++  const pkg = ip.getPackage(r.runDir, "PKG-ISS-N1");
++  ok("N1 输入同逻辑显式两次修订合法、仅登记当前片段", !r.error && ip.listPackages(r.runDir).length === 1 && issue?.fragment.facts === "明确输入修订的事实1200元");
++  ok("N1 初始登记issue/package均v2且实际v2行齐套", issue?.issueRevision === 2 && pkg?.issueRevision === 2 && pkg?.listRows[0]?.issueRevision === 2 && pkg?.workingPapers[0]?.issueRevision === 2 && pkg?.listRows[0]?.fp === createHash("sha256").update(line).digest("hex").slice(0, 16));
++  ok("N1 初始v2只待人工确认、不伪造批准", r.result?.review?.awaitingClearance === true && pkg?.packageRevision === 1 && pkg?.approvals.length === 0 && ip.currentApproval(r.runDir, "PKG-ISS-N1") === null);
++  const dispatched = r.calls.dispatch.length;
++  const rerun = await runFlow2S4(r.argv, r.deps).catch(() => null);
++  ok("N1 初始v2重跑不生成第二包或重复派发", rerun?.review?.awaitingClearance === true && ip.listPackages(r.runDir).length === 1 && ip.getPackage(r.runDir, "PKG-ISS-N1")?.issueRevision === 2 && r.calls.dispatch.length === dispatched);
++}
++for (const [i, revision] of [0, null, 1.5, "vbad", "2e0", []].entries()) {
++  const name = `输入坏修订-${i}`;
++  const r = await n1Run(name, [n1Frag("ISS-VALID"), { ...n1Frag(), issueRevision: revision }]);
++  n1Stopped(name, r);
++  ok(`N1 ${name}整批登记前拒绝零半包`, !existsSync(join(r.runDir, ip.PACKAGES_FILE)) && ip.readPackages(r.runDir).issues.size === 0 && listJobs(r.runDir).length === 0 && r.calls.dispatch.length === 0);
++}
++{
++  const r = await n1Run("在册异事实显式v2不得自动bump", [{ ...n1Frag(), issueRevision: 2, facts: "改为1200元" }], {}, (runDir) => ip.registerIssue(runDir, "ISS-N1", n1Frag()));
++  n1Stopped("在册异事实显式v2", r);
++  const saved = ip.readPackages(r.runDir);
++  const pkg = ip.getPackage(r.runDir, "PKG-ISS-N1");
++  ok("N1 在册异事实拒绝后原事实/版本/批准不变", saved.seq === 2 && saved.issues.get("ISS-N1")?.fragment.facts === n1Frag().facts && pkg?.issueRevision === 1 && pkg?.packageRevision === 1 && pkg?.approvals.length === 0);
++}
++for (const [name, line] of [
++  ["两套清单跨程序同号", n1Line("P02")],
++  ["同程序不同核查步骤", n1Line("P01", "核对返还")],
++  ["同版不同实际事实", n1Line("P01", "核对保证金", "已返还2000元")],
++  ["不同修订跨程序仍撞号", n1Line("P02", "核对保证金", "少记1200元", "2")],
++]) {
++  const r = await n1Run(name, [n1Frag()], { published: () => `## 清单甲\n${n1Table(n1Line())}\n## 清单乙\n${n1Table(line)}` });
++  n1Stopped(name, r);
++  const log = readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8");
++  ok(`N1 ${name} 追加具体冲突来源与事实`, log.startsWith("原有待裁条目：不得覆盖\n") && log.includes("ISS-N1") && log.includes("P01") && log.includes("核对保证金") && log.includes("保证金少记1000元") && log.includes("问题清单候选.md:") && log.includes(line.includes("P02") ? "P02" : line.includes("核对返还") ? "核对返还" : "已返还2000元"));
++}
++{
++  const r = await n1Run("保留三个撞号occurrences", [n1Frag()], { published: () => n1Table(`${n1Line()}\n${n1Line("P02")}\n${n1Line("P03")}`) });
++  n1Stopped("三个occurrences", r);
++  const log = readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8");
++  ok("N1 冲突日志保留全部occurrences不Map覆盖", ["P01", "P02", "P03"].every((s) => log.includes(s)));
++}
++for (const [name, changed] of [
++  ["输入跨程序撞ID", { programId: "P02" }],
++  ["输入核查步骤撞ID", { checkRecord: { checkId: "CHA-2", step: "核对返还" } }],
++  ["输入同号异事实不得推为修订", { facts: "已返还2000元" }],
++]) {
++  const r = await n1Run(name, [n1Frag(), { ...n1Frag(), ...changed }]);
++  n1Stopped(name, r);
++  ok(`N1 ${name} 输入登记前停线（零受理/派发）`, ip.listPackages(r.runDir).length === 0 && listJobs(r.runDir).length === 0 && r.calls.dispatch.length === 0);
++  const log = readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8");
++  ok(`N1 ${name} 日志含输入两处source`, log.includes("fragments.json#0") && log.includes("fragments.json#1"));
++}
++{
++  const r = await n1Run("已登记输入撞号", [{ ...n1Frag(), programId: "P02" }], {}, (runDir) => ip.registerIssue(runDir, "ISS-N1", n1Frag()));
++  n1Stopped("已登记输入撞号", r);
++  ok("N1 已登记冲突保留ledger和新输入来源", readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8").includes("issue-packages.jsonl"));
++}
++{
++  const r = await n1Run("同rowId不同issue", [n1Frag(), n1Frag("ISS-N2")], {
++    responseRows: [{ issueId: "ISS-N1", rowId: "L-ISS-N1", text: "简述1" }, { issueId: "ISS-N2", rowId: "L-ISS-N1", text: "简述2" }],
++  });
++  n1Stopped("同rowId不同issue", r);
++  ok("N1 rowId冲突有具体日志", readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8").includes("L-ISS-N1"));
++}
++{
++  const long = { ...n1Frag(), facts: `完整事实${"甲".repeat(850)}结尾证据不得丢失` };
++  const r = await n1Run("完整片段", [long]);
++  ok("N1 唯一正常输入通过、不要求四清单齐全", !r.error && r.result?.review?.awaitingClearance === true);
++  ok("N1 mergePrompt 包含>600片段全文", r.calls.dispatch.find((d) => d.requestId.startsWith("flow2-s4:merge:"))?.prompt.includes(JSON.stringify(long)));
++}
++{
++  const line = n1Line("P01", "核对保证金", "合同A\\|B少记1000元，核查全文和证据定位不能只绑定JSON简述");
++  const r = await n1Run("转义pipe发布全文hash", [n1Frag()], { published: () => n1Table(line) });
++  ok("N1 标准pipe表格与转义pipe合法", !r.error && r.result?.review?.awaitingClearance === true);
++  const bound = ip.getPackage(r.runDir, "PKG-ISS-N1")?.listRows[0];
++  const fullHash = createHash("sha256").update(line).digest("hex").slice(0, 16);
++  const shortHash = createHash("sha256").update(JSON.stringify({ issueId: "ISS-N1", rowId: "L-ISS-N1", text: "白描事实 ISS-N1" })).digest("hex").slice(0, 16);
++  ok("N1 绑定actual full row hash而非JSON短text", bound?.fp === fullHash && bound?.fp !== shortHash);
++}
++{
++  const line = "- L-ISS-N1｜发布全文：核对合同保证金与银行回单，少记1000元｜evidence/a.xlsx";
++  const r = await n1Run("bullet全文hash", [n1Frag()], { published: () => `# 问题清单候选\n\n${line}\n` });
++  ok("N1 兼容bullet L-ISS...｜text并绑定全文", !r.error && ip.getPackage(r.runDir, "PKG-ISS-N1")?.listRows[0]?.fp === createHash("sha256").update(line).digest("hex").slice(0, 16));
++}
++{
++  const raw = `  ${n1Line()}  `;
++  const r = await n1Run("实际行含空白", [n1Frag()], { published: () => n1Table(raw) });
++  ok("N1 full row hash保留实际发布行前后空白", !r.error && ip.getPackage(r.runDir, "PKG-ISS-N1")?.listRows[0]?.fp === createHash("sha256").update(raw).digest("hex").slice(0, 16));
++}
++for (const [name, line] of [["发布单行program与输入撞号", n1Line("P02")], ["发布单行check与输入撞号", n1Line("P01", "核对返还")]]) {
++  const r = await n1Run(name, [n1Frag()], { published: () => n1Table(line) });
++  n1Stopped(name, r);
++  const log = readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8");
++  ok(`N1 ${name} 输入和发布两处冲突都留痕`, log.includes("issue-packages.jsonl") && log.includes("问题清单候选.md:"));
++}
++for (const [name, line] of [["相同P02发布行撞在册", n1Line("P02")], ["相同错误核查步骤撞在册", n1Line("P01", "核对返还")]]) {
++  const r = await n1Run(name, [n1Frag()], { published: () => n1Table(`${line}\n${line}`) });
++  n1Stopped(name, r);
++  const log = readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8");
++  ok(`N1 ${name}保留baseline及全部真实行号并append`, log.startsWith("原有待裁条目：不得覆盖\n") && log.includes("issue-packages.jsonl") && log.includes("问题清单候选.md:3") && log.includes("问题清单候选.md:4") && log.includes("P01") && log.includes(name.includes("P02") ? "P02" : "核对返还"));
++}
++for (const [name, first, second] of [
++  ["互异错误程序不能先抛丢在册", n1Line("P02"), n1Line("P03")],
++  ["互异错误步骤不能先抛丢在册", n1Line("P01", "核对返还"), n1Line("P01", "核对合同")],
++]) {
++  const r = await n1Run(name, [n1Frag()], { published: () => n1Table(`${first}\n${second}`) });
++  n1Stopped(name, r);
++  const log = readFileSync(join(r.root, "project_profile", "open_questions.md"), "utf-8");
++  ok(`N1 ${name}聚合三方全部来源且不覆盖`, log.startsWith("原有待裁条目：不得覆盖\n") && log.includes("issue-packages.jsonl") && log.includes("问题清单候选.md:3") && log.includes("问题清单候选.md:4") && log.includes("P01") && log.includes("核对保证金"));
++}
++{
++  const r = await n1Run("同号明确修订",  [n1Frag()], { published: () => `## 历史v1\n${n1Table(n1Line())}\n## 当前v2\n${n1Table(n1Line("P01", "核对保证金", "补充事实1200元", "2"))}` }, (runDir) => {
++    ip.registerIssue(runDir, "ISS-N1", n1Frag());
++    ip.bumpIssueRevision(runDir, "ISS-N1", { reason: "合法人审修订" });
++  });
++  ok("N1 同逻辑问题明确不同issueRevision修订不误伤", !r.error && r.result?.review?.awaitingClearance === true && ip.getPackage(r.runDir, "PKG-ISS-N1")?.listRows[0]?.issueRevision === 2);
++  ok("N1 同号修订仅绑定当前发布行全文", ip.getPackage(r.runDir, "PKG-ISS-N1")?.listRows[0]?.fp === createHash("sha256").update(n1Line("P01", "核对保证金", "补充事实1200元", "2")).digest("hex").slice(0, 16));
++}
++for (const [name, cfg] of [
++  ["多余未注册行", { published: () => `# 候选\n- L-ISS-N1｜合法事实\n- L-ISS-EXTRA｜未经受理的多余事实和原始证据\n` }],
++  ["发布缺行JSON仍齐", { published: () => "# 问题清单候选\n\n只有标题和说明而没有编号行。此内容刻意超过五十字节，不能按文件长度当成合格清单。\n" }],
++  ["发布与受理rowId失配", { published: () => n1Table(n1Line().replace("L-ISS-N1", "L-OTHER")) }],
++  ["JSON无rows不得默默空数组", { mergeAnswer: '{"done":true}' }],
++  ["JSON未done", { mergeAnswer: '{"rows":[{"issueId":"ISS-N1","rowId":"L-ISS-N1","text":"短事实"}],"done":false}' }],
++  ["发布错误版本", { published: () => n1Table(n1Line("P01", "核对保证金", "事实", "3")) }],
++]) {
++  const r = await n1Run(name, [n1Frag()], cfg);
++  n1Stopped(name, r);
++}
++{
++  const root = mkProject("N1-G4-full-list"), runDir = mkRun("N1-G4-full-list", root);
++  const file = join(root, "fragments.json");
++  writeFileSync(file, JSON.stringify([n1Frag(), n1Frag("ISS-N2")]));
++  mkPack(root, "ISS-N1"); mkPack(root, "ISS-N2");
++  const { deps, calls } = mkDeps(root);
++  const argv = ["--project-root", root, "--run-dir", runDir, "--issues-json", file];
++  await runFlow2S4(argv, deps);
++  mkdirSync(join(root, "反馈"), { recursive: true });
++  writeFileSync(join(root, "反馈", "S4.md"), "ISS-N2 白描补齐。\n");
++  await runFlow2S4(argv, deps);
++  const published = readFileSync(join(root, "deliverables", "问题清单候选.md"), "utf-8");
++  ok("N1 人审局部换版发布仍覆盖全批未改行", published.includes("L-ISS-N1") && published.includes("L-ISS-N2"));
++  ok("N1 人审局部换版未改问题底稿不重派", calls.dispatch.filter((d) => d.requestId.startsWith("flow2-s4:wp:") && d.prompt.includes("ISS-N1：")).length === 1);
++}
++
+ rmSync(t, { recursive: true, force: true });
+ console.log(`\nflow2-s4-selftest：${pass} 通过，${fail} 失败`);
+ process.exit(fail ? 1 : 0);
+diff --git a/scripts/flow2-s4.mjs b/scripts/flow2-s4.mjs
+index 648f194..efa2130 100644
+--- a/scripts/flow2-s4.mjs
++++ b/scripts/flow2-s4.mjs
+@@ -10,7 +10,7 @@
+ // 用法：node scripts/flow2-s4.mjs --project-root <项目根> --run-dir <runDir> [--caller pi-main]
+ //       [--issues-dir <片段目录（每文件一个已证实问题片段 json）>] [--issues-json <单文件/数组>]
+ //       [--stdin] [--zero-coverage "程序覆盖说明"] [--exclusion "…"（可重复）] [--pending "…"（可重复）]
+-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
++import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+ import { join } from "node:path";
+ import { pathToFileURL } from "node:url";
+ import { createHash } from "node:crypto";
+@@ -24,6 +24,7 @@ import { runPool } from "../src/scheduler.mjs";
+ import * as ip from "../src/issue-package.mjs";
+ import * as dr from "../src/defect-registry.mjs";
+ import { validatePack } from "../src/material-pack.mjs"; // 素材包 fail-closed 闸：不齐不开编（提速方案 §5 S4）
++import { checkUniqueOccurrences } from "../src/index-check.mjs";
+ 
+ const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+ const argsAll = (argv, k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
+@@ -72,9 +73,11 @@ function mergePrompt(projectRoot, entries) {
+     `输入为「事实已证实」问题片段（已冻结同版，每段含事实、期间、金额性质、条款来源、实体明细、核查单与原始证据引用）。`,
+     `任务：核对重复事项后归并编号（重复须先核对再归并，不得按文本相似度吞并）；为每个问题产出主清单候选行。`,
+     `片段清单：`,
+-    ...entries.map((e) => `${e.issueId}（v${e.issue.issueRevision}）：${JSON.stringify(e.issue.fragment).slice(0, 600)}`),
++    ...entries.map((e) => `${e.issueId}（v${e.issue.issueRevision}）：${freezeFragment(e.issue.fragment)}`),
+     ``,
+-    `产出（覆盖写）：${join(projectRoot, "deliverables", "问题清单候选.md")}——本轮问题清单候选（每行：问题编号｜白描事实｜证据引用），不写最终定性。`,
++    `产出（覆盖写）：${join(projectRoot, "deliverables", "问题清单候选.md")}——完整本轮候选，不写最终定性。`,
++    `用标准 Markdown pipe 表格，列：问题编号 | 清单行号 | programId | 核查步骤 | issueRevision | 白描事实 | 证据引用。清单行号=L-<issueId>，单元格内的 pipe 转义为\\|。`,
++    `必须覆盖每个受理问题且不得增加未注册行；不同事项撞号立即报告，不自动改号，不从事实差异推定修订。`,
+     `完成后回复最后一行 JSON：`,
+     `{"segment":"flow2-s4","rows":[{"issueId":"<issueId>","rowId":"L-<issueId>","text":"白描事实一行"}],"done":true}`,
+   ].join("\n");
+@@ -153,6 +156,97 @@ async function dispatchJob(run, runDir, spec, deps, { snapshot } = {}) {
+ }
+ 
+ const isCross = (it) => it.targets === "cross" || (Array.isArray(it.targets) && it.targets.includes("cross"));
++const gateError = (message) => Object.assign(new Error(`机读闸 FAIL：${message}——半套不送审`), { code: "GATE" });
++const fieldText = (value) => typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value);
++const explicitRevision = (value) => value == null ? undefined : Number(String(value).replace(/^v/, ""));
++function issueOccurrence(id, fragment, source, issueRevision = fragment.issueRevision) {
++  return {
++    id, source, issueRevision: explicitRevision(issueRevision),
++    programId: fieldText(fragment.programId),
++    check: fieldText(fragment.checkStep ?? fragment.checkRecord ?? fragment.checkId ?? fragment["核查步骤"]),
++    facts: fieldText(fragment.facts ?? fragment["白描事实"] ?? fragment.subject),
++    fragmentFp: sha(JSON.stringify(fragment)).slice(0, 16),
++  };
++}
++function gateUnique(projectRoot, occurrences) {
++  const conflicts = checkUniqueOccurrences(occurrences, { candidate: true });
++  if (!conflicts.length) return;
++  const dir = join(projectRoot, "project_profile");
++  mkdirSync(dir, { recursive: true });
++  appendFileSync(join(dir, "open_questions.md"), [
++    ``, `## N1 编号冲突（待人工裁定；禁止自动改号）`,
++    ...conflicts.flatMap((c) => [
++      `- ${c.rule}｜${c.id ?? "流水"}：${c.message}`,
++      ...(c.occurrences ?? []).map((r) => `  - ${JSON.stringify({ id: r.id, rowId: r.rowId, program: r.programId, check: r.check, facts: r.facts, issueRevision: r.issueRevision, source: r.source })}`),
++    ]), ``,
++  ].join("\n"), "utf-8");
++  throw gateError(`N1 编号冲突 ${conflicts.map((c) => c.id ?? c.rule).join("、")}；见 project_profile/open_questions.md，等待人工裁定`);
++}
++
++// 表格单元格必须识别转义 pipe；全文指纹仍使用原始发布行，不使用解码后的单元格。
++function pipeCells(line) {
++  const cells = [];
++  let cell = "", slashes = 0;
++  for (const ch of line.trim()) {
++    if (ch === "|" && slashes % 2 === 0) { cells.push(cell.trim()); cell = ""; }
++    else cell += ch;
++    slashes = ch === "\\" ? slashes + 1 : 0;
++  }
++  cells.push(cell.trim());
++  if (!cells[0]) cells.shift();
++  if (!cells.at(-1)) cells.pop();
++  return cells.map((s) => s.replace(/\\\|/g, "|"));
++}
++const cleanCell = (s) => String(s ?? "").trim().replace(/^[`*]+|[`*]+$/g, "");
++const ISSUE_ID = /^ISS-[A-Za-z0-9-]+$/;
++function publishedOccurrences(text, source, entries, mappings) {
++  const out = [];
++  let headers = null;
++  for (const [i, raw] of text.split(/\r?\n/).entries()) {
++    const line = raw.trim();
++    if (!line) continue;
++    if (line.startsWith("#")) { headers = null; continue; }
++    const bullet = line.match(/^[-*+]\s+(L-ISS-[A-Za-z0-9-]+)\s*｜(.+)$/);
++    let id, rowId, programId, check, facts, revision;
++    if (bullet) {
++      rowId = bullet[1]; id = rowId.slice(2); facts = bullet[2].trim();
++    } else if (line.startsWith("|") || (line.includes("|") && /^(?:(?:L-)?ISS-|问题编号|issueId|编号)/i.test(line))) {
++      const cells = pipeCells(line);
++      if (cells.every((s) => /^:?-{3,}:?$/.test(s))) continue;
++      const hasIssue = cells.some((s) => /^(?:L-)?ISS-/.test(cleanCell(s)));
++      const idCol = cells.findIndex((s) => /^(问题编号(?:\(ISS-xxx\))?|issueId|编号)$/i.test(cleanCell(s)));
++      if (idCol >= 0 && !hasIssue) { headers = cells.map(cleanCell); continue; }
++      const read = (re) => headers ? cells[headers.findIndex((s) => re.test(s))] : undefined;
++      const key = read(/^(问题编号(?:\(ISS-xxx\))?|issueId|编号)$/i) ?? cells[0];
++      const candidate = cleanCell(key);
++      if (!headers && !/^(?:L-)?ISS-/.test(candidate)) {
++        if (cells.some((s) => /^(?:L-)?ISS-/.test(cleanCell(s)))) throw gateError(`${source}:${i + 1} 问题表格缺可识别表头`);
++        continue;
++      }
++      id = candidate.startsWith("L-") ? candidate.slice(2) : candidate;
++      rowId = cleanCell(read(/^(清单行号|行号|rowId)$/i)) || (candidate.startsWith("L-") ? candidate : undefined);
++      programId = read(/^(programId|程序(?:编号|号|ID)?|来源程序.*|所属程序|审计程序(?:编号)?)$/i);
++      check = read(/^(checkStep|checkRecord|checkId|核查步骤.*|核查单.*|来源核查单.*)$/i);
++      facts = read(/^(白描事实.*|事实.*|问题描述|问题内容|事项.*|text|facts)$/i) ?? (!headers ? cells[1] : undefined);
++      revision = read(/^(issueRevision|修订|修订号|版本)$/i);
++      if (headers && cells.length !== headers.length) throw gateError(`${source}:${i + 1} 表格列数错配（pipe 须转义）`);
++    } else {
++      if (/^[-*+]\s+(?:L-)?ISS-/.test(line)) throw gateError(`${source}:${i + 1} 问题行不可解析（须 L-ISS...｜事实或标准 pipe 表格）`);
++      continue;
++    }
++    if (!ISSUE_ID.test(id) || !fieldText(facts)) throw gateError(`${source}:${i + 1} 问题编号或白描事实缺失/不可解析`);
++    const entry = entries.find((e) => e.issueId === id);
++    const baseline = entry ? issueOccurrence(id, entry.issue.fragment, "", entry.issue.issueRevision) : {};
++    const rev = explicitRevision(revision);
++    if (revision != null && (!Number.isInteger(rev) || rev < 1)) throw gateError(`${source}:${i + 1} issueRevision 必须是明确正整数`);
++    out.push({
++      id, rowId: rowId || mappings.find((r) => r.issueId === id)?.rowId,
++      programId: fieldText(programId ?? baseline.programId), check: fieldText(check ?? baseline.check),
++      facts: fieldText(facts), issueRevision: rev, source: `${source}:${i + 1}`, text: raw,
++    });
++  }
++  return out;
++}
+ 
+ /** 归并编号 + 清单候选（scribe 受控登记；行与问题一一对应，缺行即半套不送审）。
+  *  jobId 随修订变化：同号异参拒（job-ledger C03）——清单换版必须新号，旧批准不覆盖新清单。 */
+@@ -163,12 +257,41 @@ async function mergeRows(run, runDir, projectRoot, entries, deps, snap, tag = "m
+   // host 路径掐了即报停线，瞬时重试只在 durable 任务路径生效），恢复重派白烧一小时。
+   const spec = { jobId: `flow2-s4:merge:${tag}:${revFp}`, agent: "project-scribe", action: null, input: mergePrompt(projectRoot, entries), outputClaim: "deliverables/问题清单候选.md", timeoutMs: 10_800_000 };
+   const res = await dispatchJob(run, runDir, spec, deps, { snapshot: snap(`merge-${tag}-${revFp}`) });
+-  const ans = parseJsonTail(res.reused ? readFileSync(snap(`merge-${tag}-${revFp}`), "utf-8") : res.text) ?? {};
++  const ans = parseJsonTail(res.reused ? readFileSync(snap(`merge-${tag}-${revFp}`), "utf-8") : res.text);
+   const listRel = join("deliverables", "问题清单候选.md");
+-  if (!existsSync(join(projectRoot, listRel)) || readFileSync(join(projectRoot, listRel)).length < 50) {
+-    throw Object.assign(new Error(`机读闸 FAIL：${listRel} 缺失或过短（scribe 未落盘）`), { code: "GATE" });
++  const listAbs = join(projectRoot, listRel);
++  if (!existsSync(listAbs) || readFileSync(listAbs).length < 50) throw gateError(`${listRel} 缺失或过短（scribe 未落盘）`);
++  if (ans?.done !== true || !Array.isArray(ans.rows)) throw gateError(`scribe 回执缺有效 rows/done，不默认空数组`);
++  const mappings = ans.rows;
++  if (mappings.some((r) => !r || !ISSUE_ID.test(r.issueId) || typeof r.rowId !== "string" || !r.rowId.trim() || typeof r.text !== "string" || !r.text.trim())) throw gateError(`scribe 行受理映射缺 issueId/rowId/text`);
++  gateUnique(projectRoot, mappings.map((r, i) => ({
++    ...issueOccurrence(r.issueId, entries.find((e) => e.issueId === r.issueId)?.issue.fragment ?? {}, `scribe.rows#${i}`),
++    rowId: r.rowId, facts: r.text, fragmentFp: undefined,
++  })));
++  if (mappings.length !== entries.length || entries.some((e) => mappings.filter((r) => r.issueId === e.issueId).length !== 1) || mappings.some((r) => !entries.some((e) => e.issueId === r.issueId))) throw gateError(`scribe 受理映射缺行/多余行（须逐问题一一对应）`);
++  const published = publishedOccurrences(readFileSync(listAbs, "utf-8"), listRel.replaceAll("\\", "/"), entries, mappings);
++  const identityBaselines = entries.flatMap((e) => {
++    const baseline = issueOccurrence(e.issueId, e.issue.fragment, join(runDir, ip.PACKAGES_FILE), e.issue.issueRevision);
++    const checkStep = fieldText(e.issue.fragment.checkStep ?? e.issue.fragment.checkRecord?.step ?? e.issue.fragment.checkRecord ?? e.issue.fragment.checkId ?? e.issue.fragment["核查步骤"]);
++    const mismatch = published.find((row) => row.id === e.issueId && (row.programId !== baseline.programId || (baseline.check && row.check !== baseline.check && row.check !== checkStep)));
++    return mismatch ? [{ ...baseline, rowId: mismatch.rowId }] : [];
++  });
++  // 发布行之间先抛错会丢在册证据；只对身份冲突补入基线，不用短事实与展开叙述做逐字比较。
++  gateUnique(projectRoot, [...published, ...identityBaselines]);
++  for (const row of published) {
++    const e = entries.find((e) => e.issueId === row.id);
++    if (!e) throw gateError(`${row.source} 多余未注册行 ${row.id}`);
++    if (row.rowId !== mappings.find((r) => r.issueId === row.id).rowId) throw gateError(`${row.source} ${row.id} rowId 与受理映射失配`);
++    if (row.issueRevision != null && row.issueRevision > e.issue.issueRevision) throw gateError(`${row.source} ${row.id} 发布版本未经受理`);
+   }
+-  return { rows: ans.rows ?? [], listRel };
++  const rows = entries.map((e) => {
++    const current = published.filter((r) => r.id === e.issueId && (r.issueRevision == null || r.issueRevision === e.issue.issueRevision));
++    if (!current.length) throw gateError(`${listRel} 缺 ${e.issueId}@v${e.issue.issueRevision} 发布行`);
++    if (new Set(current.map((r) => r.text)).size > 1) throw gateError(`${listRel} ${e.issueId} 同版发布全文不一致，不能任选一行绑定`);
++    const row = current[0];
++    return { issueId: row.id, rowId: row.rowId, text: row.text };
++  });
++  return { rows, listRel };
+ }
+ 
+ /** 底稿编制（2026-10-24 提速改版：按程序成套 + 素材包闸，替代原逐问题派发）。
+@@ -179,8 +302,8 @@ async function compilePapers(run, runDir, projectRoot, entries, rows, deps, snap
+   const rowOf = new Map(rows.map((r) => [r.issueId, r]));
+   for (const e of entries) {
+     const row = rowOf.get(e.issueId);
+-    if (!row) throw new Error(`scribe 未给 ${e.issueId} 清单行——入册问题必须有清单候选（半套不送审，J09）`);
+-    const ar = ip.attachListRow(runDir, e.pkg.packageId, { rowId: row.rowId, fp: sha(JSON.stringify(row)).slice(0, 16), issueRevision: e.issue.issueRevision });
++    if (!row) throw gateError(`scribe 未给 ${e.issueId} 清单行`);
++    const ar = ip.attachListRow(runDir, e.pkg.packageId, { rowId: row.rowId, fp: sha(row.text).slice(0, 16), issueRevision: e.issue.issueRevision });
+     if (!ar.ok) throw new Error(ar.reason);
+   }
+   const byProg = new Map();
+@@ -354,6 +477,23 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+     throw new Error("S4 无输入：须给 --issues-dir/--issues-json/--stdin 的已证实问题片段，或 --zero-coverage 走零问题分支（J14）——不伪造底稿凑数量");
+   }
+ 
++  // 所有输入先验版本，不能选择时吞掉坏版本或在后续登记失败前写入半批。
++  for (const f of fragments) {
++    if (!Number.isSafeInteger(ip.initialIssueRevision(f.fragment))) throw gateError(`${f.from} issueRevision 必须是明确正整数（可精确存储）`);
++  }
++  // registerIssue 异片段会拒绝；先检查全部输入及在册原号，避免半批登记后只报普通 Error。
++  const registered = ip.readPackages(runDir).issues;
++  gateUnique(projectRoot, [
++    ...fragments.map((f) => issueOccurrence(f.issueId, f.fragment, f.from)),
++    ...[...registered.values()].filter((e) => fragments.some((f) => f.issueId === e.issueId)).map((e) => ({
++      ...issueOccurrence(e.issueId, e.fragment, join(runDir, ip.PACKAGES_FILE), e.issueRevision), fragmentFp: e.factsFp,
++    })),
++  ]);
++  // 同事项的显式修订选当前输入；冲突已在选择之前检出，不从内容推修订、不自动换号。
++  const currentFragments = fragments.filter((f, i) => !fragments.some((other, j) => other.issueId === f.issueId &&
++    ((explicitRevision(other.fragment.issueRevision) ?? 0) > (explicitRevision(f.fragment.issueRevision) ?? 0) ||
++      ((explicitRevision(other.fragment.issueRevision) ?? 0) === (explicitRevision(f.fragment.issueRevision) ?? 0) && j < i))));
++
+   const run = await deps.openRun(runDir, { cwd: projectRoot });
+   try {
+     run.control = { holder: caller, generation: lease.generation };
+@@ -394,9 +534,9 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+ 
+     // ── J08：每形成一个已证实问题即登记成套任务（幂等；不等全项目清单、不等 G4）──
+     const entries = [];
+-    for (const f of fragments) {
++    for (const f of currentFragments) {
+       const r = ip.registerIssue(runDir, f.issueId, f.fragment, { stage: "S4" });
+-      if (!r.ok) throw new Error(r.reason);
++      if (!r.ok) throw gateError(r.reason);
+       entries.push({ issueId: f.issueId, issue: r.issue, pkg: r.package });
+     }
+ 
+@@ -440,10 +580,10 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+           if (!b.ok) throw new Error(b.reason);
+           e.issue = b.issue; e.pkg = b.pkg;
+         }
+-        const { rows: newRows } = await mergeRows(run, runDir, projectRoot, targets, deps, snap, `g4r${n}`);
+-        const recompiled = await compilePapers(run, runDir, projectRoot, targets, newRows, deps, snap);
+-        // 全批当前视图：被点项用新编制，其余项沿用主流程编制——扩大重验必须覆盖未改包（E04 禁自行缩验）
+-        compiled = businessEntries.map((e) => recompiled.find((c) => c.issueId === e.issueId) ?? compiled.find((c) => c.issueId === e.issueId)).filter(Boolean);
++        // 清单覆盖写必须保留全批；未改问题沿用同版底稿，发布行仍重新对账绑定。
++        const { rows: newRows } = await mergeRows(run, runDir, projectRoot, businessEntries, deps, snap, `g4r${n}`);
++        compiled = await compilePapers(run, runDir, projectRoot, businessEntries, newRows, deps, snap);
++        const recompiled = compiled.filter((c) => targets.some((e) => e.issueId === c.issueId));
+         // 局部 vs 扩大重验（E04）：本批缺陷全部影响可证明 → 只重验被点包；否则整批重验并留痕
+         const open = dr.listOpen(runDir, { stage: "S4" });
+         const scoped = open.length > 0 && open.every((d) => d.impactProven === true);
+diff --git a/src/index-check.mjs b/src/index-check.mjs
+index 8c0818a..b32188d 100644
+--- a/src/index-check.mjs
++++ b/src/index-check.mjs
+@@ -29,6 +29,47 @@ function extractRefs(text, re) {
+   return uniq(String(text ?? "").split(/[\s、,;/，；]+/).map((s) => s.trim()).filter((s) => re.test(s)));
+ }
+ 
++// 候选阶段只接规则 2；occurrences 全保留，冲突处置由调用方追加待裁日志。
++// candidate 允许同一事项重复出现及显式修订，不从事实差异推定修订。
++export function checkUniqueOccurrences(occurrences, { candidate = false } = {}) {
++  const v = [];
++  const group = (key) => {
++    const groups = new Map();
++    for (const r of occurrences) {
++      const id = String(r[key] ?? "").trim();
++      if (!id) continue;
++      if (!groups.has(id)) groups.set(id, []);
++      groups.get(id).push(r);
++    }
++    return groups;
++  };
++  const byId = group("id");
++  const different = (a, b, key) => String(a[key] ?? "") !== String(b[key] ?? "");
++  for (const [id, all] of byId) {
++    const conflict = all.some((b, i) => all.slice(0, i).some((a) => {
++      if (!candidate) return true;
++      if (different(a, b, "programId") || different(a, b, "check") || different(a, b, "rowId")) return true;
++      const revised = Number.isInteger(a.issueRevision) && a.issueRevision > 0 && Number.isInteger(b.issueRevision) && b.issueRevision > 0 && a.issueRevision !== b.issueRevision;
++      return !revised && (different(a, b, "facts") || (a.fragmentFp && b.fragmentFp && different(a, b, "fragmentFp")));
++    }));
++    if (conflict) v.push({ rule: "dup-id", id, message: `编号重用：${id} 指向不同事项或同版不同事实`, occurrences: all });
++  }
++  if (candidate) {
++    for (const [id, all] of group("rowId")) {
++      if (new Set(all.map((r) => r.id)).size > 1) v.push({ rule: "dup-row-id", id, message: `清单行号重用：${id} 指向不同问题`, occurrences: all });
++    }
++    // 候选可能只是业务子集；缺号仅能由完整登记判断，不能把质量分流误判成漏登记。
++    return v;
++  }
++  for (const [fam, re] of Object.entries(FAMILY_RE)) {
++    const serials = [...byId.keys()].map((id) => id.match(re)).filter(Boolean).map((m) => parseInt(m[1], 10)).sort((a, b) => a - b);
++    for (let i = 1; i < serials.length; i++) {
++      if (serials[i] > serials[i - 1] + 1) v.push({ rule: "serial-gap", message: `${fam} 流水缺号 ${serials[i - 1] + 1}…${serials[i] - 1}（应作废保留，疑重用/漏登记）`, occurrences: occurrences.filter((r) => re.test(r.id)) });
++    }
++  }
++  return v;
++}
++
+ export function assertIntegrity(input = {}) {
+   const root = input.root ?? ".";
+   const lists = {};
+@@ -87,21 +128,11 @@ export function assertIntegrity(input = {}) {
+     }
+   }
+ 
+-  // 2. 编号全局唯一 + 流水无重用（同族内检查；跨清单撞号一并抓）
+-  const seen = new Map(); // id -> 所在清单
+-  for (const [name, rows] of Object.entries({ 疑点清单: susp, 核查清单: checks, 问题清单: issues, 资料清单: assets })) {
+-    for (const id of asIds(rows, ID_KEYS[name])) {
+-      if (seen.has(id) && id !== undefined) v.push({ rule: "dup-id", id, message: `编号重用：${seen.get(id)} 与 ${name} 均有 ${id}` });
+-      seen.set(id, name);
+-    }
+-  }
+-  for (const [fam, re] of Object.entries(FAMILY_RE)) {
+-    const serials = [...seen.keys()].map((id) => String(id).match(re)).filter(Boolean).map((m) => parseInt(m[1], 10)).sort((a, b) => a - b);
+-    for (let i = 1; i < serials.length; i++) {
+-      if (serials[i] === serials[i - 1]) continue; // 同号已由 dup 报
+-      if (serials[i] > serials[i - 1] + 1) v.push({ rule: "serial-gap", message: `${fam} 流水缺号 ${serials[i - 1] + 1}…${serials[i] - 1}（应作废保留，疑重用/漏登记）` });
+-    }
+-  }
++  // 主索引对账只需所在清单；唯一性检查另保留每次出现，不能末写吞掉撞号。
++  const occurrences = Object.entries({ 疑点清单: susp, 核查清单: checks, 问题清单: issues, 资料清单: assets })
++    .flatMap(([name, rows]) => asIds(rows, ID_KEYS[name]).map((id) => ({ id, source: name })));
++  v.push(...checkUniqueOccurrences(occurrences));
++  const seen = new Map(occurrences.map((r) => [r.id, r.source]));
+ 
+   // 3. 主索引表对账
+   if (index.length) {
+diff --git a/src/issue-package.mjs b/src/issue-package.mjs
+index 0dad584..15a1814 100644
+--- a/src/issue-package.mjs
++++ b/src/issue-package.mjs
+@@ -67,14 +67,24 @@ export function readPackages(runDir) {
+ const saveIssue = (runDir, issue) => { appendLine(runDir, { op: "issue", issue, at: issue.updatedAt }); return issue; };
+ const savePkg = (runDir, pkg) => { appendLine(runDir, { op: "package", pkg, at: pkg.updatedAt }); return pkg; };
+ 
++// 仅缺省版本取1；允许十进制整数及v前缀，拒绝隐式类型转换和无法精确存储的版本。
++export function initialIssueRevision(fragment) {
++  const value = fragment.issueRevision;
++  if (value === undefined) return 1;
++  const revision = typeof value === "number" ? value : typeof value === "string" && /^v?\d+$/.test(value) ? Number(value.replace(/^v/, "")) : NaN;
++  return Number.isSafeInteger(revision) && revision > 0 ? revision : NaN;
++}
++
+ /**
+  * 入册触发（J08）：每形成一个「事实已证实」问题即登记成套任务——不等全项目清单、不等 G4。
+- * 幂等：同 issueId + 同事实指纹 = 复用（重复调用不产生第二条）；同 issueId 异事实 = 拒绝（须先 bumpIssueRevision）。
+- * 片段 fragment = {facts, evidence:[{file, fp}], checkRecord?, ...}——内容照抄冻结，业务解读归业务台账。
++ * 幂等：同 issueId + 同事实指纹 = 复用；同 issueId 异事实 = 拒绝，登记路径无权自动换版。
++ * 初始issueRevision保留输入（缺省1），不代表人审批准；片段照抄冻结，业务解读归业务台账。
+  */
+ export function registerIssue(runDir, issueId, fragment, { stage = "S4", now } = {}) {
+   if (!issueId || !String(issueId).trim()) return { ok: false, reason: "registerIssue 须给非空 issueId" };
+   if (fragment == null || typeof fragment !== "object") return { ok: false, reason: "registerIssue 须给问题片段（对象）" };
++  const issueRevision = initialIssueRevision(fragment);
++  if (!Number.isSafeInteger(issueRevision)) return { ok: false, reason: "registerIssue issueRevision 必须是明确正整数（可精确存储）" };
+   const factsFp = sha(JSON.stringify(fragment)).slice(0, 16);
+   const { issues, packages, seq } = readPackages(runDir);
+   const existing = issues.get(issueId);
+@@ -86,14 +96,14 @@ export function registerIssue(runDir, issueId, fragment, { stage = "S4", now } =
+   }
+   const at = nowIso(now);
+   const issue = saveIssue(runDir, {
+-    issueId, issueRevision: 1, factsFp, stage,
++    issueId, issueRevision, factsFp, stage,
+     kind: normalizeIssueKind(fragment?.kind),
+     packageId: `PKG-${issueId}`,
+     fragment, // 冻结片段：清单与底稿共享同版输入（方案 §5.2）
+     createdAt: at, updatedAt: at, seq: seq + 1,
+   });
+   const pkg = savePkg(runDir, {
+-    packageId: issue.packageId, issueId, issueRevision: 1, packageRevision: 1,
++    packageId: issue.packageId, issueId, issueRevision, packageRevision: 1,
+     state: "待编制", blockers: [],
+     listRows: [],        // 清单行：[{rowId, issueRevision, fp}]
+     workingPapers: [],   // 底稿：[{wpId, file, fp, issueRevision}]
+diff --git a/tests/issue-package-test.mjs b/tests/issue-package-test.mjs
+index f56d40e..c965d4b 100644
+--- a/tests/issue-package-test.mjs
++++ b/tests/issue-package-test.mjs
+@@ -1,6 +1,6 @@
+ // src/issue-package.mjs 单元自测（零模型：mkdtemp 夹具，覆盖验收清单 J08—J11、E05、J14 机制层）
+ // 运行：node tests/issue-package-test.mjs
+-import { mkdtempSync, rmSync } from "node:fs";
++import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import {
+@@ -42,6 +42,32 @@ function makeComplete(runDir, issueId = "ISS-1", rev = 1) {
+   ok("第二个问题独立成套", r4.ok && r4.package.packageId !== r1.package.packageId);
+ }
+ 
++// 初始版本只保留输入，不代表人审批准；坏版本必须在任何 issue/package 写入前拒绝。
++for (const [revision, expected] of [[1, 1], [2, 2], [7, 7], ["2", 2], ["v2", 2]]) {
++  const runDir = mkRun();
++  const fragment = { ...FRAG(1000), issueRevision: revision };
++  const r = registerIssue(runDir, "ISS-1", fragment);
++  const saved = readPackages(runDir);
++  ok(`初始修订${JSON.stringify(revision)}在issue/package中一致`, r.ok && r.issue.issueRevision === expected && r.package.issueRevision === expected && saved.issues.get("ISS-1")?.issueRevision === expected && saved.packages.get("PKG-ISS-1")?.issueRevision === expected);
++  ok(`初始修订${JSON.stringify(revision)}不伪造bump或批准`, r.package?.packageRevision === 1 && r.package?.state === "待编制" && r.package?.approvals.length === 0 && currentApproval(runDir, "PKG-ISS-1") === null);
++  const ledger = readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8");
++  const again = registerIssue(runDir, "ISS-1", fragment);
++  ok(`初始修订${JSON.stringify(revision)}重跑零追加`, again.reused === true && listPackages(runDir).length === 1 && readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8") === ledger);
++}
++for (const revision of [0, -1, 1.5, "v0", "v-2", "v1.5", "bad", "", null, true, [], {}, Infinity, NaN, "2e0", "0x2", Number.MAX_SAFE_INTEGER + 1]) {
++  const runDir = mkRun();
++  const r = registerIssue(runDir, "ISS-1", { ...FRAG(1000), issueRevision: revision });
++  ok(`坏初始修订${String(revision)}拒绝`, r.ok === false && /issueRevision.*正整数/.test(r.reason ?? ""));
++  ok(`坏初始修订${String(revision)}零半包写入`, !existsSync(join(runDir, "issue-packages.jsonl")) && readPackages(runDir).issues.size === 0 && listPackages(runDir).length === 0);
++}
++{
++  const runDir = mkRun();
++  registerIssue(runDir, "ISS-1", FRAG(1000));
++  const ledger = readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8");
++  const r = registerIssue(runDir, "ISS-1", { ...FRAG(1200), issueRevision: 2 });
++  ok("在册异事实即使显式v2仍拒绝且不改账", r.ok === false && /异事实/.test(r.reason) && readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8") === ledger && getPackage(runDir, "PKG-ISS-1")?.issueRevision === 1);
++}
++
+ // ── J09：双向缺件阻断 + 旧版错配拒 ──
+ {
+   console.log("J09 双向缺件与版本错配");

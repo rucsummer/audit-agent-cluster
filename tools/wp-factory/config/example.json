@@ -1,0 +1,21 @@
+{
+  "_说明": "wp-factory 出厂自检配置示例（换项目只换本文件；键均可选，缺省用内置通用默认）",
+  "id_patterns": ["(?<![0-9])[0-9]{17}[0-9Xx](?![0-9])"],
+  "id_mask_allow": ["\\*{2,}", "[0-9]{4}\\*{4,}[0-9Xx]{3,4}"],
+  "receipt": { "max_text": 2000, "require": ["done"] },
+  "sql_rules": [
+    { "name": "string_agg 缺 ORDER BY（结果不可复现）", "when": "string_agg\\s*\\(", "unless": "ORDER\\s+BY", "scope": "cell" }
+  ],
+  "anchor": { "cite_patterns": ["《[^》]+》第[0-9一二三四五六七八九十百\\.]+条"] },
+  "claims": [
+    {
+      "name": "示例：A 区行数自述核对",
+      "sheet": "核对明细",
+      "header_rows": 3,
+      "text_pattern": "共\\s*(\\d+)\\s*行",
+      "range": "A5:A126",
+      "agg": "count",
+      "tolerance": 0
+    }
+  ]
+}

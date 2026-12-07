@@ -1,0 +1,1458 @@
+diff --git a/scripts/flow2-s4.mjs b/scripts/flow2-s4.mjs
+index 648f194..09f26e6 100644
+--- a/scripts/flow2-s4.mjs
++++ b/scripts/flow2-s4.mjs
+@@ -10,13 +10,13 @@
+ // 用法：node scripts/flow2-s4.mjs --project-root <项目根> --run-dir <runDir> [--caller pi-main]
+ //       [--issues-dir <片段目录（每文件一个已证实问题片段 json）>] [--issues-json <单文件/数组>]
+ //       [--stdin] [--zero-coverage "程序覆盖说明"] [--exclusion "…"（可重复）] [--pending "…"（可重复）]
+-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
++import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+ import { join } from "node:path";
+ import { pathToFileURL } from "node:url";
+ import { createHash } from "node:crypto";
+ import { openRun, dispatch, answerText } from "../src/host.mjs";
+ import { readLease, assertCanDispatch } from "../src/control.mjs";
+-import { submitJob, transitionJob, getJob } from "../src/job-ledger.mjs";
++import { submitJob, transitionJob, getJob, inputHash, readBoundJobResult } from "../src/job-ledger.mjs";
+ import { acceptExecWithRecovery } from "./flow2-s3.mjs"; // S3 exec 同款恢复受理（无执行回执的 failed/卡 running 作废换 -rN 号重派）
+ import { acquireProjectRunLock } from "../src/run-lock.mjs";
+ import { reviewDeliverable as reviewDefault } from "../src/review.mjs";
+@@ -24,6 +24,7 @@ import { runPool } from "../src/scheduler.mjs";
+ import * as ip from "../src/issue-package.mjs";
+ import * as dr from "../src/defect-registry.mjs";
+ import { validatePack } from "../src/material-pack.mjs"; // 素材包 fail-closed 闸：不齐不开编（提速方案 §5 S4）
++import { checkUniqueOccurrences, publishedOccurrences, issueOccurrence, ISSUE_ID } from "../src/index-check.mjs";
+ 
+ const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+ const argsAll = (argv, k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
+@@ -72,9 +73,11 @@ function mergePrompt(projectRoot, entries) {
+     `输入为「事实已证实」问题片段（已冻结同版，每段含事实、期间、金额性质、条款来源、实体明细、核查单与原始证据引用）。`,
+     `任务：核对重复事项后归并编号（重复须先核对再归并，不得按文本相似度吞并）；为每个问题产出主清单候选行。`,
+     `片段清单：`,
+-    ...entries.map((e) => `${e.issueId}（v${e.issue.issueRevision}）：${JSON.stringify(e.issue.fragment).slice(0, 600)}`),
++    ...entries.map((e) => `${e.issueId}（v${e.issue.issueRevision}）：${freezeFragment(e.issue.fragment)}`),
+     ``,
+-    `产出（覆盖写）：${join(projectRoot, "deliverables", "问题清单候选.md")}——本轮问题清单候选（每行：问题编号｜白描事实｜证据引用），不写最终定性。`,
++    `产出（覆盖写）：${join(projectRoot, "deliverables", "问题清单候选.md")}——完整本轮候选，不写最终定性。`,
++    `用标准 Markdown pipe 表格，列：问题编号 | 清单行号 | programId | 核查步骤 | issueRevision | 白描事实 | 证据引用。清单行号=L-<issueId>，单元格内的 pipe 转义为\\|。`,
++    `必须覆盖每个受理问题且不得增加未注册行；不同事项撞号立即报告，不自动改号，不从事实差异推定修订。`,
+     `完成后回复最后一行 JSON：`,
+     `{"segment":"flow2-s4","rows":[{"issueId":"<issueId>","rowId":"L-<issueId>","text":"白描事实一行"}],"done":true}`,
+   ].join("\n");
+@@ -111,22 +114,26 @@ function wpProgramPrompt(projectRoot, programId, entries) {
+   ].join("\n");
+ }
+ 
+-function verifyPrompt(projectRoot, compiled) {
++function verifyPrompt(projectRoot, compiled, coverage) {
+   return [
+     `你是 verifier。当前为 flow-v2 S4：问题包独立复核（不把作者自检当独立复核）。`,
+     `复核对象：问题清单候选 + 逐问题底稿（数字、证据、来源和必要重算）。`,
+     ...compiled.map((c) => `- ${c.issueId}：清单行 ${c.rowId}｜底稿 ${c.wpFile}（v${c.issueRevision}）`),
+     `产出：逐项复核意见；fail 项给结构化检查号（checkId）、级别（P0/P1 阻断，P2/P3 留痕）、整改要求、targets（cross=跨段）与 owner（跨段缺陷责任角色：分析 audit-scientist / 档案 doc-extractor / 底稿 working-paper-writer）。`,
+-    `回复最后一行 JSON：{"checks":[{"checkId":"V-01","level":"P0","text":"…","targets":["cross"],"owner":"audit-scientist","impactProven":false,"issueId":"<issueId 或省略>"}],"done":true}（无 fail 给 {"checks":[],"done":true}）`,
++    `验收对象版本：${JSON.stringify(coverage)}`,
++    `必须读取当前保存的清单行与底稿，逐条重验coverage.defects，不得把作者done作为通过。完整复核后原样回显coverage；缺对象、旧哈希或漏检不能通过。`,
++    `回复最后一行 JSON：{"checks":[{"checkId":"V-01","level":"P0","text":"…","targets":["cross"],"owner":"audit-scientist","impactProven":false,"issueId":"<issueId 或省略>"}],"coverage":${JSON.stringify(coverage)},"done":true}（无 fail 给checks空数组，仍须完整coverage和done）`,
+   ].join("\n");
+ }
+ 
+-function qaPrompt(projectRoot, compiled) {
++function qaPrompt(projectRoot, compiled, coverage) {
+   return [
+     `你是 qa-gatekeeper。当前为 flow-v2 S4：成套完整性机器检查。`,
+     `检查：清单行↔底稿一一对应同版、证据目录齐全、摘录笔记人读合规、编号三处一致、状态一致。`,
+     ...compiled.map((c) => `- ${c.issueId}：${c.rowId} ↔ ${c.wpFile}（v${c.issueRevision}）`),
+-    `回复最后一行 JSON（同既有 qa 回执协议）：{"fail_items":[{"id":1,"level":"P1","targets":["a"],"text":"…","issueId":"<issueId 或省略>"}],"done":true}（无 fail 给空数组）`,
++    `验收对象版本：${JSON.stringify(coverage)}`,
++    `独立读取当前保存件并逐条检查coverage.defects；完整检查后原样回显coverage，不能引用作者自检或verifier结论代验。`,
++    `回复最后一行 JSON：{"fail_items":[{"id":1,"level":"P1","targets":["a"],"text":"…","issueId":"<issueId 或省略>"}],"coverage":${JSON.stringify(coverage)},"done":true}（无 fail 给fail_items空数组，仍须完整coverage和done）`,
+   ].join("\n");
+ }
+ 
+@@ -138,21 +145,43 @@ function qaPrompt(projectRoot, compiled) {
+ async function dispatchJob(run, runDir, spec, deps, { snapshot } = {}) {
+   const target = acceptExecWithRecovery(runDir, spec);
+   const cur = getJob(runDir, target.jobId);
+-  if (cur.status === "done") return { reused: true, settled: null, text: "" };
++  const actualSnapshot = target.jobId === spec.jobId ? snapshot : snapshot?.replace(/\.json$/, `-${sha(target.jobId).slice(0, 12)}.json`);
++  if (cur.status === "done") {
++    const rc = cur.receipts.findLast((r) => r.gate === "dispatch" && r.status === "done");
++    return { reused: true, settled: null, text: "", jobId: target.jobId, snapshot: rc?.snapshot ?? actualSnapshot };
++  }
+   transitionJob(runDir, target.jobId, "running");
+   const settled = await deps.dispatch(run, target.agent, target.input, { requestId: target.jobId, timeoutMs: target.timeoutMs });
+   const text = settled.status === "done" ? await deps.answerText(run, settled) : "";
+   const okDone = settled.status === "done";
+-  if (okDone && snapshot) writeFileSync(snapshot, text, "utf-8");
++  if (okDone && actualSnapshot) writeFileSync(actualSnapshot, text, "utf-8");
+   transitionJob(runDir, target.jobId, okDone ? "done" : "failed", {
+     reason: settled.reason,
+-    receipt: { gate: "dispatch", status: settled.status, conversationId: settled.conversationId },
++    receipt: { gate: "dispatch", status: settled.status, conversationId: settled.conversationId,
++      ...(okDone ? { jobId: target.jobId, inputHash: cur.inputHash, resultHash: sha(text), snapshot: actualSnapshot, snapshotFp: actualSnapshot ? sha(readFileSync(actualSnapshot)) : null } : {}) },
+   });
+   if (!okDone) throw Object.assign(new Error(`派发未 done：${target.jobId}｜${settled.status}｜${settled.reason ?? ""}`), { code: "FAILED" });
+-  return { reused: false, settled, text };
++  return { reused: false, settled, text, jobId: target.jobId, snapshot: actualSnapshot };
+ }
+ 
+ const isCross = (it) => it.targets === "cross" || (Array.isArray(it.targets) && it.targets.includes("cross"));
++const gateError = (message) => Object.assign(new Error(`机读闸 FAIL：${message}——半套不送审`), { code: "GATE" });
++const fieldText = (value) => typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value);
++const explicitRevision = (value) => value == null ? undefined : Number(String(value).replace(/^v/, ""));
++function gateUnique(projectRoot, occurrences) {
++  const conflicts = checkUniqueOccurrences(occurrences, { candidate: true });
++  if (!conflicts.length) return;
++  const dir = join(projectRoot, "project_profile");
++  mkdirSync(dir, { recursive: true });
++  appendFileSync(join(dir, "open_questions.md"), [
++    ``, `## N1 编号冲突（待人工裁定；禁止自动改号）`,
++    ...conflicts.flatMap((c) => [
++      `- ${c.rule}｜${c.id ?? "流水"}：${c.message}`,
++      ...(c.occurrences ?? []).map((r) => `  - ${JSON.stringify({ id: r.id, rowId: r.rowId, program: r.programId, check: r.check, facts: r.facts, issueRevision: r.issueRevision, source: r.source })}`),
++    ]), ``,
++  ].join("\n"), "utf-8");
++  throw gateError(`N1 编号冲突 ${conflicts.map((c) => c.id ?? c.rule).join("、")}；见 project_profile/open_questions.md，等待人工裁定`);
++}
+ 
+ /** 归并编号 + 清单候选（scribe 受控登记；行与问题一一对应，缺行即半套不送审）。
+  *  jobId 随修订变化：同号异参拒（job-ledger C03）——清单换版必须新号，旧批准不覆盖新清单。 */
+@@ -163,12 +192,41 @@ async function mergeRows(run, runDir, projectRoot, entries, deps, snap, tag = "m
+   // host 路径掐了即报停线，瞬时重试只在 durable 任务路径生效），恢复重派白烧一小时。
+   const spec = { jobId: `flow2-s4:merge:${tag}:${revFp}`, agent: "project-scribe", action: null, input: mergePrompt(projectRoot, entries), outputClaim: "deliverables/问题清单候选.md", timeoutMs: 10_800_000 };
+   const res = await dispatchJob(run, runDir, spec, deps, { snapshot: snap(`merge-${tag}-${revFp}`) });
+-  const ans = parseJsonTail(res.reused ? readFileSync(snap(`merge-${tag}-${revFp}`), "utf-8") : res.text) ?? {};
++  const ans = parseJsonTail(res.reused ? readFileSync(res.snapshot, "utf-8") : res.text);
+   const listRel = join("deliverables", "问题清单候选.md");
+-  if (!existsSync(join(projectRoot, listRel)) || readFileSync(join(projectRoot, listRel)).length < 50) {
+-    throw Object.assign(new Error(`机读闸 FAIL：${listRel} 缺失或过短（scribe 未落盘）`), { code: "GATE" });
++  const listAbs = join(projectRoot, listRel);
++  if (!existsSync(listAbs) || readFileSync(listAbs).length < 50) throw gateError(`${listRel} 缺失或过短（scribe 未落盘）`);
++  if (ans?.done !== true || !Array.isArray(ans.rows)) throw gateError(`scribe 回执缺有效 rows/done，不默认空数组`);
++  const mappings = ans.rows;
++  if (mappings.some((r) => !r || !ISSUE_ID.test(r.issueId) || typeof r.rowId !== "string" || !r.rowId.trim() || typeof r.text !== "string" || !r.text.trim())) throw gateError(`scribe 行受理映射缺 issueId/rowId/text`);
++  gateUnique(projectRoot, mappings.map((r, i) => ({
++    ...issueOccurrence(r.issueId, entries.find((e) => e.issueId === r.issueId)?.issue.fragment ?? {}, `scribe.rows#${i}`),
++    rowId: r.rowId, facts: r.text, fragmentFp: undefined,
++  })));
++  if (mappings.length !== entries.length || entries.some((e) => mappings.filter((r) => r.issueId === e.issueId).length !== 1) || mappings.some((r) => !entries.some((e) => e.issueId === r.issueId))) throw gateError(`scribe 受理映射缺行/多余行（须逐问题一一对应）`);
++  const published = publishedOccurrences(readFileSync(listAbs, "utf-8"), listRel.replaceAll("\\", "/"), entries, mappings);
++  const identityBaselines = entries.flatMap((e) => {
++    const baseline = issueOccurrence(e.issueId, e.issue.fragment, join(runDir, ip.PACKAGES_FILE), e.issue.issueRevision);
++    const checkStep = fieldText(e.issue.fragment.checkStep ?? e.issue.fragment.checkRecord?.step ?? e.issue.fragment.checkRecord ?? e.issue.fragment.checkId ?? e.issue.fragment["核查步骤"]);
++    const mismatch = published.find((row) => row.id === e.issueId && (row.programId !== baseline.programId || (baseline.check && row.check !== baseline.check && row.check !== checkStep)));
++    return mismatch ? [{ ...baseline, rowId: mismatch.rowId }] : [];
++  });
++  // 发布行之间先抛错会丢在册证据；只对身份冲突补入基线，不用短事实与展开叙述做逐字比较。
++  gateUnique(projectRoot, [...published, ...identityBaselines]);
++  for (const row of published) {
++    const e = entries.find((e) => e.issueId === row.id);
++    if (!e) throw gateError(`${row.source} 多余未注册行 ${row.id}`);
++    if (row.rowId !== mappings.find((r) => r.issueId === row.id).rowId) throw gateError(`${row.source} ${row.id} rowId 与受理映射失配`);
++    if (row.issueRevision != null && row.issueRevision > e.issue.issueRevision) throw gateError(`${row.source} ${row.id} 发布版本未经受理`);
+   }
+-  return { rows: ans.rows ?? [], listRel };
++  const rows = entries.map((e) => {
++    const current = published.filter((r) => r.id === e.issueId && (r.issueRevision == null || r.issueRevision === e.issue.issueRevision));
++    if (!current.length) throw gateError(`${listRel} 缺 ${e.issueId}@v${e.issue.issueRevision} 发布行`);
++    if (new Set(current.map((r) => r.text)).size > 1) throw gateError(`${listRel} ${e.issueId} 同版发布全文不一致，不能任选一行绑定`);
++    const row = current[0];
++    return { issueId: row.id, rowId: row.rowId, text: row.text };
++  });
++  return { rows, listRel };
+ }
+ 
+ /** 底稿编制（2026-10-24 提速改版：按程序成套 + 素材包闸，替代原逐问题派发）。
+@@ -179,8 +237,8 @@ async function compilePapers(run, runDir, projectRoot, entries, rows, deps, snap
+   const rowOf = new Map(rows.map((r) => [r.issueId, r]));
+   for (const e of entries) {
+     const row = rowOf.get(e.issueId);
+-    if (!row) throw new Error(`scribe 未给 ${e.issueId} 清单行——入册问题必须有清单候选（半套不送审，J09）`);
+-    const ar = ip.attachListRow(runDir, e.pkg.packageId, { rowId: row.rowId, fp: sha(JSON.stringify(row)).slice(0, 16), issueRevision: e.issue.issueRevision });
++    if (!row) throw gateError(`scribe 未给 ${e.issueId} 清单行`);
++    const ar = ip.attachListRow(runDir, e.pkg.packageId, { rowId: row.rowId, fp: sha(row.text).slice(0, 16), issueRevision: e.issue.issueRevision, file: join("deliverables", "问题清单候选.md"), text: row.text });
+     if (!ar.ok) throw new Error(ar.reason);
+   }
+   const byProg = new Map();
+@@ -225,7 +283,7 @@ async function compilePapers(run, runDir, projectRoot, entries, rows, deps, snap
+             outputClaim: join("working_papers", `WP-${pid}`),
+           };
+           const wpRes = await dispatchJob(run, runDir, wpSpec, deps, { snapshot: snap(`wp-${pid}-${fp}`) });
+-          const wps = parseJsonTail(wpRes.reused ? readFileSync(snap(`wp-${pid}-${fp}`), "utf-8") : wpRes.text) ?? {};
++          const wps = parseJsonTail(wpRes.reused ? readFileSync(wpRes.snapshot, "utf-8") : wpRes.text) ?? {};
+           for (const e of redo) {
+             const wp = (wps.wps ?? []).find((w) => w.issueId === e.issueId);
+             const wpAbs = wp?.file ? join(projectRoot, wp.file) : null;
+@@ -268,61 +326,125 @@ async function compilePapers(run, runDir, projectRoot, entries, rows, deps, snap
+  * 跨段缺陷 owner 归口 + job-ledger 派可执行任务（deps=复核任务，E01）；
+  * 包回执登记（旧版回执不计入）；fail → 包转需返工。返回 {green, results, vFails, qFails}。
+  */
+-async function verifyBatch(run, runDir, projectRoot, compiled, deps, snap, { round = 1 } = {}) {
+-  const vFp = sha(compiled.map((c) => `${c.issueId}v${c.issueRevision}`).join("+")).slice(0, 12);
+-  // round>1 = 同版修复后的重验：必须重新执行（F02 回执对当前版本有效），不能与旧回执复用——
+-  // 同号会撞 done 复用陈旧结论，自动返工闭环永远转不绿（夹具 I 实踩）
+-  const vJobId = `flow2-s4:verify:${vFp}${round > 1 ? `:r${round}` : ""}`; // 同 mergeRows：批次指纹进 jobId，整串 issueId 会撑爆路径/会话头
+-  const qJobId = `${vJobId}:qa`;
+-  // verifier ∥ qa 并行（P1，2026-10-22 批准）：qa 提示词不含 verifier 产出，两者无数据依赖（已核实 qaPrompt 构成）。
+-  // 一方失败另一方照常落定（账与快照都在，重跑幂等复用）；Promise.all 抛首个错误。
+-  const [vRes, qRes] = await Promise.all([
+-    dispatchJob(run, runDir, { jobId: vJobId, agent: "verifier", action: null, input: verifyPrompt(projectRoot, compiled) }, deps, { snapshot: snap(`verify-${vFp}`) }),
+-    dispatchJob(run, runDir, { jobId: qJobId, agent: "qa-gatekeeper", action: null, input: qaPrompt(projectRoot, compiled) }, deps, { snapshot: snap(`qa-${vFp}`) }),
+-  ]);
+-  const vAns = parseJsonTail(vRes.reused ? readFileSync(snap(`verify-${vFp}`), "utf-8") : vRes.text) ?? {};
+-  const vFails = vAns.checks ?? vAns.issues ?? [];
+-  const qAns = parseJsonTail(qRes.reused ? readFileSync(snap(`qa-${vFp}`), "utf-8") : qRes.text) ?? {};
+-  const qFails = qAns.fail_items ?? [];
++function currentBindings(runDir, projectRoot, compiled, { reattach = false } = {}) {
++  const issues = ip.readPackages(runDir).issues;
++  const entries = compiled.map((c) => ({ issueId: c.issueId, issue: issues.get(c.issueId) }));
++  const listRel = join("deliverables", "问题清单候选.md");
++  const published = publishedOccurrences(readFileSync(join(projectRoot, listRel), "utf-8"), listRel, entries, compiled);
++  const relevant = published.filter((r) => compiled.some((c) => c.issueId === r.id));
++  const baselines = entries.flatMap((e) => {
++    const base = issueOccurrence(e.issueId, e.issue.fragment, "冻结片段", e.issue.issueRevision);
++    const step = fieldText(e.issue.fragment.checkRecord?.step ?? base.check);
++    return relevant.some((r) => r.id === e.issueId && (r.programId !== base.programId || (base.check && r.check !== base.check && r.check !== step))) ? [base] : [];
++  });
++  gateUnique(projectRoot, [...relevant, ...baselines]);
++  return compiled.map((c) => {
++    const pkg = ip.getPackage(runDir, c.packageId);
++    if (pkg.issueRevision !== c.issueRevision) throw gateError(`验收期间版本变化：${c.packageId}`);
++    const rows = relevant.filter((r) => r.id === c.issueId && (r.issueRevision == null || r.issueRevision === pkg.issueRevision));
++    if (!rows.length || new Set(rows.map((r) => r.text)).size !== 1 || rows.some((r) => r.rowId !== c.rowId)) throw gateError(`验收期间清单行缺失/歧义：${c.issueId}`);
++    const row = rows[0];
++    if (reattach) {
++      ip.attachListRow(runDir, c.packageId, { rowId: c.rowId, text: row.text, file: listRel, fp: sha(row.text).slice(0, 16), issueRevision: pkg.issueRevision });
++      ip.attachWorkingPaper(runDir, c.packageId, { wpId: c.wpId, file: c.wpFile, fp: sha(readFileSync(join(projectRoot, c.wpFile))), issueRevision: pkg.issueRevision });
++    } else if (sha(row.text).slice(0, 16) !== pkg.listRows[0]?.fp) throw gateError(`验收期间清单内容变化：${c.issueId}`);
++    return ip.readArtifactBinding(runDir, projectRoot, c.packageId);
++  });
++}
+ 
++async function verifyBatch(run, runDir, projectRoot, compiled, deps, snap, { round = 1, reattach = false } = {}) {
++  const budgets = compiled.map((c) => dr.reviewBudget(runDir, c.packageId, c.issueRevision));
++  const pending = budgets.map((b) => b.latest).find((a) => a?.state !== "repaired" && a?.data?.vInput &&
++    Object.keys(a.versions).length === compiled.length && compiled.every((c) => a.versions[c.packageId] === c.issueRevision));
++  if (budgets.some((b) => b.used >= 3) && pending?.state !== "admitted") {
++    for (const c of compiled) dr.markReviewExhausted(runDir, c.packageId);
++    return { green: false, adjudicationRequired: true, results: compiled.map((c) => ({ issueId: c.issueId, packageId: c.packageId, state: "需返工" })) };
++  }
++  const bindings = pending ? pending.data.bindings : currentBindings(runDir, projectRoot, compiled, { reattach });
++  const coverage = pending ? pending.data.coverage : bindings.map((b) => ({ ...b, defects: dr.listOpen(runDir, { stage: "S4", objectId: `pkg:${b.packageId}`, blocking: true })
++    .filter((d) => ["verifier:s4", "qa:s4"].includes(d.source))
++    .map((d) => ({ defectId: d.defectId, checkId: d.checkId, text: d.text })) }));
++  const vInput = pending?.data.vInput ?? verifyPrompt(projectRoot, compiled, coverage), qInput = pending?.data.qInput ?? qaPrompt(projectRoot, compiled, coverage);
++  // 序号取持久准入账；崩溃恢复回放原输入，不因补登记缺陷改提示词另算一轮。
++  round = pending?.data.round ?? Math.max(0, ...budgets.map((b) => b.used)) + 1;
++  const vFp = sha(JSON.stringify({ vInput, qInput })).slice(0, 12);
++  const vJobId = `flow2-s4:verify:${vFp}:r${round}`, qJobId = `${vJobId}:qa`;
++  const vSnap = snap(`verify-${vFp}-r${round}`), qSnap = snap(`qa-${vFp}-r${round}`);
++  const admission = dr.admitReviewAttempt(runDir, { packageIds: compiled.map((c) => c.packageId), attemptId: vJobId,
++    data: { vInput, qInput, bindings, coverage, round } });
++  if (!admission.ok) throw gateError(admission.reason);
++  const invalid = (kind, reason, jobId) => compiled.map((c) => {
++    const it = { checkId: `INVALID-${kind}`, level: "P1", text: reason, issueId: c.issueId };
++    dr.registerFromReceipt(runDir, it, { objectId: `pkg:${c.packageId}`, objectVersion: bindings.find((b) => b.packageId === c.packageId).objectVersion, source: `${kind}:s4`, stage: "S4", owner: "working-paper-writer", attemptId: jobId });
++    return it;
++  });
++  const execute = async (kind, jobId, agent, input, snapshot) => {
++    try { return await dispatchJob(run, runDir, { jobId, agent, action: null, input }, deps, { snapshot }); }
++    catch (e) { invalid(kind, e.message, jobId); throw e; }
++  };
++  const settled = await Promise.allSettled([
++    execute("verifier", vJobId, "verifier", vInput, vSnap),
++    execute("qa", qJobId, "qa-gatekeeper", qInput, qSnap),
++  ]);
++  const failed = settled.find((r) => r.status === "rejected");
++  if (failed) throw failed.reason;
++  const [vRes, qRes] = settled.map((r) => r.value);
++  const vText = vRes.reused ? readFileSync(vRes.snapshot, "utf-8") : vRes.text;
++  const qText = qRes.reused ? readFileSync(qRes.snapshot, "utf-8") : qRes.text;
++  const vAttemptId = vRes.jobId, qAttemptId = qRes.jobId;
++  const vAns = parseJsonTail(vText), qAns = parseJsonTail(qText);
++  const validResult = (res, input, text, receipt, kind) => {
++    try {
++      readBoundJobResult(runDir, { jobId: res.jobId, inputHash: inputHash(input), resultHash: sha(text), snapshot: res.snapshot, snapshotFp: sha(text) }, kind === "verifier" ? "verifier" : "qa-gatekeeper");
++      return dr.validateVerificationReceipt(receipt, kind, coverage);
++    } catch (e) { return { blocked: true, reason: e.message }; }
++  };
++  const vValid = validResult(vRes, vInput, vText, vAns, "verifier"), qValid = validResult(qRes, qInput, qText, qAns, "qa");
++  const vFails = vValid.ok ? vAns.checks : invalid("verifier", vValid.reason, vAttemptId);
++  const qFails = qValid.ok ? qAns.fail_items : invalid("qa", qValid.reason, qAttemptId);
++  let unchanged = false;
++  try { unchanged = JSON.stringify(currentBindings(runDir, projectRoot, compiled)) === JSON.stringify(bindings); } catch { /* 内容/版本变化不能通过 */ }
++  if (!unchanged) vFails.push(...invalid("verifier", "验收期间文件/内容/版本发生变化，必须重新检查", vAttemptId));
+   const crossJobs = [];
+-  // verifier fail：按 issueId 归口到包；无 issueId 的全局项挂批作用域（任何包送审都须看批级阻断）
+-  for (const it of vFails) {
+-    const c = it.issueId ? compiled.find((x) => x.issueId === it.issueId) : null;
+-    const objectId = c ? `pkg:${c.packageId}` : "s4:batch";
+-    const r = dr.registerFromReceipt(runDir, { ...it, checkId: it.checkId ?? it.id }, {
+-      objectId, objectVersion: c ? `v${c.issueRevision}` : vJobId,
+-      source: "verifier:s4", stage: "S4",
+-      owner: it.owner ?? "working-paper-writer", maxRounds: 3,
+-    });
+-    if (r.defect && (isCross(it) || (it.owner && !["working-paper-writer", "project-scribe"].includes(it.owner)))) {
+-      const jobId = `flow2-s4:rework:${r.defect.defectId}`;
+-      const accepted = submitJob(runDir, { jobId, agent: it.owner ?? "audit-scientist", action: "rework", input: `缺陷 ${r.defect.defectId}（${r.defect.checkId}）：${r.defect.text}`, deps: [vJobId] });
+-      if (accepted.ok) crossJobs.push(accepted.job);
++  let adjudicationRequired = false;
++  for (const [kind, fails, jobId] of [["verifier", vFails, vAttemptId], ["qa", qFails, qAttemptId]]) {
++    for (const it of fails) {
++      const c = compiled.find((x) => x.issueId === it.issueId);
++      const r = dr.registerFromReceipt(runDir, { ...it, checkId: it.checkId ?? it.id }, {
++        objectId: c ? `pkg:${c.packageId}` : "s4:batch", objectVersion: c ? bindings.find((b) => b.packageId === c.packageId).objectVersion : vJobId,
++        source: `${kind}:s4`, stage: "S4", owner: it.owner ?? "working-paper-writer", maxRounds: 3, attemptId: jobId,
++      });
++      if (r.blocked) adjudicationRequired = true;
++      if (r.defect?.status !== "closed" && r.defect && (isCross(it) || (it.owner && !["working-paper-writer", "project-scribe"].includes(it.owner)))) {
++        const accepted = submitJob(runDir, { jobId: `flow2-s4:rework:${r.defect.defectId}`, agent: it.owner ?? "audit-scientist", action: "rework", input: `缺陷 ${r.defect.defectId}（${r.defect.checkId}）：${r.defect.text}`, deps: [jobId] });
++        if (accepted.ok) crossJobs.push(accepted.job);
++      }
+     }
+   }
+   const results = [];
+   let green = true;
+   for (const c of compiled) {
+-    const myV = vFails.filter((x) => !x.issueId || x.issueId === c.issueId);
+-    const myQ = qFails.filter((x) => !x.issueId || x.issueId === c.issueId);
+-    // 阻断级（P0/P1/否决）才转需返工；低级别 fail 全登记留痕（D01 有去向）但不阻断本包（§5.3 只数阻断缺陷）
+-    const block = (x) => x.level === "P0" || x.level === "P1" || x.veto === true;
+-    const myVB = myV.filter(block), myQB = myQ.filter(block);
+-    ip.recordReceipt(runDir, c.packageId, { kind: "verifier", ok: !myVB.length, fp: sha(JSON.stringify(vAns)).slice(0, 16), issueRevision: c.issueRevision, note: myV.length ? `${myV.length} 项 fail（阻断 ${myVB.length}）` : "通过" });
+-    ip.recordReceipt(runDir, c.packageId, { kind: "qa", ok: !myQB.length, fp: sha(JSON.stringify(qAns)).slice(0, 16), issueRevision: c.issueRevision, note: myQ.length ? `${myQ.length} 项 fail（阻断 ${myQB.length}）` : "通过" });
+-    for (const q of myQ) {
+-      dr.registerFromReceipt(runDir, { ...q, checkId: q.checkId ?? q.id }, { objectId: `pkg:${c.packageId}`, objectVersion: `v${c.issueRevision}`, source: "qa:s4", stage: "S4", owner: "working-paper-writer", maxRounds: 3 });
++    const myV = vFails.filter((x) => !x.issueId || x.issueId === c.issueId), myQ = qFails.filter((x) => !x.issueId || x.issueId === c.issueId);
++    const vPass = vValid.ok && unchanged && !myV.some(dr.isBlocking), qPass = qValid.ok && unchanged && !myQ.some(dr.isBlocking);
++    for (const [kind, pass, receipt, text, jobId, snapshot, input] of [["verifier", vPass, vAns, vText, vAttemptId, vRes.snapshot, vInput], ["qa", qPass, qAns, qText, qAttemptId, qRes.snapshot, qInput]]) {
++      ip.recordReceipt(runDir, c.packageId, { kind, ok: pass, fp: sha(text).slice(0, 16), issueRevision: c.issueRevision,
++        evidence: { receipt, coverage, jobId, inputHash: inputHash(input), resultHash: sha(text), snapshot, snapshotFp: sha(text), projectRoot } });
+     }
+-    if (myVB.length || myQB.length) {
+-      ip.advanceTo(runDir, c.packageId, "需返工", { now: deps.now?.() }); // 复核 fail 即返工，不跳态但也不必先点齐中间态
+-      green = false;
+-      results.push({ issueId: c.issueId, packageId: c.packageId, state: "需返工" });
+-    } else {
+-      results.push({ issueId: c.issueId, packageId: c.packageId, state: null }); // 推进与否由 promote 阶段定
++    if (vPass && qPass && !adjudicationRequired) {
++      const binding = bindings.find((b) => b.packageId === c.packageId);
++      for (const d of coverage.find((b) => b.packageId === c.packageId).defects) {
++        dr.closeDefect(runDir, d.defectId, { projectRoot, objectVersion: binding.objectVersion, resolution: "当前保存件verifier+QA双独立重验通过" });
++      }
+     }
++    const blocked = !vPass || !qPass || adjudicationRequired || !dr.assertNotBlocked(runDir, { objectId: `pkg:${c.packageId}`, stage: "S4" }).ok || !dr.assertNotBlocked(runDir, { objectId: "s4:batch", stage: "S4" }).ok;
++    if (blocked) { ip.advanceTo(runDir, c.packageId, "需返工", { now: deps.now?.() }); green = false; }
++    results.push({ issueId: c.issueId, packageId: c.packageId, state: blocked ? "需返工" : null });
+   }
+-  return { green, results, vFails, qFails, crossJobs };
++  dr.settleReviewAttempt(runDir, admission.attempt.attemptId, "reviewed");
++  if (!green) for (const c of compiled) {
++    if (dr.reviewBudget(runDir, c.packageId, c.issueRevision).used >= 3) dr.markReviewExhausted(runDir, c.packageId);
++  }
++  return { green, results, vFails, qFails, crossJobs, adjudicationRequired, attemptId: admission.attempt.attemptId };
+ }
+ 
+ /** 批次对账标签：人工确认须携带（E05/J11）——成员或版本一变，旧确认自动不命中，G4 重停 */
+@@ -354,6 +476,23 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+     throw new Error("S4 无输入：须给 --issues-dir/--issues-json/--stdin 的已证实问题片段，或 --zero-coverage 走零问题分支（J14）——不伪造底稿凑数量");
+   }
+ 
++  // 所有输入先验版本，不能选择时吞掉坏版本或在后续登记失败前写入半批。
++  for (const f of fragments) {
++    if (!Number.isSafeInteger(ip.initialIssueRevision(f.fragment))) throw gateError(`${f.from} issueRevision 必须是明确正整数（可精确存储）`);
++  }
++  // registerIssue 异片段会拒绝；先检查全部输入及在册原号，避免半批登记后只报普通 Error。
++  const registered = ip.readPackages(runDir).issues;
++  gateUnique(projectRoot, [
++    ...fragments.map((f) => issueOccurrence(f.issueId, f.fragment, f.from)),
++    ...[...registered.values()].filter((e) => fragments.some((f) => f.issueId === e.issueId)).map((e) => ({
++      ...issueOccurrence(e.issueId, e.fragment, join(runDir, ip.PACKAGES_FILE), e.issueRevision), fragmentFp: e.factsFp,
++    })),
++  ]);
++  // 同事项的显式修订选当前输入；冲突已在选择之前检出，不从内容推修订、不自动换号。
++  const currentFragments = fragments.filter((f, i) => !fragments.some((other, j) => other.issueId === f.issueId &&
++    ((explicitRevision(other.fragment.issueRevision) ?? 0) > (explicitRevision(f.fragment.issueRevision) ?? 0) ||
++      ((explicitRevision(other.fragment.issueRevision) ?? 0) === (explicitRevision(f.fragment.issueRevision) ?? 0) && j < i))));
++
+   const run = await deps.openRun(runDir, { cwd: projectRoot });
+   try {
+     run.control = { holder: caller, generation: lease.generation };
+@@ -394,9 +533,9 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+ 
+     // ── J08：每形成一个已证实问题即登记成套任务（幂等；不等全项目清单、不等 G4）──
+     const entries = [];
+-    for (const f of fragments) {
++    for (const f of currentFragments) {
+       const r = ip.registerIssue(runDir, f.issueId, f.fragment, { stage: "S4" });
+-      if (!r.ok) throw new Error(r.reason);
++      if (!r.ok) throw gateError(r.reason);
+       entries.push({ issueId: f.issueId, issue: r.issue, pkg: r.package });
+     }
+ 
+@@ -440,10 +579,10 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+           if (!b.ok) throw new Error(b.reason);
+           e.issue = b.issue; e.pkg = b.pkg;
+         }
+-        const { rows: newRows } = await mergeRows(run, runDir, projectRoot, targets, deps, snap, `g4r${n}`);
+-        const recompiled = await compilePapers(run, runDir, projectRoot, targets, newRows, deps, snap);
+-        // 全批当前视图：被点项用新编制，其余项沿用主流程编制——扩大重验必须覆盖未改包（E04 禁自行缩验）
+-        compiled = businessEntries.map((e) => recompiled.find((c) => c.issueId === e.issueId) ?? compiled.find((c) => c.issueId === e.issueId)).filter(Boolean);
++        // 清单覆盖写必须保留全批；未改问题沿用同版底稿，发布行仍重新对账绑定。
++        const { rows: newRows } = await mergeRows(run, runDir, projectRoot, businessEntries, deps, snap, `g4r${n}`);
++        compiled = await compilePapers(run, runDir, projectRoot, businessEntries, newRows, deps, snap);
++        const recompiled = compiled.filter((c) => targets.some((e) => e.issueId === c.issueId));
+         // 局部 vs 扩大重验（E04）：本批缺陷全部影响可证明 → 只重验被点包；否则整批重验并留痕
+         const open = dr.listOpen(runDir, { stage: "S4" });
+         const scoped = open.length > 0 && open.every((d) => d.impactProven === true);
+@@ -474,7 +613,7 @@ export async function runFlow2S4(argv, deps = defaultDeps()) {
+  *  6a 随编随验：compiled 按程序分组逐组 verifyBatch——复核与该组之后的编制重叠，
+  *     批末不再整批等一轮（试点项目实证复核 3.6h 憋在 27h 编制之后）。
+  *  6b 自动返工：阻断缺陷 owner ∈ {working-paper-writer, project-scribe}（本段可修）→
+- *     当场 job-ledger 派修复任务并同步等结果，成则 closeDefect 并整组重验（≤3 轮，D08 预算）；
++ *     当场 job-ledger 派修复任务并同步等结果，只记轨迹；整组双独立重验才销项（≤3 轮，D08 预算）；
+  *     跨段 owner（分析/档案）本段无权代修——保持开放，由 stopForRework 归人（E01 任务照派）。
+  *  返回聚合 { green, results }：results 为各组最终轮的逐包结果（promoteAll 直接消费）。 */
+ async function verifyAndReworkLoop(run, runDir, projectRoot, compiled, deps, snap, { maxRounds = 3 } = {}) {
+@@ -488,11 +627,18 @@ async function verifyAndReworkLoop(run, runDir, projectRoot, compiled, deps, sna
+   }
+   const allResults = [];
+   let allGreen = true;
+-  for (const [pid, scope] of byProg) {
++  for (const group of byProg.values()) {
++    // 已验收同版保存件随批保留；坏A包的重验不能反复扣好B包预算或重写其台账。
++    let scope = group.filter((c) => !ip.assertPackageCompleteness(runDir, c.packageId).ok);
++    const results = new Map(group.filter((c) => !scope.includes(c)).map((c) => [c.issueId, { issueId: c.issueId, packageId: c.packageId, state: null }]));
++    if (!scope.length) { allResults.push(...results.values()); continue; }
+     let finalV = null;
++    const scopedOpen = () => dr.listOpen(runDir, { stage: "S4" }).filter((d) => scope.some((c) => d.objectId === `pkg:${c.packageId}`));
++    let reattach = false;
+     for (let round = 1; round <= maxRounds; round++) {
+-      const v = await verifyBatch(run, runDir, projectRoot, scope, deps, snap, { round });
++      const v = await verifyBatch(run, runDir, projectRoot, scope, deps, snap, { round, reattach });
+       finalV = v;
++      for (const result of v.results) results.set(result.issueId, result);
+       if (v.green) {
+         // 同版自动修复完成后把包从"需返工"拉回（初轮阻断时被打上的状态）——promoteAll 只推"非需返工"包
+         for (const c of scope) {
+@@ -503,22 +649,29 @@ async function verifyAndReworkLoop(run, runDir, projectRoot, compiled, deps, sna
+         }
+         break;
+       }
+-      const open = dr.listOpen(runDir, { stage: "S4" }).filter((d) => d.blocking && AUTO_REWORK_OWNERS.has(d.owner));
+-      if (!open.length || round === maxRounds) break; // 无可自动修（跨段）或预算尽——保持开放归人
++      scope = scope.filter((c) => results.get(c.issueId)?.state === "需返工");
++      const open = scopedOpen().filter((d) => d.blocking && AUTO_REWORK_OWNERS.has(d.owner) &&
++        scope.some((c) => d.objectId === `pkg:${c.packageId}` && dr.reviewBudget(runDir, c.packageId, c.issueRevision).used < maxRounds));
++      if (v.adjudicationRequired || !open.length || round === maxRounds) break;
++      const repairs = new Map();
+       for (const d of open) {
+-        const jobId = `flow2-s4:rework:${d.defectId}:r${round}`;
+-        const input = `缺陷返工（${d.defectId}｜${d.checkId}）：${d.text}\n只改被点项（D07），修复后落盘原文件。`;
+-        const accepted = submitJob(runDir, { jobId, agent: d.owner, action: "rework", input });
+-        if (!accepted.ok) continue;
+-        transitionJob(runDir, jobId, "running");
+-        const settled = await deps.dispatch(run, d.owner, input, { requestId: jobId });
+-        const okDone = settled.status === "done";
+-        transitionJob(runDir, jobId, okDone ? "done" : "failed", { reason: settled.reason, receipt: { gate: "dispatch", status: settled.status, conversationId: settled.conversationId } });
+-        if (okDone) dr.closeDefect(runDir, d.defectId, { objectVersion: d.objectVersion ?? null, resolution: `自动返工 r${round} 完成并待重验` });
++        const key = `${d.objectId}|${d.owner}`;
++        if (!repairs.has(key)) repairs.set(key, []);
++        repairs.get(key).push(d);
++      }
++      for (const defects of repairs.values()) {
++        const d = defects[0], c = scope.find((c) => d.objectId === `pkg:${c.packageId}`);
++        const jobId = `flow2-s4:rework:${d.defectId}:${sha(v.attemptId).slice(0, 12)}`;
++        const input = defects.map((it) => `缺陷返工（${it.defectId}｜${it.checkId}）：${it.text}`).join("\n") +
++          `\n当前包：${c.packageId}；清单行：${c.rowId}；底稿：${c.wpFile}\n只改本包被点项（D07），修复后落盘原文件。done只记返工轨迹，不代表验收。`;
++        const res = await dispatchJob(run, runDir, { jobId, agent: d.owner, action: "rework", input }, deps, { snapshot: snap(`rework-${sha(jobId).slice(0, 16)}`) });
++        const text = res.reused ? readFileSync(res.snapshot, "utf-8") : res.text;
++        for (const it of defects) dr.recordReworkTrace(runDir, it.defectId, { attemptId: res.jobId, note: parseJsonTail(text)?.done === true ? "作者done，待双独立重验" : "作者回执缺有效done，仍须重验" });
+       }
+-      // 修复后整组重验（同版修复不升版；重验回执对当前版本重新登记，F02）
++      dr.settleReviewAttempt(runDir, v.attemptId, "repaired");
++      reattach = true; // 只有受控返工路径重挂当前保存件哈希，不创造业务修订。
+     }
+-    allResults.push(...(finalV?.results ?? []));
++    allResults.push(...results.values());
+     if (!finalV?.green) allGreen = false;
+   }
+   return { green: allGreen, results: allResults };
+diff --git a/scripts/flow2-s5.mjs b/scripts/flow2-s5.mjs
+index 4b9294b..8b3d2c8 100644
+--- a/scripts/flow2-s5.mjs
++++ b/scripts/flow2-s5.mjs
+@@ -182,12 +182,7 @@ export async function runFlow2S5(argv, deps = defaultDeps()) {
+       const changed = state.baseTag !== batchTag(runDir, packageIds);
+       if (changed) {
+         markObsolete(runDir, state, "获准包版本变化（上游换版再生），旧报告版本作废", deps.now?.());
+-        // 挂在旧报告版本上的未决缺陷随版本作废关闭（对象已不存在——F02：只有当前对象版本的有效验收才算数）
+-        for (const d of dr.listOpen(runDir, { stage: "S5" })) {
+-          if (d.objectId === `rpt:${state.reportRevision}:batch` || d.objectId.startsWith(`rpt:${state.reportRevision}:`)) {
+-            dr.closeDefect(runDir, d.defectId, { objectVersion: d.objectVersion, resolution: `报告版本 ${state.reportRevision} 作废重出` });
+-          }
+-        }
++        // 作废只隔离旧报告作用域，不构成质量验收；历史缺陷保持原状态与关闭版本。
+         state = null;
+       } else {
+         contentRev = state.contentRev ?? 0;
+@@ -247,8 +242,9 @@ export async function runFlow2S5(argv, deps = defaultDeps()) {
+       }
+     }
+     const blocking = vFails.filter((x) => x.level === "P0" || x.level === "P1" || x.veto === true);
+-    if (blocking.length) {
+-      // 依赖未过不宣布质量通过；上游同版再生 + 包重新获准后重跑本命令，报告按新获准版本重出
++    const currentOpen = dr.listOpen(runDir, { stage: "S5", blocking: true }).filter((d) => d.objectId.startsWith(`rpt:${reportRevision()}:`));
++    if (blocking.length || currentOpen.length) {
++      // 旧报告缺陷保留历史，只核当前报告作用域；依赖未过不宣布质量通过。
+       return { ok: false, awaitingRework: true, reportRevision: reportRevision(), openDefects: dr.listOpen(runDir, { stage: "S5" }).map((d) => `${d.defectId}(${d.status})`), crossJobs, review: null, gaps: gapRecords };
+     }
+ 
+diff --git a/src/defect-registry.mjs b/src/defect-registry.mjs
+index fd83b68..d476cd4 100644
+--- a/src/defect-registry.mjs
++++ b/src/defect-registry.mjs
+@@ -2,21 +2,25 @@
+ // 为什么需要它：feedback-auto 的消费指纹只有（源+id）一维——同 checkId 跨对象折叠、
+ // 跨段同号吞新缺陷、同 id 复发被永久屏蔽、坏回执静默通过（D02/D03/D04/D05/D06 实伤）。
+ // 本模块把缺陷当独立对象管：defectId=DR-<sha8(checkId|对象|来源)> 稳定身份，
+-// 消费按（指纹+对象版本）二维屏蔽，复发重开，坏回执阻断补签。
++// 消费按（指纹+对象版本）二维屏蔽，历史关闭不自动重开，坏回执登记阻断补签。
+ // 纪律：fail 不论级别全登记（P0/P1 阻断，低级别留痕进 triage 不静默丢，D01）；
+ // 身份归一化只认「精确 id 引用 > 同 checkId+同对象」，身份不确定进 pendingLinks 待人工关联，
+ // 不按文本相似度吞并（D04）；返工达上限保持开放转待裁，不销项不降级（D08）。
+ // 形态：runDir/defects.jsonl append-only，状态=全量重放（同 job-ledger 口径）；
+-// 坏尾行跳过按未消费；reopen 是 closed→open 的回退迁移，故不用状态 rank 而用 seq 末写生效。
++// 坏尾行跳过按未消费；全量记录按 seq 末写生效，关闭记录只允许追加新失败证据。
+ // 边界：本模块不做跨文件事务；owner 归口与依赖重建由调用方按 defectId 核（方案 §7.5）。
+ import { readFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
+ import { join, dirname } from "node:path";
+ import { createHash } from "node:crypto";
++import { isDeepStrictEqual } from "node:util";
++import { getPackage, readArtifactBinding } from "./issue-package.mjs";
++import { readBoundJobResult } from "./job-ledger.mjs";
++import { listDecisions } from "./gates.mjs";
+ 
+ export const DEFECTS_FILE = "defects.jsonl";
+ 
+ // 状态机：open（开放）→ awaiting-human（达返工上限待裁，仍算未决）→ closed（当前版本验收关闭）。
+-// closed 不是终态遮罩：新版本复发即 reopen（D05）——「已消费」不构成永久豁免。
++// closed 的历史关闭版本不可由程序撤销；后续失败交裁决，不以历史关闭作自动豁免。
+ export const DEFECT_STATUS = ["open", "awaiting-human", "closed"];
+ 
+ const sha = (s) => createHash("sha256").update(s).digest("hex");
+@@ -36,19 +40,22 @@ function appendLine(runDir, obj) {
+   appendFileSync(pathOf(runDir), JSON.stringify(obj) + "\n", "utf-8");
+ }
+ 
+-/** 全量重放：defect 按 seq 末写生效（reopen 允许 closed→open，rank 单调不适用）；
++/** 全量重放：defect 按 seq 末写生效（历史状态不做自动迁移）；
+  *  consume 按（fp+objectVersion）首写生效；pendingLink 先登记后 resolve 覆盖。坏尾行跳过。 */
+ export function readDefects(runDir) {
+   const defects = new Map();
+   const consumes = new Map(); // key: fp|version
+   const pending = new Map();  // key: pendingKey
++  const reviewAttempts = new Map();
+   let seq = 0;
+-  if (!existsSync(pathOf(runDir))) return { defects, consumes, pending, seq };
++  if (!existsSync(pathOf(runDir))) return { defects, consumes, pending, reviewAttempts, seq };
+   for (const line of readFileSync(pathOf(runDir), "utf-8").split(/\r?\n/).filter(Boolean)) {
+     let rec;
+     try { rec = JSON.parse(line); } catch { continue; } // 坏尾行按未消费（崩溃半提交）
+     if (!rec?.op) continue;
+-    if (rec.op === "defect" && rec.defect?.defectId) {
++    if (rec.op === "review-attempt" && rec.attempt?.attemptId) {
++      reviewAttempts.set(rec.attempt.attemptId, rec.attempt);
++    } else if (rec.op === "defect" && rec.defect?.defectId) {
+       seq = Math.max(seq, rec.defect.seq ?? 0);
+       defects.set(rec.defect.defectId, rec.defect);
+     } else if (rec.op === "consume" && rec.fp != null) {
+@@ -64,7 +71,49 @@ export function readDefects(runDir) {
+       if (cur) pending.set(rec.key, { ...cur, status: "resolved", resolution: rec.resolution, resolvedAt: rec.at, seq: rec.seq });
+     }
+   }
+-  return { defects, consumes, pending, seq };
++  return { defects, consumes, pending, reviewAttempts, seq };
++}
++
++/** 业务修订级准入账：双复核/HRC共享一次attempt，产物哈希和规则号不能另开预算。 */
++export function reviewBudget(runDir, packageId, issueRevision) {
++  const attempts = [...readDefects(runDir).reviewAttempts.values()].filter((a) => a.versions[packageId] === issueRevision);
++  return { used: attempts.length, limit: 3, attempts, latest: attempts.at(-1) ?? null };
++}
++
++/** 主runner单写者先准入再派发；同pair重放零追加，未经受控换版不得冒用新修订。 */
++export function admitReviewAttempt(runDir, { packageIds, issueRevision, attemptId, data } = {}) {
++  if (!attemptId || !Array.isArray(packageIds) || !packageIds.length || new Set(packageIds).size !== packageIds.length) return { ok: false, reason: "缺明确复核对象/attemptId" };
++  const versions = {};
++  for (const id of packageIds) {
++    const pkg = getPackage(runDir, id);
++    if (!pkg || (issueRevision !== undefined && issueRevision !== pkg.issueRevision)) return { ok: false, reason: "复核准入版本未受理" };
++    versions[id] = pkg.issueRevision;
++  }
++  const prior = readDefects(runDir).reviewAttempts.get(attemptId);
++  if (prior) return isDeepStrictEqual(prior.versions, versions) && isDeepStrictEqual(prior.data, data)
++    ? { ok: true, reused: true, attempt: prior } : { ok: false, reason: "同复核attempt异参拒绝" };
++  if (packageIds.some((id) => reviewBudget(runDir, id, versions[id]).used >= 3)) return { ok: false, awaitingHuman: true, reason: "问题当前业务修订三轮共享预算耗尽" };
++  const attempt = { attemptId, versions, data, state: "admitted", at: new Date().toISOString() };
++  appendLine(runDir, { op: "review-attempt", attempt });
++  return { ok: true, attempt };
++}
++
++/** reviewed后崩溃可重放原pair；修复完成才允许下一次真实检查消耗新准入。 */
++export function settleReviewAttempt(runDir, attemptId, state) {
++  const prior = readDefects(runDir).reviewAttempts.get(attemptId);
++  const states = ["admitted", "reviewed", "repaired"];
++  if (!prior || !states.includes(state) || states.indexOf(state) < states.indexOf(prior.state)) return { ok: false };
++  if (prior.state === state) return { ok: true, reused: true, attempt: prior };
++  const attempt = { ...prior, state };
++  appendLine(runDir, { op: "review-attempt", attempt });
++  return { ok: true, attempt };
++}
++
++export function markReviewExhausted(runDir, packageId) {
++  for (const cur of listOpen(runDir, { objectId: `pkg:${packageId}`, blocking: true })) {
++    if (cur.status !== "awaiting-human") saveDefect(runDir, { ...cur, status: "awaiting-human",
++      history: [...cur.history, { at: new Date().toISOString(), from: cur.status, to: "awaiting-human", note: "当前问题修订共享三轮预算耗尽" }] });
++  }
+ }
+ 
+ const saveDefect = (runDir, defect, { now } = {}) => {
+@@ -104,17 +153,16 @@ export function linkDefects(runDir, { checkId, objectId, source, claimedDefectId
+   const { defects, pending } = readDefects(runDir);
+   const cid = String(checkId);
+   const sameObject = [...defects.values()].filter((d) => d.checkId === cid && d.objectId === objectId);
+-  if (claimedDefectId && defects.has(claimedDefectId)) {
+-    return { defectId: claimedDefectId }; // 出具方引用原 id：信任引用（改述/复发都归到原身份）
++  if (claimedDefectId && defects.get(claimedDefectId)?.objectId === objectId) {
++    return { defectId: claimedDefectId }; // 精确引用仍须同对象，不能借别包 id 改写别包缺陷。
+   }
+   if (claimedDefectId) {
+-    // 引用了不存在的 id：挂在最像的候选（同 checkId+同对象）下并留待关联——
+-    // 项不丢、不静默建新身份，等人显式确认是同一缺陷还是新缺陷
+-    const candidate = sameObject[0] ?? null;
++    // 未知或跨对象引用只能在当前对象中找候选；别包原记录保持不变，身份留待关联。
++    const candidate = sameObject[0]?.defectId ?? null;
+     const key = `PL-${sha(`${claimedDefectId}|${cid}|${objectId}|${candidate ?? "new"}`).slice(0, 8).toUpperCase()}`;
+     if (![...pending.values()].some((p) => p.key === key && p.status !== "resolved")) {
+       appendLine(runDir, { op: "pending", key, seq: readDefects(runDir).seq + 1, at: new Date().toISOString(),
+-        entry: { claimedDefectId, checkId: cid, objectId, source, candidateDefectId: candidate, reason: "出具方引用的 defectId 在册中不存在，待人工确认身份" } });
++        entry: { claimedDefectId, checkId: cid, objectId, source, candidateDefectId: candidate, reason: "出具方引用的 defectId 不存在或不属于当前对象，待人工确认身份" } });
+     }
+     return { defectId: candidate ?? null, pendingKey: key };
+   }
+@@ -139,19 +187,22 @@ export function linkDefects(runDir, { checkId, objectId, source, claimedDefectId
+  * opts: {objectId, objectVersion, source, stage, owner, maxRounds=3, now}
+  * owner：缺陷归口责任角色（本段作者 or 跨段主会话指定，E01）。
+  */
+-export function registerFromReceipt(runDir, receipt, { objectId, objectVersion = null, source, stage, owner = null, maxRounds = 3, now } = {}) {
++export function registerFromReceipt(runDir, receipt, { objectId, objectVersion = null, source, stage, owner = null, maxRounds = 3, now, attemptId } = {}) {
+   const v = validateReceipt(receipt);
+-  if (v.blocked) return v; // fail-closed：坏回执阻断，要求补签，绝不默认通过
++  if (v.blocked) {
++    const result = registerFromReceipt(runDir, { checkId: "INVALID-RECEIPT", level: "P1", text: v.reason }, { objectId, objectVersion, source, stage, owner, maxRounds, now, attemptId });
++    return { ...result, blocked: true, reason: v.reason };
++  }
+ 
+   const checkId = String(receipt.checkId ?? receipt.id);
+   const { defectId, pendingKey } = linkDefects(runDir, { checkId, objectId, source, claimedDefectId: receipt.defectId ?? null });
+   const text = String(receipt.text);
+-  const occurrenceHash = sha(`${objectVersion ?? ""}|${text}`).slice(0, 12);
++  const occurrenceHash = sha(`${attemptId ? `${attemptId}|` : ""}${objectVersion ?? ""}|${text}`).slice(0, 12);
+   const base = {
+     checkId, objectId, objectVersion, source, stage: stage ?? null,
+     level: receipt.level ?? null, veto: receipt.veto === true, targets: receipt.targets ?? null,
+     impactProven: receipt.impactProven === true, // E04：影响范围可证明才可局部重验，否则扩大复核
+-    text, owner,
++    text, owner, ...(attemptId ? { attemptId } : {}),
+   };
+ 
+   const { defects, seq } = readDefects(runDir);
+@@ -166,7 +217,7 @@ export function registerFromReceipt(runDir, receipt, { objectId, objectVersion =
+       defectId: id, ...base,
+       status: "open", rounds: 1, reopenedCount: 0,
+       blocking: isBlocking(receipt), closedAtVersion: null,
+-      occurrences: [{ at: nowIso(now), objectVersion, occurrenceHash }],
++      occurrences: [{ at: nowIso(now), objectVersion, occurrenceHash, ...(attemptId ? { attemptId } : {}) }],
+       history: [{ at: nowIso(now), from: null, to: "open", note: `首次登记（${source}）` }],
+       seq: seq + 1,
+     }, { now });
+@@ -175,45 +226,106 @@ export function registerFromReceipt(runDir, receipt, { objectId, objectVersion =
+   return migrate(runDir, existing, occurrenceHash, base, { maxRounds, now, pendingKey });
+ }
+ 
+-/** 已存在缺陷收到新回执：重复投递去重 / 关后复发重开 / 开放累轮，达上限转待裁（D05/D08） */
++/** 实际失败尝试累轮，消息重投幂等；历史关闭只能追加失败证据，不能自动重开。 */
+ function migrate(runDir, cur, occurrenceHash, base, { maxRounds, now, pendingKey }) {
+-  if (cur.occurrences.some((o) => o.occurrenceHash === occurrenceHash)) {
+-    return { ok: true, defect: cur, reused: true, pendingKey }; // 同版本同正文重投 = 同一消息（D04 只处理一次）
++  if ((cur.occurrences ?? []).some((o) => o.occurrenceHash === occurrenceHash || (base.attemptId && o.attemptId === base.attemptId))) {
++    return { ok: true, defect: cur, reused: true, pendingKey, ...(cur.status === "closed" ? { blocked: true, awaitingHuman: true } : {}) };
+   }
+-  const occurrences = [...cur.occurrences, { at: nowIso(now), objectVersion: base.objectVersion, occurrenceHash }];
++  const occurrences = [...(cur.occurrences ?? []), { at: nowIso(now), objectVersion: base.objectVersion, occurrenceHash, ...(base.attemptId ? { attemptId: base.attemptId } : {}), evidence: base }];
+   if (cur.status === "closed") {
+-    // 关后复发：只有「当前对象版本的有效验收」才能关闭（F01）——新版本上再 fail 即重开，
+-    // consumed 只屏蔽同版本重投，不构成永久豁免（D05）
+     const d = saveDefect(runDir, {
+-      ...cur, ...base, status: "open", rounds: 1, reopenedCount: (cur.reopenedCount ?? 0) + 1,
+-      closedAtVersion: null, occurrences,
+-      history: [...cur.history, { at: nowIso(now), from: "closed", to: "open", note: `版本 ${base.objectVersion ?? "?"} 复发，重开（第 ${(cur.reopenedCount ?? 0) + 1} 次）` }],
++      ...cur, occurrences,
++      history: [...(cur.history ?? []), { at: nowIso(now), from: "closed", to: "closed", note: "后续失败证据待人工裁决；保留原关闭状态与版本" }],
+     }, { now });
+-    return { ok: true, defect: d, reopened: true, pendingKey };
++    return { ok: true, defect: d, blocked: true, awaitingHuman: true, reopened: false, pendingKey };
+   }
+   const rounds = (cur.rounds ?? 0) + 1;
+   const hitCap = rounds >= maxRounds;
+   const d = saveDefect(runDir, {
+-    ...cur, ...base, rounds, occurrences,
++    ...cur, ...base, rounds, occurrences, blocking: cur.blocking || isBlocking(base),
+     status: hitCap ? "awaiting-human" : cur.status, // 达上限：保持未决转待裁，不销项不降级（D08）
+     history: [...cur.history, { at: nowIso(now), from: cur.status, to: hitCap ? "awaiting-human" : cur.status, note: hitCap ? `返工达上限（${maxRounds} 轮）转待裁` : `第 ${rounds} 轮 fail` }],
+   }, { now });
+   return { ok: true, defect: d, awaitingHuman: hitCap, pendingKey };
+ }
+ 
+-/** 显式验收关闭：只对「当前对象版本」生效——closedAtVersion 记版本，新版本复发即重开 */
+-export function closeDefect(runDir, defectId, { objectVersion = null, resolution, now } = {}) {
++/** 完整独立回执必须逐对象原样回显版本与待验缺陷；无数组/无done不是通过。 */
++export function validateVerificationReceipt(receipt, kind, coverage) {
++  const field = kind === "verifier" ? "checks" : "fail_items";
++  const bad = (reason) => ({ blocked: true, reason });
++  if (!receipt || receipt.done !== true || receipt.valid === false || receipt.parseError === true || !Array.isArray(receipt[field])) return bad(`${kind} 缺有效done/${field}`);
++  if (!Array.isArray(coverage) || !coverage.length || !Array.isArray(receipt.coverage) || receipt.coverage.length !== coverage.length) return bad(`${kind} 缺完整coverage`);
++  if (coverage.some((c) => receipt.coverage.filter((r) => isDeepStrictEqual(r, c)).length !== 1)) return bad(`${kind} coverage过期或对象/内容/版本失配`);
++  if (receipt[field].some((it) => validateReceipt(it).blocked || (!["P0", "P1", "P2", "P3"].includes(it.level) && it.veto !== true) || (it.issueId && !coverage.some((c) => c.issueId === it.issueId)))) return bad(`${kind} 含坏检查项或越范围issueId`);
++  return { ok: true };
++}
++
++/** 程序关闭只认已落盘双独立回执和当前保存件；作者done/作废/任意verified无效。 */
++export function closeDefect(runDir, defectId, { objectVersion = null, resolution, now, projectRoot, decisionId } = {}) {
+   const { defects, seq } = readDefects(runDir);
+   const cur = defects.get(defectId);
+   if (!cur) return { ok: false, reason: `未知 defectId=${defectId}` };
++  if (cur.status === "closed") return { ok: true, defect: cur, reused: true };
++  const refused = () => ({ ok: false, reason: "销项拒绝：缺当前保存件匹配的独立verifier+QA持久回执或精确人工裁定" });
++  if (decisionId) {
++    let decision, currentVersion = cur.objectVersion;
++    try {
++      decision = listDecisions(runDir).find((r) => r.d === decisionId);
++      if (cur.objectId.startsWith("pkg:")) {
++        // 包裁定不能靠省略项目根沿用缺陷登记时的旧版本。
++        if (!projectRoot) return refused();
++        currentVersion = readArtifactBinding(runDir, projectRoot, cur.objectId.slice(4)).objectVersion;
++      }
++    } catch { return refused(); }
++    const exactTarget = decision?.matter === defectId || decision?.matter === `${cur.objectId}｜defect=${defectId}`;
++    // humanConfirm 的自动包装不是关闭指令；只认包装之后人明确输入的完整指令。
++    const directive = String(decision?.text ?? "").split("｜").at(-1).trim();
++    const closing = directive === `关闭缺陷 ${defectId}` || directive.startsWith(`关闭缺陷 ${defectId}：`) ||
++      directive === `close defect ${defectId}` || directive.startsWith(`close defect ${defectId}:`);
++    if (!decision || decision.channel !== "human" || decision.flowVersion !== "flow-v2" || decision.type !== "confirm" ||
++        decision.gate != null || decision.stage !== cur.stage || !String(decision.approver ?? "").trim() || !exactTarget || !closing ||
++        objectVersion == null || objectVersion !== currentVersion || decision.materialVersion !== currentVersion ||
++        (decision.expiresAt && !(Date.parse(decision.expiresAt) > (now ?? Date.now()))) ||
++        [...defects.values()].some((d) => d.closedDecision === decisionId)) return refused();
++    const defect = saveDefect(runDir, { ...cur, status: "closed", closedAtVersion: currentVersion, closedDecision: decisionId,
++      history: [...cur.history, { at: nowIso(now), from: cur.status, to: "closed", note: decision.text, decisionId }], seq: seq + 1 }, { now });
++    return { ok: true, defect };
++  }
++  if (!projectRoot || !cur.objectId.startsWith("pkg:")) return refused();
++  const packageId = cur.objectId.slice(4), pkg = getPackage(runDir, packageId);
++  let binding;
++  try { binding = readArtifactBinding(runDir, projectRoot, packageId); } catch { return refused(); }
++  if (binding.objectVersion !== objectVersion) return refused();
++  for (const kind of ["verifier", "qa"]) {
++    const rec = pkg.receipts[kind].at(-1), ev = rec?.evidence;
++    if (!rec?.ok || !ev || rec.issueRevision !== binding.issueRevision || rec.packageRevision !== binding.packageRevision) return refused();
++    try {
++      const saved = readBoundJobResult(runDir, ev, kind === "verifier" ? "verifier" : "qa-gatekeeper");
++      const tail = saved.split(/\r?\n/).reverse().find((l) => l.trim().startsWith("{"));
++      if (sha(saved) !== ev.snapshotFp || !isDeepStrictEqual(JSON.parse(tail), ev.receipt)) return refused();
++    } catch { return refused(); }
++    if (!validateVerificationReceipt(ev.receipt, kind, ev.coverage).ok) return refused();
++    const covered = ev.coverage.find((c) => c.packageId === packageId);
++    if (!covered || Object.entries(binding).some(([key, value]) => covered[key] !== value) || !covered.defects?.some((d) => d.defectId === defectId && d.checkId === cur.checkId && d.text === cur.text)) return refused();
++    const fails = ev.receipt[kind === "verifier" ? "checks" : "fail_items"];
++    if (fails.some((f) => (!f.issueId || f.issueId === binding.issueId) && (isBlocking(f) || String(f.checkId ?? f.id) === cur.checkId))) return refused();
++  }
+   const d = saveDefect(runDir, {
+-    ...cur, status: "closed", closedAtVersion: objectVersion,
+-    history: [...cur.history, { at: nowIso(now), from: cur.status, to: "closed", note: resolution ?? "当前版本验收通过" }],
+-    seq,
++    ...cur, status: "closed", closedAtVersion: binding.objectVersion,
++    history: [...cur.history, { at: nowIso(now), from: cur.status, to: "closed", note: resolution ?? "当前保存件双独立验收通过" }], seq: seq + 1,
+   }, { now });
+   return { ok: true, defect: d };
+ }
+ 
++/** 作者回执只追加返工轨迹，不改变阻断状态，也不消耗一次失败轮次。 */
++export function recordReworkTrace(runDir, defectId, { attemptId, note, now } = {}) {
++  const cur = readDefects(runDir).defects.get(defectId);
++  if (!cur || cur.status === "closed") return { ok: false };
++  if ((cur.reworks ?? []).some((r) => r.attemptId === attemptId)) return { ok: true, reused: true, defect: cur };
++  const defect = saveDefect(runDir, { ...cur, reworks: [...(cur.reworks ?? []), { attemptId, note, at: nowIso(now) }] }, { now });
++  return { ok: true, defect };
++}
++
+ /** 消费（审改通过后才标记——同 feedback-auto 纪律）：只屏蔽「同指纹+同对象版本」的重复投递；
+  *  新版本上同指纹再现不被屏蔽（D03：消费带对象版本维度） */
+ export function consume(runDir, fp, { objectVersion = null, defectId = null, now } = {}) {
+@@ -228,21 +340,11 @@ export function isConsumed(runDir, fp, objectVersion = null) {
+   return readDefects(runDir).consumes.has(`${fp}|${String(objectVersion ?? "")}`);
+ }
+ 
+-/** 复发探针：defectId 已关且新版本再 fail → 重开（registerFromReceipt 内已自动触发；
+- *  独立出口供对账/导入路径用）。 */
+-export function reopenIfRecurs(runDir, defectId, { objectVersion = null, now } = {}) {
+-  const { defects, seq } = readDefects(runDir);
+-  const cur = defects.get(defectId);
++/** 探针没有人工重开权限；真实新失败由registerFromReceipt追加证据交裁决。 */
++export function reopenIfRecurs(runDir, defectId) {
++  const cur = readDefects(runDir).defects.get(defectId);
+   if (!cur) return { ok: false, reason: `未知 defectId=${defectId}` };
+-  if (cur.status !== "closed") return { ok: true, defect: cur, reopened: false };
+-  if (String(cur.closedAtVersion ?? "") === String(objectVersion ?? "")) {
+-    return { ok: true, defect: cur, reopened: false }; // 同版本重投不算复发
+-  }
+-  const d = saveDefect(runDir, {
+-    ...cur, status: "open", reopenedCount: (cur.reopenedCount ?? 0) + 1, closedAtVersion: null, seq,
+-    history: [...cur.history, { at: nowIso(now), from: "closed", to: "open", note: `版本 ${objectVersion ?? "?"} 复发，重开` }],
+-  }, { now });
+-  return { ok: true, defect: d, reopened: true };
++  return { ok: true, defect: cur, reopened: false };
+ }
+ 
+ /** 未决缺陷全集（open + awaiting-human——待裁未决仍是开放集合，D08 不销项）。
+diff --git a/src/index-check.mjs b/src/index-check.mjs
+index 8c0818a..a8e7e7f 100644
+--- a/src/index-check.mjs
++++ b/src/index-check.mjs
+@@ -10,6 +10,84 @@
+ import { existsSync } from "node:fs";
+ import { resolve } from "node:path";
+ import { readSheetRows, STATUS_ENUMS } from "./deliverables.mjs";
++import { createHash } from "node:crypto";
++
++// 发布行解析与候选唯一性共用纯函数；验收消费不得只查旧行仍存在。
++const fieldText = (value) => typeof value === "string" ? value.trim() : value == null ? "" : JSON.stringify(value);
++const explicitRevision = (value) => value == null ? undefined : Number(String(value).replace(/^v/, ""));
++export const ISSUE_ID = /^ISS-[A-Za-z0-9-]+$/;
++export function issueOccurrence(id, fragment, source, issueRevision = fragment.issueRevision) {
++  return {
++    id, source, issueRevision: explicitRevision(issueRevision),
++    programId: fieldText(fragment.programId),
++    check: fieldText(fragment.checkStep ?? fragment.checkRecord ?? fragment.checkId ?? fragment["核查步骤"]),
++    facts: fieldText(fragment.facts ?? fragment["白描事实"] ?? fragment.subject),
++    fragmentFp: createHash("sha256").update(JSON.stringify(fragment)).digest("hex").slice(0, 16),
++  };
++}
++function pipeCells(line) {
++  const cells = [];
++  let cell = "", slashes = 0;
++  for (const ch of line.trim()) {
++    if (ch === "|" && slashes % 2 === 0) { cells.push(cell.trim()); cell = ""; }
++    else cell += ch;
++    slashes = ch === "\\" ? slashes + 1 : 0;
++  }
++  cells.push(cell.trim());
++  if (!cells[0]) cells.shift();
++  if (!cells.at(-1)) cells.pop();
++  return cells.map((s) => s.replace(/\\\|/g, "|"));
++}
++const cleanCell = (s) => String(s ?? "").trim().replace(/^[`*]+|[`*]+$/g, "");
++export function publishedOccurrences(text, source, entries, mappings) {
++  const out = [];
++  const bad = (message) => Object.assign(new Error(message), { code: "GATE" });
++  let headers = null;
++  for (const [i, raw] of text.split(/\r?\n/).entries()) {
++    const line = raw.trim();
++    if (!line) continue;
++    if (line.startsWith("#")) { headers = null; continue; }
++    const bullet = line.match(/^[-*+]\s+(L-ISS-[A-Za-z0-9-]+)\s*｜(.+)$/);
++    let id, rowId, programId, check, facts, revision;
++    if (bullet) {
++      rowId = bullet[1]; id = rowId.slice(2); facts = bullet[2].trim();
++    } else if (line.startsWith("|") || (line.includes("|") && /^(?:(?:L-)?ISS-|问题编号|issueId|编号)/i.test(line))) {
++      const cells = pipeCells(line);
++      if (cells.every((s) => /^:?-{3,}:?$/.test(s))) continue;
++      const hasIssue = cells.some((s) => /^(?:L-)?ISS-/.test(cleanCell(s)));
++      const idCol = cells.findIndex((s) => /^(问题编号(?:\(ISS-xxx\))?|issueId|编号)$/i.test(cleanCell(s)));
++      if (idCol >= 0 && !hasIssue) { headers = cells.map(cleanCell); continue; }
++      const read = (re) => headers ? cells[headers.findIndex((s) => re.test(s))] : undefined;
++      const key = read(/^(问题编号(?:\(ISS-xxx\))?|issueId|编号)$/i) ?? cells[0];
++      const candidate = cleanCell(key);
++      if (!headers && !/^(?:L-)?ISS-/.test(candidate)) {
++        if (cells.some((s) => /^(?:L-)?ISS-/.test(cleanCell(s)))) throw bad(`${source}:${i + 1} 问题表格缺可识别表头`);
++        continue;
++      }
++      id = candidate.startsWith("L-") ? candidate.slice(2) : candidate;
++      rowId = cleanCell(read(/^(清单行号|行号|rowId)$/i)) || (candidate.startsWith("L-") ? candidate : undefined);
++      programId = read(/^(programId|程序(?:编号|号|ID)?|来源程序.*|所属程序|审计程序(?:编号)?)$/i);
++      check = read(/^(checkStep|checkRecord|checkId|核查步骤.*|核查单.*|来源核查单.*)$/i);
++      facts = read(/^(白描事实.*|事实.*|问题描述|问题内容|事项.*|text|facts)$/i) ?? (!headers ? cells[1] : undefined);
++      revision = read(/^(issueRevision|修订|修订号|版本)$/i);
++      if (headers && cells.length !== headers.length) throw bad(`${source}:${i + 1} 表格列数错配（pipe 须转义）`);
++    } else {
++      if (/^[-*+]\s+(?:L-)?ISS-/.test(line)) throw bad(`${source}:${i + 1} 问题行不可解析（须 L-ISS...｜事实或标准 pipe 表格）`);
++      continue;
++    }
++    if (!ISSUE_ID.test(id) || !fieldText(facts)) throw bad(`${source}:${i + 1} 问题编号或白描事实缺失/不可解析`);
++    const entry = entries.find((e) => e.issueId === id);
++    const baseline = entry ? issueOccurrence(id, entry.issue.fragment, "", entry.issue.issueRevision) : {};
++    const rev = explicitRevision(revision);
++    if (revision != null && (!Number.isInteger(rev) || rev < 1)) throw bad(`${source}:${i + 1} issueRevision 必须是明确正整数`);
++    out.push({
++      id, rowId: rowId || mappings.find((r) => r.issueId === id)?.rowId,
++      programId: fieldText(programId ?? baseline.programId), check: fieldText(check ?? baseline.check),
++      facts: fieldText(facts), issueRevision: rev, source: `${source}:${i + 1}`, text: raw,
++    });
++  }
++  return out;
++}
+ 
+ const ID_KEYS = {
+   疑点清单: "疑点编号(SUS-xxx)", 核查清单: "核查单号(=疑点号SUS-xxx)",
+@@ -29,6 +107,47 @@ function extractRefs(text, re) {
+   return uniq(String(text ?? "").split(/[\s、,;/，；]+/).map((s) => s.trim()).filter((s) => re.test(s)));
+ }
+ 
++// 候选阶段只接规则 2；occurrences 全保留，冲突处置由调用方追加待裁日志。
++// candidate 允许同一事项重复出现及显式修订，不从事实差异推定修订。
++export function checkUniqueOccurrences(occurrences, { candidate = false } = {}) {
++  const v = [];
++  const group = (key) => {
++    const groups = new Map();
++    for (const r of occurrences) {
++      const id = String(r[key] ?? "").trim();
++      if (!id) continue;
++      if (!groups.has(id)) groups.set(id, []);
++      groups.get(id).push(r);
++    }
++    return groups;
++  };
++  const byId = group("id");
++  const different = (a, b, key) => String(a[key] ?? "") !== String(b[key] ?? "");
++  for (const [id, all] of byId) {
++    const conflict = all.some((b, i) => all.slice(0, i).some((a) => {
++      if (!candidate) return true;
++      if (different(a, b, "programId") || different(a, b, "check") || different(a, b, "rowId")) return true;
++      const revised = Number.isInteger(a.issueRevision) && a.issueRevision > 0 && Number.isInteger(b.issueRevision) && b.issueRevision > 0 && a.issueRevision !== b.issueRevision;
++      return !revised && (different(a, b, "facts") || (a.fragmentFp && b.fragmentFp && different(a, b, "fragmentFp")));
++    }));
++    if (conflict) v.push({ rule: "dup-id", id, message: `编号重用：${id} 指向不同事项或同版不同事实`, occurrences: all });
++  }
++  if (candidate) {
++    for (const [id, all] of group("rowId")) {
++      if (new Set(all.map((r) => r.id)).size > 1) v.push({ rule: "dup-row-id", id, message: `清单行号重用：${id} 指向不同问题`, occurrences: all });
++    }
++    // 候选可能只是业务子集；缺号仅能由完整登记判断，不能把质量分流误判成漏登记。
++    return v;
++  }
++  for (const [fam, re] of Object.entries(FAMILY_RE)) {
++    const serials = [...byId.keys()].map((id) => id.match(re)).filter(Boolean).map((m) => parseInt(m[1], 10)).sort((a, b) => a - b);
++    for (let i = 1; i < serials.length; i++) {
++      if (serials[i] > serials[i - 1] + 1) v.push({ rule: "serial-gap", message: `${fam} 流水缺号 ${serials[i - 1] + 1}…${serials[i] - 1}（应作废保留，疑重用/漏登记）`, occurrences: occurrences.filter((r) => re.test(r.id)) });
++    }
++  }
++  return v;
++}
++
+ export function assertIntegrity(input = {}) {
+   const root = input.root ?? ".";
+   const lists = {};
+@@ -87,21 +206,11 @@ export function assertIntegrity(input = {}) {
+     }
+   }
+ 
+-  // 2. 编号全局唯一 + 流水无重用（同族内检查；跨清单撞号一并抓）
+-  const seen = new Map(); // id -> 所在清单
+-  for (const [name, rows] of Object.entries({ 疑点清单: susp, 核查清单: checks, 问题清单: issues, 资料清单: assets })) {
+-    for (const id of asIds(rows, ID_KEYS[name])) {
+-      if (seen.has(id) && id !== undefined) v.push({ rule: "dup-id", id, message: `编号重用：${seen.get(id)} 与 ${name} 均有 ${id}` });
+-      seen.set(id, name);
+-    }
+-  }
+-  for (const [fam, re] of Object.entries(FAMILY_RE)) {
+-    const serials = [...seen.keys()].map((id) => String(id).match(re)).filter(Boolean).map((m) => parseInt(m[1], 10)).sort((a, b) => a - b);
+-    for (let i = 1; i < serials.length; i++) {
+-      if (serials[i] === serials[i - 1]) continue; // 同号已由 dup 报
+-      if (serials[i] > serials[i - 1] + 1) v.push({ rule: "serial-gap", message: `${fam} 流水缺号 ${serials[i - 1] + 1}…${serials[i] - 1}（应作废保留，疑重用/漏登记）` });
+-    }
+-  }
++  // 主索引对账只需所在清单；唯一性检查另保留每次出现，不能末写吞掉撞号。
++  const occurrences = Object.entries({ 疑点清单: susp, 核查清单: checks, 问题清单: issues, 资料清单: assets })
++    .flatMap(([name, rows]) => asIds(rows, ID_KEYS[name]).map((id) => ({ id, source: name })));
++  v.push(...checkUniqueOccurrences(occurrences));
++  const seen = new Map(occurrences.map((r) => [r.id, r.source]));
+ 
+   // 3. 主索引表对账
+   if (index.length) {
+diff --git a/src/issue-package.mjs b/src/issue-package.mjs
+index 0dad584..1f55618 100644
+--- a/src/issue-package.mjs
++++ b/src/issue-package.mjs
+@@ -13,7 +13,10 @@
+ import { readFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
+ import { join, dirname } from "node:path";
+ import { createHash } from "node:crypto";
+-import { listOpen } from "./defect-registry.mjs"; // 阻断缺陷查询：缺陷归口在 defect-registry，此处只消费
++import { listOpen, validateVerificationReceipt } from "./defect-registry.mjs"; // 验收证据与阻断缺陷归口，此处只消费
++import { readBoundJobResult } from "./job-ledger.mjs";
++import { publishedOccurrences, issueOccurrence, checkUniqueOccurrences } from "./index-check.mjs";
++import { isDeepStrictEqual } from "node:util";
+ 
+ export const PACKAGES_FILE = "issue-packages.jsonl";
+ 
+@@ -67,14 +70,24 @@ export function readPackages(runDir) {
+ const saveIssue = (runDir, issue) => { appendLine(runDir, { op: "issue", issue, at: issue.updatedAt }); return issue; };
+ const savePkg = (runDir, pkg) => { appendLine(runDir, { op: "package", pkg, at: pkg.updatedAt }); return pkg; };
+ 
++// 仅缺省版本取1；允许十进制整数及v前缀，拒绝隐式类型转换和无法精确存储的版本。
++export function initialIssueRevision(fragment) {
++  const value = fragment.issueRevision;
++  if (value === undefined) return 1;
++  const revision = typeof value === "number" ? value : typeof value === "string" && /^v?\d+$/.test(value) ? Number(value.replace(/^v/, "")) : NaN;
++  return Number.isSafeInteger(revision) && revision > 0 ? revision : NaN;
++}
++
+ /**
+  * 入册触发（J08）：每形成一个「事实已证实」问题即登记成套任务——不等全项目清单、不等 G4。
+- * 幂等：同 issueId + 同事实指纹 = 复用（重复调用不产生第二条）；同 issueId 异事实 = 拒绝（须先 bumpIssueRevision）。
+- * 片段 fragment = {facts, evidence:[{file, fp}], checkRecord?, ...}——内容照抄冻结，业务解读归业务台账。
++ * 幂等：同 issueId + 同事实指纹 = 复用；同 issueId 异事实 = 拒绝，登记路径无权自动换版。
++ * 初始issueRevision保留输入（缺省1），不代表人审批准；片段照抄冻结，业务解读归业务台账。
+  */
+ export function registerIssue(runDir, issueId, fragment, { stage = "S4", now } = {}) {
+   if (!issueId || !String(issueId).trim()) return { ok: false, reason: "registerIssue 须给非空 issueId" };
+   if (fragment == null || typeof fragment !== "object") return { ok: false, reason: "registerIssue 须给问题片段（对象）" };
++  const issueRevision = initialIssueRevision(fragment);
++  if (!Number.isSafeInteger(issueRevision)) return { ok: false, reason: "registerIssue issueRevision 必须是明确正整数（可精确存储）" };
+   const factsFp = sha(JSON.stringify(fragment)).slice(0, 16);
+   const { issues, packages, seq } = readPackages(runDir);
+   const existing = issues.get(issueId);
+@@ -86,14 +99,14 @@ export function registerIssue(runDir, issueId, fragment, { stage = "S4", now } =
+   }
+   const at = nowIso(now);
+   const issue = saveIssue(runDir, {
+-    issueId, issueRevision: 1, factsFp, stage,
++    issueId, issueRevision, factsFp, stage,
+     kind: normalizeIssueKind(fragment?.kind),
+     packageId: `PKG-${issueId}`,
+     fragment, // 冻结片段：清单与底稿共享同版输入（方案 §5.2）
+     createdAt: at, updatedAt: at, seq: seq + 1,
+   });
+   const pkg = savePkg(runDir, {
+-    packageId: issue.packageId, issueId, issueRevision: 1, packageRevision: 1,
++    packageId: issue.packageId, issueId, issueRevision, packageRevision: 1,
+     state: "待编制", blockers: [],
+     listRows: [],        // 清单行：[{rowId, issueRevision, fp}]
+     workingPapers: [],   // 底稿：[{wpId, file, fp, issueRevision}]
+@@ -121,8 +134,8 @@ export function transition(runDir, packageId, to, { reason, now } = {}) {
+ }
+ 
+ /** 挂清单行（scribe 编制）/挂底稿（wp-writer 编制）：必须与包当前 issueRevision 同版，否则拒（J09 旧版拒） */
+-export function attachListRow(runDir, packageId, { rowId, fp, issueRevision, now } = {}) {
+-  return attach(runDir, packageId, { coll: "listRows", item: { rowId, fp: fp ?? null, issueRevision }, key: "rowId", issueRevision, now });
++export function attachListRow(runDir, packageId, { rowId, fp, issueRevision, file, text, now } = {}) {
++  return attach(runDir, packageId, { coll: "listRows", item: { rowId, fp: fp ?? null, issueRevision, ...(file ? { file, text } : {}) }, key: "rowId", issueRevision, now });
+ }
+ export function attachWorkingPaper(runDir, packageId, { wpId, file, fp, issueRevision, now } = {}) {
+   return attach(runDir, packageId, { coll: "workingPapers", item: { wpId, file: file ?? null, fp: fp ?? null, issueRevision }, key: "wpId", issueRevision, now });
+@@ -135,13 +148,14 @@ function attach(runDir, packageId, { coll, item, key, issueRevision, now }) {
+   if (issueRevision !== cur.issueRevision) {
+     return { ok: false, reason: `版本错配拒绝：${coll} 带 issueRevision=v${issueRevision}，包当前 v${cur.issueRevision}——不拿旧版底稿配新版清单（J09）` };
+   }
++  if (JSON.stringify(cur[coll].find((x) => x[key] === item[key])) === JSON.stringify(item)) return { ok: true, pkg: cur, reused: true };
+   const rest = cur[coll].filter((x) => x[key] !== item[key]);
+   const pkg = savePkg(runDir, { ...cur, [coll]: [...rest, item], updatedAt: nowIso(now), seq: cur.seq + 1 });
+   return { ok: true, pkg, replaced: rest.length !== cur[coll].length };
+ }
+ 
+ /** 复核/QA 回执登记：回执对「当前包版本」有效才计入（旧版回执不覆盖新状态，D04 同口径） */
+-export function recordReceipt(runDir, packageId, { kind, ok, fp, issueRevision, note, now } = {}) {
++export function recordReceipt(runDir, packageId, { kind, ok, fp, issueRevision, note, now, evidence } = {}) {
+   if (!["verifier", "qa"].includes(kind)) return { ok: false, reason: `未知回执类型 ${kind}（verifier/qa）` };
+   const { packages } = readPackages(runDir);
+   const cur = packages.get(packageId);
+@@ -151,7 +165,7 @@ export function recordReceipt(runDir, packageId, { kind, ok, fp, issueRevision,
+   }
+   const pkg = savePkg(runDir, {
+     ...cur,
+-    receipts: { ...cur.receipts, [kind]: [...cur.receipts[kind], { at: nowIso(now), ok: ok === true, fp: fp ?? null, packageRevision: cur.packageRevision, issueRevision: cur.issueRevision, note: note ?? null }] },
++    receipts: { ...cur.receipts, [kind]: [...cur.receipts[kind], { at: nowIso(now), ok: ok === true, fp: fp ?? null, packageRevision: cur.packageRevision, issueRevision: cur.issueRevision, note: note ?? null, ...(evidence ? { evidence } : {}) }] },
+     updatedAt: nowIso(now), seq: cur.seq + 1,
+   });
+   return { ok: true, pkg };
+@@ -189,8 +203,21 @@ export function assertPackageCompleteness(runDir, packageId, { zeroOk = false }
+   }
+   for (const kind of ["verifier", "qa"]) {
+     const rs = cur.receipts[kind];
+-    const fresh = rs.filter((r) => r.ok && r.issueRevision === cur.issueRevision && r.packageRevision === cur.packageRevision);
+-    if (!fresh.length) return { ok: false, reason: `缺当前版本有效 ${kind} 回执：${packageId}@v${cur.issueRevision}/p${cur.packageRevision}（复核意见对当前版本才算数，J10）` };
++    const latest = rs.filter((r) => r.issueRevision === cur.issueRevision && r.packageRevision === cur.packageRevision).at(-1);
++    if (!latest?.ok) return { ok: false, reason: `缺当前版本有效 ${kind} 回执：${packageId}@v${cur.issueRevision}/p${cur.packageRevision}（最新失败使旧通过失效，J10）` };
++    // 实际保存件不能降回仅有ok标记的机制层回执，缺证据必须补验而非补造历史账。
++    if (!latest.evidence && rows.some((r) => r.file)) return { ok: false, reason: `当前保存件缺${kind}实际任务验收证据：${packageId}` };
++    if (latest.evidence) {
++      const ev = latest.evidence;
++      try {
++        const saved = readBoundJobResult(runDir, ev, kind === "verifier" ? "verifier" : "qa-gatekeeper");
++        const tail = saved.split(/\r?\n/).reverse().find((l) => l.trim().startsWith("{"));
++        if (!isDeepStrictEqual(JSON.parse(tail), ev.receipt)) throw new Error("验收回执与完成结果失配");
++        const binding = readArtifactBinding(runDir, ev.projectRoot, packageId);
++        const covered = ev.coverage?.find((c) => c.packageId === packageId);
++        if (!validateVerificationReceipt(ev.receipt, kind, ev.coverage).ok || !covered || Object.entries(binding).some(([k, v]) => covered[k] !== v)) throw new Error("验收绑定失配");
++      } catch { return { ok: false, reason: `当前保存件缺匹配的${kind}验收：${packageId}` }; }
++    }
+   }
+   const blockers = listOpen(runDir, { objectId: `pkg:${packageId}`, blocking: true });
+   if (blockers.length) {
+@@ -333,6 +360,36 @@ export function closeWithZeroIssues(runDir, { coverage, exclusions = [], pending
+ export function getPackage(runDir, packageId) {
+   return readPackages(runDir).packages.get(packageId) ?? null;
+ }
++
++/** 验收版本绑定真实保存件；同版修复只更新挂接指纹，不虚增业务修订。 */
++export function readArtifactBinding(runDir, projectRoot, packageId) {
++  const pkg = getPackage(runDir, packageId);
++  if (!pkg || pkg.listRows.length !== 1 || pkg.workingPapers.length !== 1) throw new Error(`验收对象不齐套：${packageId}`);
++  const row = pkg.listRows[0], wp = pkg.workingPapers[0];
++  if (row.issueRevision !== pkg.issueRevision || wp.issueRevision !== pkg.issueRevision || !row.file || typeof row.text !== "string" || !wp.file) throw new Error(`验收挂接版本/文件缺失：${packageId}`);
++  const { issues, packages } = readPackages(runDir);
++  const entries = [...issues.values()].map((issue) => ({ issueId: issue.issueId, issue }));
++  const mappings = [...packages.values()].flatMap((p) => p.listRows.map((r) => ({ issueId: p.issueId, rowId: r.rowId })));
++  const published = publishedOccurrences(readFileSync(join(projectRoot, row.file), "utf-8"), row.file, entries, mappings);
++  const relevant = published.filter((r) => r.id === pkg.issueId);
++  const issue = issues.get(pkg.issueId);
++  const base = issueOccurrence(pkg.issueId, issue.fragment, PACKAGES_FILE, issue.issueRevision);
++  const step = issue.fragment.checkStep ?? issue.fragment.checkRecord?.step ?? base.check;
++  const identityMismatch = relevant.some((r) => r.programId !== base.programId || (base.check && r.check !== base.check && r.check !== step));
++  const conflicts = checkUniqueOccurrences([...relevant, ...(identityMismatch ? [{ ...base, rowId: row.rowId }] : []),
++    ...published.filter((r) => r.id !== pkg.issueId && r.rowId === row.rowId)], { candidate: true });
++  const current = relevant.filter((r) => r.issueRevision == null || r.issueRevision === pkg.issueRevision);
++  if (conflicts.length || relevant.some((r) => r.issueRevision > pkg.issueRevision) || !current.length ||
++      current.some((r) => r.rowId !== row.rowId || r.text !== row.text)) throw new Error(`验收清单当前行缺失/歧义：${packageId}`);
++  const wpFp = sha(readFileSync(join(projectRoot, wp.file)));
++  const rowFp = sha(row.text).slice(0, 16);
++  if (row.fp !== rowFp || wp.fp !== wpFp) throw new Error(`验收文件内容与挂接指纹失配：${packageId}`);
++  return {
++    packageId, issueId: pkg.issueId, issueRevision: pkg.issueRevision, packageRevision: pkg.packageRevision,
++    wpId: wp.wpId, wpFile: wp.file, wpFp, rowId: row.rowId, rowFp,
++    objectVersion: `v${pkg.issueRevision}/p${pkg.packageRevision}/wp:${wpFp.slice(0, 16)}/row:${rowFp}`,
++  };
++}
+ export function listPackages(runDir, { state } = {}) {
+   const all = [...readPackages(runDir).packages.values()];
+   return state ? all.filter((p) => p.state === state) : all;
+diff --git a/src/job-ledger.mjs b/src/job-ledger.mjs
+index 5699fb1..952a73b 100644
+--- a/src/job-ledger.mjs
++++ b/src/job-ledger.mjs
+@@ -126,6 +126,21 @@ export function transitionJob(runDir, jobId, to, { operationId, reason, receipt,
+ 
+ export function getJob(runDir, jobId) { return readJobs(runDir).jobs.get(jobId) ?? null; }
+ 
++/** 验收只消费完成时保存的输入/结果绑定；旧账缺字段不能靠验收证据补造。 */
++export function readBoundJobResult(runDir, evidence, agent) {
++  const job = getJob(runDir, evidence?.jobId);
++  const rc = job?.receipts?.findLast((r) => r.gate === "dispatch" && r.status === "done");
++  if (job?.status !== "done" || job.agent !== agent || !rc || rc.jobId !== job.jobId ||
++      !evidence.inputHash || job.inputHash !== evidence.inputHash || rc.inputHash !== job.inputHash ||
++      !/^[a-f0-9]{64}$/.test(rc.resultHash ?? "") || rc.resultHash !== evidence.resultHash ||
++      !rc.snapshot || rc.snapshot !== evidence.snapshot || rc.snapshotFp !== evidence.snapshotFp || rc.snapshotFp !== rc.resultHash) {
++    throw new Error("实际完成任务的输入/结果/快照绑定缺失或失配");
++  }
++  const text = readFileSync(rc.snapshot, "utf-8");
++  if (createHash("sha256").update(text).digest("hex") !== rc.resultHash) throw new Error("完成任务快照内容失配");
++  return text;
++}
++
+ export function listJobs(runDir, { status } = {}) {
+   const all = [...readJobs(runDir).jobs.values()];
+   return status ? all.filter((j) => j.status === status) : all;
+diff --git a/tests/defect-registry-test.mjs b/tests/defect-registry-test.mjs
+index 64ef1d8..61dfc7e 100644
+--- a/tests/defect-registry-test.mjs
++++ b/tests/defect-registry-test.mjs
+@@ -8,12 +8,21 @@ import {
+   reopenIfRecurs, listOpen, assertNotBlocked, listPendingLinks, resolvePendingLink,
+   readDefects,
+ } from "../src/defect-registry.mjs";
++import * as registry from "../src/defect-registry.mjs";
++import { registerIssue, bumpIssueRevision } from "../src/issue-package.mjs";
++import { humanConfirm } from "../src/gates.mjs";
+ 
+ let pass = 0, fail = 0;
+ const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
+ const t = mkdtempSync(join(tmpdir(), "defect-reg-"));
+ const mkRun = () => mkdtempSync(join(t, "run-"));
+ const R = (runDir, receipt, opts) => registerFromReceipt(runDir, receipt, opts);
++// 历史人工关闭只在临时账中种入，不调用程序销项伪造验收。
++const seedClosed = (runDir, defectId, { objectVersion = null } = {}) => {
++  const cur = readDefects(runDir).defects.get(defectId);
++  const file = join(runDir, "defects.jsonl");
++  writeFileSync(file, readFileSync(file, "utf-8") + JSON.stringify({ op: "defect", defect: { ...cur, status: "closed", closedAtVersion: objectVersion } }) + "\n");
++};
+ 
+ // ── D06：坏/缺回执一律阻断补签，绝不默认通过 ──
+ {
+@@ -26,7 +35,7 @@ const R = (runDir, receipt, opts) => registerFromReceipt(runDir, receipt, opts);
+   ok("缺 text → blocked", R(runDir, { checkId: "Q-1" }, { objectId: "o1", source: "qa:s4" }).blocked === true);
+   ok("范围不全（coverage=partial）→ blocked", R(runDir, { checkId: "Q-1", text: "x", coverage: "partial" }, { objectId: "o1", source: "qa:s4" }).blocked === true);
+   ok("validateReceipt 合法回执放行", validateReceipt({ checkId: "Q-1", text: "正文", level: "P1" }).ok === true);
+-  ok("坏回执不登缺陷账（零默认通过）", readDefects(runDir).defects.size === 0);
++  ok("坏回执登记阻断缺陷，不静默丢失", readDefects(runDir).defects.size === 1 && assertNotBlocked(runDir).ok === false);
+ }
+ 
+ // ── D01：fail 不论级别全登记；阻断级可断言，低级别不静默丢 ──
+@@ -63,7 +72,7 @@ const R = (runDir, receipt, opts) => registerFromReceipt(runDir, receipt, opts);
+   const s5 = R(runDir, { checkId: "Q-15", level: "P1", text: "底稿缺证据" }, { objectId: "rpt:A", objectVersion: "v1", source: "qa:s5", stage: "S5" });
+   ok("S4 与 S5 同检查号 = 两条独立缺陷", s4.defect.defectId !== s5.defect.defectId && listOpen(runDir).length === 2);
+   ok("前段已解决不屏蔽后段新缺陷", (() => {
+-    closeDefect(runDir, s4.defect.defectId, { objectVersion: "v1" });
++    seedClosed(runDir, s4.defect.defectId, { objectVersion: "v1" });
+     const again = R(runDir, { checkId: "Q-15", level: "P1", text: "底稿缺证据" }, { objectId: "rpt:A", objectVersion: "v1", source: "qa:s5", stage: "S5" });
+     return again.reused === true && listOpen(runDir, { stage: "S5" }).length === 1; // 同对象同版本重投去重，但 S5 缺陷仍开放
+   })());
+@@ -96,31 +105,29 @@ const R = (runDir, receipt, opts) => registerFromReceipt(runDir, receipt, opts);
+   ok("resolve 幂等", resolvePendingLink(runDir, key, { resolution: "distinct" }).reused === true);
+ }
+ 
+-// ── D05：连续 fail 保持开放；验收后新版本复发重开，不被永久 consumed 过滤 ──
++// ── D05：历史关闭不得自动重开；新失败追加证据交裁决，不作豁免 ──
+ {
+-  console.log("D05 复发重开");
++  console.log("D05 历史关闭不可自动重开");
+   const runDir = mkRun();
+   const id = "pkg:A";
+   const r1 = R(runDir, { checkId: "V-3", level: "P1", text: "证据缺页" }, { objectId: id, objectVersion: "v1", source: "verifier:s4" });
+   const d1 = r1.defect.defectId;
+   const r2 = R(runDir, { checkId: "V-3", level: "P1", text: "证据缺页" }, { objectId: id, objectVersion: "v2", source: "verifier:s4" });
+   ok("返工后同 fail 仍开放（累轮）", r2.defect.status === "open" && r2.defect.rounds === 2);
+-  closeDefect(runDir, d1, { objectVersion: "v2", resolution: "v2 验收通过" });
++  seedClosed(runDir, d1, { objectVersion: "v2", resolution: "v2 验收通过" });
+   ok("当前版本验收关闭", listOpen(runDir).length === 0 && readDefects(runDir).defects.get(d1).status === "closed");
+-  // 已消费 v2——但新版本 v3 再 fail 必须重开
+   consume(runDir, "fpV3", { objectVersion: "v2" });
+   const r3 = R(runDir, { checkId: "V-3", level: "P1", text: "证据缺页" }, { objectId: id, objectVersion: "v3", source: "verifier:s4" });
+-  ok("新版本复发 → 重开（reopened 计数）", r3.reopened === true && r3.defect.reopenedCount === 1 && r3.defect.status === "open");
+-  ok("重开后重新计轮", r3.defect.rounds === 1);
+-  // 同版本重投不触发重开
++  ok("新版本失败仍保留closed与closedAtVersion", r3.defect.status === "closed" && r3.defect.closedAtVersion === "v2");
++  ok("新失败追加evidence且交裁决，不自动豁免", r3.blocked === true && r3.defect.occurrences.length === 3 && r3.defect.rounds === 2);
+   const r4 = reopenIfRecurs(runDir, d1, { objectVersion: "v3" });
+-  ok("reopenIfRecurs 对已开放 no-op", r4.reopened === false && r4.defect.status === "open");
++  ok("reopenIfRecurs拒绝自动重开", r4.reopened === false && r4.defect.status === "closed" && r4.defect.closedAtVersion === "v2");
+   // 关闭后同版本重投 → 不重开
+   const runDirB = mkRun();
+   const rb = R(runDirB, { checkId: "V-3", level: "P1", text: "x" }, { objectId: "o", objectVersion: "v1", source: "s" });
+-  closeDefect(runDirB, rb.defect.defectId, { objectVersion: "v1" });
++  seedClosed(runDirB, rb.defect.defectId, { objectVersion: "v1" });
+   ok("同版本复发探针不重开", reopenIfRecurs(runDirB, rb.defect.defectId, { objectVersion: "v1" }).reopened === false);
+-  ok("新版本复发探针重开", reopenIfRecurs(runDirB, rb.defect.defectId, { objectVersion: "v2" }).reopened === true);
++  ok("新版本探针也不得自动重开", reopenIfRecurs(runDirB, rb.defect.defectId, { objectVersion: "v2" }).reopened === false);
+ }
+ 
+ // ── D08：达返工上限保持开放转待裁，不销项不降级 ──
+@@ -148,13 +155,36 @@ const R = (runDir, receipt, opts) => registerFromReceipt(runDir, receipt, opts);
+   console.log("持久化重放");
+   const runDir = mkRun();
+   R(runDir, { checkId: "V-5", level: "P0", text: "a" }, { objectId: "o", source: "s" });
+-  closeDefect(runDir, defectIdOf({ checkId: "V-5", objectId: "o", source: "s" }), { objectVersion: "v1" });
++  seedClosed(runDir, defectIdOf({ checkId: "V-5", objectId: "o", source: "s" }), { objectVersion: "v1" });
+   const file = join(runDir, "defects.jsonl");
+   writeFileSync(file, readFileSync(file, "utf-8") + "{broken-line\n", "utf-8"); // 模拟崩溃半提交
+   const { defects } = readDefects(runDir);
+   ok("坏尾行跳过、状态完好", defects.size === 1 && defects.get(defectIdOf({ checkId: "V-5", objectId: "o", source: "s" })).status === "closed");
+ }
+ 
++// N4/N6 同一业务修订共享准入预算，不按缺陷号、检查角色或产物哈希另开计数。
++{
++  const runDir = mkRun();
++  const pkg = registerIssue(runDir, "ISS-BUDGET", { facts: "临时预算测试" }).package;
++  const admission = (attemptId, issueRevision = 1) => registry.admitReviewAttempt?.(runDir, { packageIds: [pkg.packageId], issueRevision, attemptId, data: { check: attemptId } });
++  ok("N4 共享预算首轮持久准入", admission("pair-one")?.ok === true);
++  ok("N4 verifier+QA同pair重放不双计数", admission("pair-one")?.reused === true && registry.reviewBudget?.(runDir, pkg.packageId, 1)?.used === 1);
++  ok("N4 N6可加入同一预算第二轮", admission("hrc-two")?.ok === true);
++  ok("N4 新规则第三轮可准入", admission("new-rule-three")?.ok === true);
++  ok("N4 换规则/哈希不能开第四轮", admission("changed-file-four")?.ok === false && registry.reviewBudget?.(runDir, pkg.packageId, 1)?.used === 3);
++  ok("N4 未受控版本不得开新预算", admission("fake-v2", 2)?.ok === false);
++  bumpIssueRevision(runDir, "ISS-BUDGET", { reason: "显式受控换版" });
++  ok("N4 显式业务换版开始新预算", admission("controlled-v2", 2)?.ok === true && registry.reviewBudget?.(runDir, pkg.packageId, 2)?.used === 1 && registry.reviewBudget?.(runDir, pkg.packageId, 1)?.used === 3);
++}
++{
++  const runDir = mkRun();
++  const a = R(runDir, { checkId: "H-ONE", level: "P1", text: "临时人工裁定" }, { objectId: "rpt:test", objectVersion: "v1", source: "qa", stage: "S5" }).defect;
++  const b = R(runDir, { checkId: "H-TWO", level: "P1", text: "另一个缺陷" }, { objectId: "rpt:test", objectVersion: "v1", source: "qa", stage: "S5" }).defect;
++  const decision = humanConfirm(runDir, { stage: "S5", matter: `${a.objectId}｜defect=${a.defectId}`, materialVersion: "v1", text: `关闭缺陷 ${a.defectId}：逐项裁决`, approver: "synthetic-human" });
++  ok("N4 精确对象加缺陷引用人工裁定可关闭", closeDefect(runDir, a.defectId, { decisionId: decision.d, objectVersion: "v1" }).ok === true);
++  ok("N4 相同人工裁定不能消费另一缺陷", closeDefect(runDir, b.defectId, { decisionId: decision.d, objectVersion: "v1" }).ok === false && listOpen(runDir).length === 1);
++}
++
+ rmSync(t, { recursive: true, force: true });
+ console.log(`\ndefect-registry-test: ${pass} 通过 / ${fail} 失败`);
+ process.exit(fail ? 1 : 0);
+diff --git a/tests/issue-package-test.mjs b/tests/issue-package-test.mjs
+index f56d40e..cf3a6b1 100644
+--- a/tests/issue-package-test.mjs
++++ b/tests/issue-package-test.mjs
+@@ -1,15 +1,18 @@
+ // src/issue-package.mjs 单元自测（零模型：mkdtemp 夹具，覆盖验收清单 J08—J11、E05、J14 机制层）
+ // 运行：node tests/issue-package-test.mjs
+-import { mkdtempSync, rmSync } from "node:fs";
++import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
++import { createHash } from "node:crypto";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import {
+   registerIssue, transition, attachListRow, attachWorkingPaper, recordReceipt,
+   assertPackageCompleteness, promoteToReviewable, recordHumanApproval, updateApprovalMetadata,
+   bumpIssueRevision, currentApproval, closeWithZeroIssues, getPackage, listPackages,
+-  readPackages,
++  readPackages, readArtifactBinding,
+ } from "../src/issue-package.mjs";
+ import { registerFromReceipt, listOpen, closeDefect } from "../src/defect-registry.mjs";
++import { publishedOccurrences, checkUniqueOccurrences } from "../src/index-check.mjs";
++import { inputHash, submitJob, transitionJob } from "../src/job-ledger.mjs";
+ 
+ let pass = 0, fail = 0;
+ const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
+@@ -42,6 +45,32 @@ function makeComplete(runDir, issueId = "ISS-1", rev = 1) {
+   ok("第二个问题独立成套", r4.ok && r4.package.packageId !== r1.package.packageId);
+ }
+ 
++// 初始版本只保留输入，不代表人审批准；坏版本必须在任何 issue/package 写入前拒绝。
++for (const [revision, expected] of [[1, 1], [2, 2], [7, 7], ["2", 2], ["v2", 2]]) {
++  const runDir = mkRun();
++  const fragment = { ...FRAG(1000), issueRevision: revision };
++  const r = registerIssue(runDir, "ISS-1", fragment);
++  const saved = readPackages(runDir);
++  ok(`初始修订${JSON.stringify(revision)}在issue/package中一致`, r.ok && r.issue.issueRevision === expected && r.package.issueRevision === expected && saved.issues.get("ISS-1")?.issueRevision === expected && saved.packages.get("PKG-ISS-1")?.issueRevision === expected);
++  ok(`初始修订${JSON.stringify(revision)}不伪造bump或批准`, r.package?.packageRevision === 1 && r.package?.state === "待编制" && r.package?.approvals.length === 0 && currentApproval(runDir, "PKG-ISS-1") === null);
++  const ledger = readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8");
++  const again = registerIssue(runDir, "ISS-1", fragment);
++  ok(`初始修订${JSON.stringify(revision)}重跑零追加`, again.reused === true && listPackages(runDir).length === 1 && readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8") === ledger);
++}
++for (const revision of [0, -1, 1.5, "v0", "v-2", "v1.5", "bad", "", null, true, [], {}, Infinity, NaN, "2e0", "0x2", Number.MAX_SAFE_INTEGER + 1]) {
++  const runDir = mkRun();
++  const r = registerIssue(runDir, "ISS-1", { ...FRAG(1000), issueRevision: revision });
++  ok(`坏初始修订${String(revision)}拒绝`, r.ok === false && /issueRevision.*正整数/.test(r.reason ?? ""));
++  ok(`坏初始修订${String(revision)}零半包写入`, !existsSync(join(runDir, "issue-packages.jsonl")) && readPackages(runDir).issues.size === 0 && listPackages(runDir).length === 0);
++}
++{
++  const runDir = mkRun();
++  registerIssue(runDir, "ISS-1", FRAG(1000));
++  const ledger = readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8");
++  const r = registerIssue(runDir, "ISS-1", { ...FRAG(1200), issueRevision: 2 });
++  ok("在册异事实即使显式v2仍拒绝且不改账", r.ok === false && /异事实/.test(r.reason) && readFileSync(join(runDir, "issue-packages.jsonl"), "utf-8") === ledger && getPackage(runDir, "PKG-ISS-1")?.issueRevision === 1);
++}
++
+ // ── J09：双向缺件阻断 + 旧版错配拒 ──
+ {
+   console.log("J09 双向缺件与版本错配");
+@@ -90,8 +119,8 @@ function makeComplete(runDir, issueId = "ISS-1", rev = 1) {
+   registerFromReceipt(runDir3, { checkId: "V-9", level: "P0", text: "金额错" }, { objectId: `pkg:${pkg3}`, objectVersion: "v1", source: "verifier:s4", stage: "S4" });
+   const chk3 = assertPackageCompleteness(runDir3, pkg3);
+   ok("阻断缺陷未决 → 齐套检查拦（依赖未过）", chk3.ok === false && /阻断缺陷未决/.test(chk3.reason));
+-  closeDefect(runDir3, listOpen(runDir3)[0].defectId, { objectVersion: "v1" });
+-  ok("缺陷关闭后齐套恢复（当前版本有效验收）", assertPackageCompleteness(runDir3, pkg3).ok === true);
++  const closure = closeDefect(runDir3, listOpen(runDir3)[0].defectId, { objectVersion: "v1", verified: true });
++  ok("无独立保存件验收不能程序销项，齐套仍阻断", closure.ok === false && assertPackageCompleteness(runDir3, pkg3).ok === false);
+ }
+ 
+ // ── E05：发布分层 + 旧批准不能放行新包 + 未齐套不送人审 ──
+@@ -171,6 +200,45 @@ function makeComplete(runDir, issueId = "ISS-1", rev = 1) {
+   ok("坏尾行跳过、修订完好", issues.get("ISS-8").issueRevision === 2 && packages.get(pkgId).packageRevision === 2);
+ }
+ 
++// N4 消费当前全部发布行；实际文本可展开，不能拿冻结短事实逐字代验。
++{
++  const runDir = mkRun(), root = mkRun();
++  const hash = (s) => createHash("sha256").update(s).digest("hex");
++  const fragment = { facts: "保证金少记1000元", programId: "P01", checkStep: "核对保证金" };
++  const r = registerIssue(runDir, "ISS-CURRENT", fragment), packageId = r.package.packageId;
++  const header = "| 问题编号 | 清单行号 | programId | 核查步骤 | issueRevision | 白描事实 |\n| --- | --- | --- | --- | --- | --- |\n";
++  const line = "| ISS-CURRENT | L-ISS-CURRENT | P01 | 核对保证金 | 1 | 保证金少记1000元；逐项核对合同及银行回单，全量明细见证据第1页 |";
++  const paper = "真实临时保存底稿：仅测试验收绑定，不接触任何审计资料";
++  writeFileSync(join(root, "rows.txt"), header + line + "\n");
++  writeFileSync(join(root, "paper.txt"), paper);
++  attachListRow(runDir, packageId, { rowId: "L-ISS-CURRENT", text: line, file: "rows.txt", fp: hash(line).slice(0, 16), issueRevision: 1 });
++  attachWorkingPaper(runDir, packageId, { wpId: "WP-ISS-CURRENT", file: "paper.txt", fp: hash(paper), issueRevision: 1 });
++  const binding = readArtifactBinding(runDir, root, packageId), coverage = [{ ...binding, defects: [] }];
++  for (const kind of ["verifier", "qa"]) {
++    const input = `临时${kind}核对${JSON.stringify(coverage)}`, jobId = `current-${kind}`, snapshot = join(runDir, `${kind}.json`);
++    const receipt = { done: true, coverage, [kind === "verifier" ? "checks" : "fail_items"]: [] }, text = JSON.stringify(receipt);
++    writeFileSync(snapshot, text);
++    submitJob(runDir, { jobId, input, agent: kind === "verifier" ? "verifier" : "qa-gatekeeper" });
++    const result = { jobId, inputHash: inputHash(input), resultHash: hash(text), snapshot, snapshotFp: hash(text) };
++    transitionJob(runDir, jobId, "done", { receipt: { gate: "dispatch", status: "done", ...result } });
++    recordReceipt(runDir, packageId, { kind, ok: true, issueRevision: 1, evidence: { ...result, receipt, coverage, projectRoot: root } });
++  }
++  ok("N4 当前行允许展开叙事且实际回执齐套", assertPackageCompleteness(runDir, packageId).ok === true);
++  const refuses = () => { try { readArtifactBinding(runDir, root, packageId); return false; } catch { return true; } };
++  for (const [name, tail] of [["冲突金额", line.replace("1000", "9000")], ["跨程序P02", line.replace("P01", "P02")], ["未受理v2", line.replace("| 1 |", "| 2 |")]]) {
++    writeFileSync(join(root, "rows.txt"), header + line + "\n" + tail + "\n");
++    ok(`N4 保留旧行又追加${name}绑定拒绝`, refuses());
++    ok(`N4 保留旧行又追加${name}齐套拒绝`, assertPackageCompleteness(runDir, packageId).ok === false);
++  }
++  writeFileSync(join(root, "rows.txt"), header + line + "\n" + line + "\n| ISS-OTHER | L-ISS-OTHER | P04 | 核对合同 | 1 | 无关问题变动 |\n");
++  ok("N4 同版完全相同occurrences可容忍，无关问题编辑不使A失效", assertPackageCompleteness(runDir, packageId).ok === true);
++  writeFileSync(join(root, "rows.txt"), "清单已清空");
++  ok("N4 清空文件不沿用旧row存在标记", refuses() && assertPackageCompleteness(runDir, packageId).ok === false);
++  const wrong = publishedOccurrences(header + line.replace("P01", "P02") + "\n" + line.replace("P01", "P03"), "temp-published", [{ issueId: "ISS-CURRENT", issue: r.issue }], [{ issueId: "ISS-CURRENT", rowId: "L-ISS-CURRENT" }]);
++  const conflicts = checkUniqueOccurrences([...wrong, { id: "ISS-CURRENT", rowId: "L-ISS-CURRENT", programId: "P01", check: "核对保证金", facts: fragment.facts, issueRevision: 1, source: "registered" }], { candidate: true });
++  ok("N4 纯occurrence语义保留注册P01及发布P02/P03三方证据", conflicts[0]?.occurrences.length === 3 && ["P01", "P02", "P03"].every((p) => conflicts[0].occurrences.some((o) => o.programId === p)));
++}
++
+ rmSync(t, { recursive: true, force: true });
+ console.log(`\nissue-package-test: ${pass} 通过 / ${fail} 失败`);
+ process.exit(fail ? 1 : 0);
+diff --git a/tests/job-ledger-test.mjs b/tests/job-ledger-test.mjs
+index cd17eb0..aa1eb84 100644
+--- a/tests/job-ledger-test.mjs
++++ b/tests/job-ledger-test.mjs
+@@ -1,9 +1,10 @@
+ // job ledger + events selftest（v0.8.25 P1 flow-v2；C02/C03/C04/C05、G01/G02、D04 同口径）
+ // 全 mock（tmp 文件夹具，零模型）：受理/复用/异参拒/版本过期/依赖/占用/并发/迁移单调/事件去重补收。
+-import { mkdtempSync, rmSync, appendFileSync } from "node:fs";
++import { mkdtempSync, rmSync, appendFileSync, writeFileSync, readFileSync } from "node:fs";
++import { createHash } from "node:crypto";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+-import { submitJob, transitionJob, getJob, listJobs, readyJobs, resultOf, appendEvent, readEvents, bumpInputVersion, inputVersion } from "../src/job-ledger.mjs";
++import { submitJob, transitionJob, getJob, listJobs, readyJobs, resultOf, appendEvent, readEvents, bumpInputVersion, inputVersion, inputHash, readBoundJobResult } from "../src/job-ledger.mjs";
+ 
+ let pass = 0, fail = 0;
+ const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
+@@ -82,6 +83,26 @@ ok("按位置补收（afterPos=1 只取 E2）", readEvents(t, { afterPos: 1 }).l
+ appendFileSync(join(t, "jobs.jsonl"), '{"op":"job","job":{"jobId":"BZ"\n', "utf-8");
+ ok("坏尾行不炸重放（半提交按未消费）", listJobs(t).length >= 5);
+ 
++// N4 完成时绑定不可在读取时补签；输入与结果必须来自同一个实际完成任务。
++{
++  const input = "临时独立复核输入", text = '{"done":true,"checks":[]}', snapshot = join(t2, "result.json");
++  const hash = createHash("sha256").update(text).digest("hex");
++  const evidence = { jobId: "BOUND", inputHash: inputHash(input), resultHash: hash, snapshot, snapshotFp: hash };
++  writeFileSync(snapshot, text);
++  submitJob(t2, { jobId: "BOUND", agent: "verifier", input });
++  transitionJob(t2, "BOUND", "done", { receipt: { gate: "dispatch", status: "done", ...evidence } });
++  ok("N4 实际完成任务完整结果绑定可消费", readBoundJobResult(t2, evidence, "verifier") === text);
++  const refused = (ev) => { try { readBoundJobResult(t2, ev, "verifier"); return false; } catch { return true; } };
++  ok("N4 调换输入身份拒绝", refused({ ...evidence, inputHash: inputHash("其他任务") }));
++  ok("N4 调换结果身份拒绝", refused({ ...evidence, resultHash: "a".repeat(64) }));
++  writeFileSync(snapshot, text + "\n");
++  ok("N4 修改完成快照字节拒绝", refused(evidence));
++  const before = readFileSync(join(t, "jobs.jsonl"), "utf-8");
++  let legacyRefused = false;
++  try { readBoundJobResult(t, { ...evidence, jobId: "J3" }, "doc-extractor"); } catch { legacyRefused = true; }
++  ok("N4 历史done缺结果绑定拒绝且不自动补造账本", legacyRefused && readFileSync(join(t, "jobs.jsonl"), "utf-8") === before);
++}
++
+ rmSync(t, { recursive: true, force: true });
+ rmSync(t2, { recursive: true, force: true });
+ console.log(`\njob-ledger-test：${pass} 通过，${fail} 失败`);

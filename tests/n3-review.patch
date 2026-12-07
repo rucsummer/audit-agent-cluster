@@ -1,0 +1,360 @@
+diff --git a/scripts/assemble-wp.mjs b/scripts/assemble-wp.mjs
+index f7a7bc1..5f8974d 100644
+--- a/scripts/assemble-wp.mjs
++++ b/scripts/assemble-wp.mjs
+@@ -6,7 +6,7 @@
+ // 用法：node scripts/assemble-wp.mjs --project-root <根> --issues ISS-1,ISS-2
+ import { readFileSync, writeFileSync, existsSync } from "node:fs";
+ import { join } from "node:path";
+-import { readDetail, readManifest } from "../src/material-pack.mjs";
++import { validatePack } from "../src/material-pack.mjs";
+ 
+ const argv = process.argv.slice(2);
+ const argOf = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+@@ -20,9 +20,9 @@ let failed = 0;
+ for (const issueId of issues) {
+   const wpPath = join(projectRoot, "working_papers", `WP-${issueId}.md`);
+   if (!existsSync(wpPath)) { console.error(`✗ ${issueId}：底稿缺失 ${wpPath}`); failed++; continue; }
+-  const man = readManifest(projectRoot, issueId);
+-  if (!man) { console.error(`✗ ${issueId}：素材包 manifest 缺失`); failed++; continue; }
+-  const rows = readDetail(projectRoot, issueId);
++  const pack = validatePack(projectRoot, issueId);
++  if (!pack.ok) { console.error(`${issueId}：${pack.failures.join("；")}`); failed++; continue; }
++  const rows = pack.detailRows;
+   const byTable = new Map();
+   for (const r of rows) {
+     const t = r.table ?? "_default";
+diff --git a/scripts/flow2-s3.mjs b/scripts/flow2-s3.mjs
+index 7cab55d..0c356f2 100644
+--- a/scripts/flow2-s3.mjs
++++ b/scripts/flow2-s3.mjs
+@@ -21,7 +21,7 @@ import { submitJob, transitionJob, getJob, readJobs, inputHash } from "../src/jo
+ import { runPool } from "../src/scheduler.mjs";
+ import { acquireProjectRunLock } from "../src/run-lock.mjs";
+ import * as reg from "../src/materials-registry.mjs";
+-import { writeManifest, validatePack, normalizeEvidence, deriveDetails } from "../src/material-pack.mjs"; // 证实即落素材包（提速裁定：底稿原料前面定好；evidence/details 落包时规整，防执行岗形态偏差流到 S4）
++import { writeManifest, validatePack, normalizeEvidence } from "../src/material-pack.mjs";
+ import * as ip from "../src/issue-package.mjs";
+ import * as dr from "../src/defect-registry.mjs";
+ 
+@@ -302,12 +302,11 @@ function registerConfirmed(runDir, projectRoot, program, c, jobId, now) {
+   const fragDir = join(projectRoot, "issues");
+   mkdirSync(fragDir, { recursive: true });
+   writeFileSync(join(fragDir, `frag-${issueId}.json`), JSON.stringify(fragment, null, 2), "utf-8");
+-  // 素材包：runner 写 manifest（trail 来自回执；evidence 规整形态；details 以 detail.jsonl 实际行数重建——
+-  // 声明=现实，行数不符类缺陷在写包时消灭）；执行岗已落 detail.jsonl；过闸留痕供 S4 fail-closed
++  // 全量声明来自执行回执，不能用幸存明细改写声明。
+   writeManifest(projectRoot, issueId, {
+     programId: program.id, revision: r.issue?.issueRevision ?? 1,
+     facts: String(c.facts), evidence: normalizeEvidence(c.evidence ?? []),
+-    details: deriveDetails(projectRoot, issueId, c.detailTables ?? []), trail: c.trail ?? [],
++    details: c.detailTables ?? [], trail: c.trail ?? [],
+   }, { now });
+   const pack = validatePack(projectRoot, issueId);
+   return { issueId, packageId: r.package?.packageId, reused: r.reused, packOk: pack.ok, packFailures: pack.failures };
+diff --git a/scripts/material-pack-selftest.mjs b/scripts/material-pack-selftest.mjs
+index 5c97cf3..c50f5ba 100644
+--- a/scripts/material-pack-selftest.mjs
++++ b/scripts/material-pack-selftest.mjs
+@@ -2,10 +2,10 @@
+ // 覆盖：成套包过闸 / 各失败模式逐条被拦（缺字段、证据引用不可解析、行数不符、
+ // 未声明表、轨迹断链）——验收口径见 二号集群提速重设计_实施与验收清单.md 节点 3。
+ // 运行：node scripts/material-pack-selftest.mjs
+-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
++import { mkdtempSync, rmSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+-import { writePack, validatePack, readDetail } from "../src/material-pack.mjs";
++import { writePack, validatePack, readDetail, readManifest } from "../src/material-pack.mjs";
+ 
+ let pass = 0, fail = 0;
+ const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
+@@ -35,7 +35,8 @@ const GOOD_DETAIL = [
+   writePack(root, "ISS-T1", GOOD_MANIFEST, GOOD_DETAIL);
+   const v = validatePack(root, "ISS-T1");
+   ok("成套素材包过闸", v.ok === true);
+-  ok("detail 回读 3 行一致", readDetail(root, "ISS-T1").length === 3);
++  const detail = readDetail(root, "ISS-T1");
++  ok("detail 回读 3 行且无坏行", detail.rows?.length === 3 && detail.invalidLines?.length === 0);
+ }
+ 
+ // 2. 包缺失
+@@ -105,6 +106,99 @@ const GOOD_DETAIL = [
+   ok("轨迹为空 → 闸拦", v.ok === false && v.failures.some((f) => f.includes("侦查轨迹为空")));
+ }
+ 
++const strictFixture = (name, patch = {}) => {
++  const root = join(t, name);
++  mkdirSync(join(root, "extracted/服务时间台账"), { recursive: true });
++  writeFileSync(join(root, "extracted/服务时间台账/2023年试点项目服务时间台账.xlsx"), "x");
++  writePack(root, "ISS-T1", { ...GOOD_MANIFEST, ...patch }, GOOD_DETAIL);
++  return root;
++};
++
++{
++  const root = strictFixture("directory", { evidence: [{ file: "extracted/服务时间台账" }] });
++  const v = validatePack(root, "ISS-T1");
++  ok("证据目录不能冒充文件", !v.ok && v.failures.some((f) => /evidence\[0\]/.test(f) && /目录|文件/.test(f)));
++}
++
++{
++  const root = strictFixture("empty-file", { evidence: [{ file: "empty.pdf" }] });
++  writeFileSync(join(root, "empty.pdf"), "");
++  const v = validatePack(root, "ISS-T1");
++  ok("零字节证据文件不放行", !v.ok && v.failures.some((f) => /evidence\[0\]/.test(f) && /空|0|零/.test(f)));
++}
++
++for (const placeholder of ["待补", "TBD", "待确认", "   "]) {
++  const root = strictFixture(`placeholder-${placeholder.trim() || "space"}`, {
++    trail: [{ read: "服务时间台账 11 月全表", conclusion: placeholder }],
++  });
++  const v = validatePack(root, "ISS-T1");
++  ok(`轨迹占位结论「${placeholder}」不放行`, !v.ok && v.failures.some((f) => f.includes("trail[0]")));
++}
++
++{
++  const root = strictFixture("facts-placeholder", { facts: "合同金额与实际结算差异：待确认" });
++  const v = validatePack(root, "ISS-T1");
++  ok("事实中的占位内容不冒充已定结论", !v.ok && v.failures.some((f) => f.includes("facts")));
++}
++
++{
++  const root = strictFixture("broken-jsonl");
++  appendFileSync(join(root, "materials/ISS-T1/detail.jsonl"), "\n{broken\n");
++  const detail = readDetail(root, "ISS-T1");
++  ok("坏 JSONL 行诊断保留实际行号 5", detail.rows?.length === 3 && detail.invalidLines?.some((d) => d.line === 5));
++  const v = validatePack(root, "ISS-T1");
++  ok("声明行数吻合仍不能放行坏 JSONL", !v.ok && v.failures.some((f) => f.includes("detail.jsonl") && f.includes("5")));
++}
++
++{
++  const root = strictFixture("nonobject-jsonl");
++  appendFileSync(join(root, "materials/ISS-T1/detail.jsonl"), "null\n");
++  let v;
++  try { v = validatePack(root, "ISS-T1"); } catch { v = null; }
++  ok("JSONL 非记录值返回失败而不是崩溃或计成明细", v && !v.ok && v.failures.some((f) => f.includes("detail.jsonl") && f.includes("4")));
++}
++
++{
++  const declared = [{ table: "结算明细", rows: 50, columns: ["期间", "姓名", "金额"], csv: "detail.csv" }];
++  const root = strictFixture("surviving-rows", { details: declared });
++  const v = validatePack(root, "ISS-T1");
++  const saved = readManifest(root, "ISS-T1").details;
++  ok("声明 50 行不被 3 条幸存明细改写", saved[0]?.rows === 50 && saved[0]?.columns?.length === 3);
++  ok("50 对 3 必须报真实行数差异", !v.ok && v.failures.some((f) => f.includes("50") && f.includes("3")));
++}
++
++for (const rows of [undefined, -1, 1.5, "3"]) {
++  const root = strictFixture(`invalid-count-${rows}`, { details: [{ table: "结算明细", rows }] });
++  const v = validatePack(root, "ISS-T1");
++  ok(`声明行数「${rows}」不是有效全量计数`, !v.ok && v.failures.some((f) => /details\[0\]|行数/.test(f)));
++}
++
++{
++  const root = strictFixture("duplicate-table", { details: [GOOD_MANIFEST.details[0], GOOD_MANIFEST.details[0]] });
++  const v = validatePack(root, "ISS-T1");
++  ok("重复声明同表不能冒充两张明细", !v.ok && v.failures.some((f) => /重复/.test(f)));
++}
++
++for (const field of ["evidence", "details", "trail"]) {
++  const root = strictFixture(`bad-array-${field}`, { [field]: {} });
++  let v;
++  try { v = validatePack(root, "ISS-T1"); } catch { v = null; }
++  ok(`${field} 非数组返回结构化失败`, v && !v.ok && v.failures.some((f) => f.includes(field)));
++}
++
++{
++  const root = strictFixture("missing-declaration", { details: [] });
++  const v = validatePack(root, "ISS-T1");
++  ok("未声明全量计数不能从幸存明细补成合格包", !v.ok && v.failures.some((f) => f.includes("details")));
++}
++
++{
++  const root = strictFixture("uncoercible-count", { details: [{ table: "结算明细", rows: { toString: null } }] });
++  let v;
++  try { v = validatePack(root, "ISS-T1"); } catch { v = null; }
++  ok("对象行数返回具体校验失败而不因字符串转换崩溃", v && !v.ok && v.failures.some((f) => f.includes("details[0]")));
++}
++
+ rmSync(t, { recursive: true, force: true });
+ console.log(`\nmaterial-pack-selftest：${pass} 通过，${fail} 失败`);
+ process.exit(fail ? 1 : 0);
+diff --git a/scripts/render-material-xlsx.mjs b/scripts/render-material-xlsx.mjs
+index c615d07..81fb112 100644
+--- a/scripts/render-material-xlsx.mjs
++++ b/scripts/render-material-xlsx.mjs
+@@ -7,7 +7,7 @@
+ import { readFileSync, existsSync } from "node:fs";
+ import { join } from "node:path";
+ import { spawnPyCapture } from "../src/py-spawn.mjs";
+-import { readDetail, readManifest, packDirOf } from "../src/material-pack.mjs";
++import { validatePack, packDirOf } from "../src/material-pack.mjs";
+ 
+ const argv = process.argv.slice(2);
+ const argOf = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+@@ -27,10 +27,7 @@ with open(detail_path, encoding="utf-8") as f:
+         line = line.strip()
+         if not line:
+             continue
+-        try:
+-            rows.append(json.loads(line))
+-        except Exception:
+-            pass  # 坏行跳过（同 material-pack 读口径）
++        rows.append(json.loads(line))
+ 
+ def sheet_name(raw, used):
+     bad = '[]:*?/\\'
+@@ -82,8 +79,8 @@ for name in wb.sheetnames:
+ print(json.dumps(out))
+ `;
+ 
+-const man = readManifest(projectRoot, issueId);
+-if (!man) { console.error(`素材包 manifest 缺失：materials/${issueId}`); process.exit(1); }
++const pack = validatePack(projectRoot, issueId);
++if (!pack.ok) { console.error(`${issueId}：${pack.failures.join("；")}`); process.exit(1); }
+ const detailPath = join(packDirOf(projectRoot, issueId), "detail.jsonl");
+ if (!existsSync(detailPath)) { console.error(`detail.jsonl 缺失：${detailPath}`); process.exit(1); }
+ const outPath = join(packDirOf(projectRoot, issueId), "明细.xlsx");
+@@ -97,7 +94,7 @@ const d = await spawnPyCapture("-c", [DUMP_PY, outPath]);
+ if (d.code !== 0) { console.error(`回读失败：${d.text?.slice(0, 400) ?? ''}`); process.exit(1); }
+ const readBack = JSON.parse((d.out ?? d.text).trim().split(/\r?\n/).pop());
+ const actual = {};
+-for (const row of readDetail(projectRoot, issueId)) {
++for (const row of pack.detailRows) {
+   const t = row.table ?? "_default";
+   actual[t] = (actual[t] ?? 0) + 1;
+ }
+diff --git a/src/material-pack.mjs b/src/material-pack.mjs
+index 055f472..d44dd69 100644
+--- a/src/material-pack.mjs
++++ b/src/material-pack.mjs
+@@ -8,8 +8,8 @@
+ // 形态：projectRoot/materials/<issueId>/manifest.json + detail.jsonl（+ 渲染脚本产出 明细.xlsx）；
+ // 校验只读不写、不抛——失败返回 failures[] 列表，调用方决定停线还是报缺（fail-closed 由调用方定）。
+ // 边界：不做跨文件事务；revision 与 issue-package 台账的一致性由调用方对账（本模块不反向依赖）。
+-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
+-import { join, dirname } from "node:path";
++import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
++import { join } from "node:path";
+ 
+ export const PACK_DIR = "materials";
+ export const MANIFEST_FILE = "manifest.json";
+@@ -30,17 +30,23 @@ export function readManifest(projectRoot, issueId) {
+   catch { return null; }
+ }
+ 
+-/** 读 detail.jsonl 全量明细行（坏行跳过按未落——同 defects.jsonl 坏尾行口径） */
+ export function readDetail(projectRoot, issueId) {
+   const p = detailPathOf(projectRoot, issueId);
+-  if (!existsSync(p)) return [];
+-  const rows = [];
+-  for (const line of readFileSync(p, "utf-8").split(/\r?\n/)) {
++  const rows = [], invalidLines = [];
++  if (!existsSync(p)) return { rows, invalidLines };
++  let text;
++  try { text = readFileSync(p, "utf-8"); }
++  catch (e) { return { rows, invalidLines: [{ line: 0, error: e.message }] }; }
++  for (const [i, line] of text.split(/\r?\n/).entries()) {
+     if (!line.trim()) continue;
+-    try { rows.push(JSON.parse(line)); }
+-    catch { /* 坏行跳过 */ }
++    try {
++      const row = JSON.parse(line);
++      if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("明细必须是记录对象");
++      if (row.table !== undefined && (typeof row.table !== "string" || !row.table.trim())) throw new Error("table 必须是非空表名");
++      rows.push(row);
++    } catch (e) { invalidLines.push({ line: i + 1, error: e.message }); }
+   }
+-  return rows;
++  return { rows, invalidLines };
+ }
+ 
+ /** evidence 规整：字符串 → {file} 对象（S3 执行岗回执常见偏差，p5-f6 实案 40/173 包）；
+@@ -56,20 +62,6 @@ export function normalizeEvidence(evidence) {
+   });
+ }
+ 
+-/** details 声明以 detail.jsonl 实际行数重建（声明=现实，行数不符类缺陷在写包时消灭；
+- *  detail.jsonl 缺失/全坏时回退 agent 声明，交由 validatePack 显式报缺）。 */
+-export function deriveDetails(projectRoot, issueId, declared = []) {
+-  const actualRows = readDetail(projectRoot, issueId);
+-  if (!actualRows.length) return declared;
+-  const byTable = new Map();
+-  for (const r of actualRows) {
+-    const t = r?.table ?? "_default";
+-    byTable.set(t, (byTable.get(t) ?? 0) + 1);
+-  }
+-  const csvOf = new Map((declared ?? []).filter((d) => d?.table && d?.csv).map((d) => [d.table, d.csv]));
+-  return [...byTable.entries()].map(([table, rows]) => ({ table, rows, ...(csvOf.get(table) ? { csv: csvOf.get(table) } : {}) }));
+-}
+-
+ /** 只写 manifest（不动 detail.jsonl）——S3 证实落素材包用：detail.jsonl 由执行岗 write 工具落盘，
+  *  runner 只补 manifest 并校验（writePack 会连 detail 一起覆写，不能用它） */
+ export function writeManifest(projectRoot, issueId, manifest, { now } = {}) {
+@@ -107,28 +99,36 @@ export function validatePack(projectRoot, issueId) {
+     if (man[k] === undefined || man[k] === null || man[k] === "") failures.push(`manifest 缺必填字段：${k}`);
+   }
+   if (failures.length) return { ok: false, failures }; // 字段都不齐，后面的校验没有意义
+-  if (typeof man.facts !== "string" || man.facts.length < 10) failures.push("facts 结论白描过短或非法（<10 字符）");
+-  if (!Array.isArray(man.evidence) || man.evidence.length === 0) failures.push("evidence 证据定位清单为空");
+-  if (!Array.isArray(man.details) || man.details.length === 0) failures.push("details 明细表声明为空");
+-  // 证据引用逐条可解析（文件存在即可；页/sheet/行定位是给人与拼装脚本用的，机器只验存在性）
+-  for (const [i, ev] of (man.evidence ?? []).entries()) {
+-    if (!ev?.file) { failures.push(`evidence[${i}] 缺 file 字段`); continue; }
+-    if (!existsSync(join(projectRoot, ev.file))) failures.push(`evidence[${i}] 引用不可解析：${ev.file}`);
++  const missingText = (v) => typeof v !== "string" || !v.trim() || /待补|待确认|\bTBD\b/i.test(v);
++  if (missingText(man.facts) || man.facts.trim().length < 10) failures.push("facts 结论白描过短、非法或含占位内容");
++  const evidence = Array.isArray(man.evidence) ? man.evidence : [];
++  const details = Array.isArray(man.details) ? man.details : [];
++  if (!evidence.length) failures.push("evidence 证据定位清单为空或不是数组");
++  if (!details.length) failures.push("details 明细表声明为空或不是数组");
++  for (const [i, ev] of evidence.entries()) {
++    if (typeof ev?.file !== "string" || !ev.file.trim()) { failures.push(`evidence[${i}] 缺有效 file 字段`); continue; }
++    try {
++      const stat = statSync(join(projectRoot, ev.file));
++      if (!stat.isFile()) failures.push(`evidence[${i}] 引用是目录或非普通文件：${ev.file}`);
++      else if (!stat.size) failures.push(`evidence[${i}] 引用是零字节文件：${ev.file}`);
++    } catch { failures.push(`evidence[${i}] 引用不可解析：${ev.file}`); }
+   }
+-  // 明细表：detail.jsonl 存在、按 table 分组行数与声明一致
+-  const detailRows = readDetail(projectRoot, issueId);
+-  if ((man.details ?? []).length && detailRows.length === 0) failures.push(`${DETAIL_FILE} 缺失或全坏行（details 声明了 ${man.details.length} 张表）`);
++  const { rows: detailRows, invalidLines } = readDetail(projectRoot, issueId);
++  for (const d of invalidLines) failures.push(`${DETAIL_FILE} 第 ${d.line} 行损坏：${d.error}`);
++  if (details.length && detailRows.length === 0) failures.push(`${DETAIL_FILE} 缺失或全坏行（details 声明了 ${details.length} 张表）`);
+   const actualByTable = new Map();
+   for (const r of detailRows) {
+-    const t = r?.table ?? "_default";
++    const t = r.table ?? "_default";
+     actualByTable.set(t, (actualByTable.get(t) ?? 0) + 1);
+   }
+   const declaredTables = new Set();
+-  for (const [i, d] of (man.details ?? []).entries()) {
+-    if (!d?.table) { failures.push(`details[${i}] 缺 table 名`); continue; }
++  for (const [i, d] of details.entries()) {
++    if (typeof d?.table !== "string" || !d.table.trim()) { failures.push(`details[${i}] 缺 table 名`); continue; }
++    if (declaredTables.has(d.table)) failures.push(`details[${i}] 重复声明表「${d.table}」`);
+     declaredTables.add(d.table);
+     const actual = actualByTable.get(d.table) ?? 0;
+-    if (d.rows !== undefined && d.rows !== actual) {
++    if (!Number.isSafeInteger(d.rows) || d.rows < 1) failures.push(`details[${i}] 表「${d.table}」缺有效正整数行数`);
++    else if (d.rows !== actual) {
+       failures.push(`明细表「${d.table}」行数不符：声明 ${d.rows}，实际 ${actual}（明细即全量，行数不一致=素材没落全）`);
+     }
+     if (actual === 0) failures.push(`明细表「${d.table}」在 ${DETAIL_FILE} 中零行`);
+@@ -136,12 +136,11 @@ export function validatePack(projectRoot, issueId) {
+   for (const t of actualByTable.keys()) {
+     if (!declaredTables.has(t)) failures.push(`detail.jsonl 含未声明的表「${t}」（manifest.details 须逐一登记，防黑数）`);
+   }
+-  // 侦查轨迹：非空、每条带 read（读了什么，含定位）与 conclusion（得出什么）
+-  if (!Array.isArray(man.trail) || man.trail.length === 0) failures.push("trail 侦查轨迹为空（核查清单时序链：读了什么→结论→再读什么→结论）");
++  if (!Array.isArray(man.trail) || man.trail.length === 0) failures.push("trail 侦查轨迹为空或不是数组（核查清单时序链：读了什么→结论→再读什么→结论）");
+   else {
+     for (const [i, s] of man.trail.entries()) {
+-      if (!s?.read || !s?.conclusion) failures.push(`trail[${i}] 缺 read/conclusion（第 ${i + 1} 步链条断）`);
++      if (missingText(s?.read) || missingText(s?.conclusion)) failures.push(`trail[${i}] 缺有效 read/conclusion 或含占位内容（第 ${i + 1} 步链条断）`);
+     }
+   }
+-  return { ok: failures.length === 0, failures, manifest: man, detailRows };
++  return { ok: failures.length === 0, failures, manifest: man, detailRows, invalidLines };
+ }
