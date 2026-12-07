@@ -40,7 +40,7 @@ test("退件语明示降级去处（insufficient/refuted，不再降 suspect 终
   assert.equal(r.ok, false); assert.match(r.reason, /insufficient|refuted/);
 });
 
-// ── 存量重演（试点项目 ISS-2/ISS-3，示意非改判；冻结片段字节不动，走人工收口重定性）──
+// ── 存量重演（历史项目 ISS-2/ISS-3，示意非改判；冻结片段字节不动，走人工收口重定性）──
 test("存量 ISS-2 重演：六期无甲方章 finding 补后果证据（签署页原件＋据以付款）→ 过闸可转证实", () => {
   const r = validateCheck("P01", { ...PACK, checkId: "P01-C2", conclusion: "finding", subjectEntity: "被审计单位",
     negativeImpact: "结算确认控制失效（六期结算单无甲方章仍被确认并据以付款，签批授权无佐证）",

@@ -22,7 +22,7 @@ VL 通道细节见 spike 报告 `docs/spike/2026-09-17-private-vl-extraction.md`
 
 | parse_engine | L1+ 产出 | 说明 |
 |--------------|---------|------|
-| `mineru`（默认） | **MinerU hub**（`tools/mineru_hub.py`，示例集团内网 hub，实测 13s/页）md_content 真 markdown 落 l1_text/ | 首选：零部署维护、质量与 Paddle 同档、印章环文更优（依据 `docs/spike/2026-09-21-mineru对决.md`）。hub 不可达（连接错/超时/空结果）自动 WARNING 留痕并回退 paddle-vl |
+| `mineru`（默认） | **MinerU hub**（`tools/mineru_hub.py`，集团内网 hub，实测 13s/页）md_content 真 markdown 落 l1_text/ | 首选：零部署维护、质量与 Paddle 同档、印章环文更优（依据 `docs/spike/2026-09-21-mineru对决.md`）。hub 不可达（连接错/超时/空结果）自动 WARNING 留痕并回退 paddle-vl |
 | `paddle-vl` | 本地 PaddleOCR-VL（`tools/doc_vl.py` 子进程，提速补丁版 473s→37s/密表页） | 断网兜底；补丁代码冻结不再投入 |
 | `none` | —（L1=L2 JSON，同旧云端档） | 关闭解析层 |
 
@@ -35,7 +35,7 @@ VL 通道细节见 spike 报告 `docs/spike/2026-09-17-private-vl-extraction.md`
 
 | vl_engine（仅 parse_engine=none 时生效） | L2 路径 | 适用 |
 |------------------------------------------|---------|------|
-| `private`（默认） | 示例集团 Qwen3-VL-32B 整卷→分页降级 | 通用，质量优先 |
+| `private`（默认） | 集团 Qwen3-VL-32B 整卷→分页降级 | 通用，质量优先 |
 | `glm` | 智谱 GLM 分批 4 页→逐页 | private 不可达 |
 | `auto` | private 失败自动降级 glm（WARNING 留痕） | 稳妥档 |
 | `local-parse` | 旧写法，等价 `--parse-engine paddle-vl`（保留兼容） | — |

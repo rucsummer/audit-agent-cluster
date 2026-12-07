@@ -8,7 +8,7 @@
 剥什么、留什么：
   留：styles.xml（Normal=Arial+宋体 12pt/1.5 倍行距/首行缩进 2 字符/两端对齐、
       Heading 1—5＝basedOn Normal + 加粗 + outlineLvl）、sectPr（A4，上下 2.54cm、
-      左右 3.17cm，页眉 1.5cm、页脚 1.75cm）、页眉（"示例集团审计部" 宋体 9pt +
+      左右 3.17cm，页眉 1.5cm、页脚 1.75cm）、页眉（"集团审计部" 宋体 9pt +
       底部单线边框）、页脚（居中 PAGE 域）、numbering、表格样式定义。
   剥：document.xml body 里的全部段落与表格（含全部审计发现正文）、docProps 元数据。
 
@@ -27,7 +27,7 @@ from docx import Document
 from docx.oxml.ns import qn
 
 # 剥离后模板里允许残留的文本（页眉单位名）；出现其他中文即判定剥离不干净
-ALLOWED_RESIDUE = ("示例集团审计部",)
+ALLOWED_RESIDUE = ("集团审计部",)
 
 
 def purge_media_and_fonts(path: Path) -> tuple:

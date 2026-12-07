@@ -1,4 +1,4 @@
-// gap④ 回归：rework 看门狗停更复发（试点项目实案 DR-09ED43DC/DR-42AF7871：working-paper-writer 返工长思考，
+// gap④ 回归：rework 看门狗停更复发（历史项目实案 DR-09ED43DC/DR-42AF7871：working-paper-writer 返工长思考，
 // 思考期 content 为空→vendor streamResponse 只在 content.length>0 提交 partial→pi.live 停更→叶会话无子树探活兜底
 // →S4 dispatchJob 不传 idleTimeoutMs 落缺省 15min 空闲闸误掐）。
 // 钉死：①长思考岗契约声明 generous idleTimeoutMs（写手 60min/复核·QA·scribe 45min），未声明岗 undefined；

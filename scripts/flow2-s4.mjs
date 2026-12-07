@@ -1206,7 +1206,7 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
 
 /** 即时复核 + 自动返工闭环（提速方案节点 6，2026-10-24）。
  *  6a 随编随验：compiled 按程序分组逐组 verifyBatch——复核与该组之后的编制重叠，
- *     批末不再整批等一轮（试点项目实证复核 3.6h 憋在 27h 编制之后）。
+ *     批末不再整批等一轮（历史项目实证复核 3.6h 憋在 27h 编制之后）。
  *  6b 自动返工：阻断缺陷 owner ∈ {working-paper-writer, project-scribe}（本段可修）→
  *     当场 job-ledger 派修复任务并同步等结果，只记轨迹；整组双独立重验才销项（≤3 轮，D08 预算）；
  *     跨段 owner（分析/档案）本段无权代修——保持开放，由 stopForRework 归人（E01 任务照派）。

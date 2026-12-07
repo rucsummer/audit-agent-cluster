@@ -4,7 +4,7 @@
 // 三层拦截口径：
 //   ① FORBIDDEN_PATTERNS 禁写+禁读（blind 产物/答案键/历史各轮产出）——read 也在拦截面，
 //     否则禁读清单对 read 工具形同虚设；
-//     FORBIDDEN_WRITE_ONLY 只禁写（试点项目原件区 pilot_it23）：2026-10-22 用户裁定 agent 可翻原件
+//     FORBIDDEN_WRITE_ONLY 只禁写（历史项目原件区 pilot_it23）：2026-10-22 用户裁定 agent 可翻原件
 //     （设计：doc-extractor 维护资料清单，其他 agent 先查清单再按事项翻原件），
 //     但原件永远禁写（2026-10-12 只读红线不变）；
 //   ② WRITE_PROTECTED_PREFIXES 全员写保护：extracted/ 语料 + project_profile/ 立项档案
@@ -176,7 +176,7 @@ import { authorizeFinalPath } from "./final-path-policy.mjs"; // C04：最终路
 
 export const FORBIDDEN_PATTERNS = [
   "dh_blind",        // 历史盲测轮产物与现场
-  "p0_pilot",        // 试点项目各轮产出
+  "p0_pilot",        // 历史项目各轮产出
   "p1_pilot_blind",   // 历史盲测轮（模式精确到 _blind 后缀）
   "blind5",   // 历史盲测轮
   "/benchmark/",     // 答案键区（评分卡/基准）
@@ -184,7 +184,7 @@ export const FORBIDDEN_PATTERNS = [
   "答案键",
 ];
 
-// 只禁写、放行读（①的另一半）：试点项目原件区。2026-10-22 用户裁定原件可看——
+// 只禁写、放行读（①的另一半）：历史项目原件区。2026-10-22 用户裁定原件可看——
 // 此前 pilot_it23 在禁读名单是盲测隔离纪律的遗留，直接导致 S3 六个程序反复撞
 // "调阅原件"缺口（p5-f2b/f2c 实跑取证）；写拦截保留，审计资料只读红线不动。
 export const FORBIDDEN_WRITE_ONLY = ["pilot_it23"];

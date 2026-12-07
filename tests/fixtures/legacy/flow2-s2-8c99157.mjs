@@ -2,7 +2,7 @@
 // 流水线：实读链（轻量模型直调 8 路并发，终版方案 §5）→ AI 分域研判（plan-writer，审计范围显式链条时跳过）→ 分域分析+程序候选
 // （并发，business-analyst）→ 统稿定 programs.json
 // （plan-writer，只做合并/去重/编号/依赖）→ 双路并行投影（方案.md=plan-writer ∥ 附表.md=audit-scientist）
-// → 渲染出厂（方案=Word·试点项目版式，附表=Excel；md 落 runDir/中间稿 作渲染源稿，不进交付目录）→ 对齐闸 → 人读机扫闸 → G1。
+// → 渲染出厂（方案=Word·历史项目版式，附表=Excel；md 落 runDir/中间稿 作渲染源稿，不进交付目录）→ 对齐闸 → 人读机扫闸 → G1。
 // 拆分理由（用户裁定）：先根据资料做分析、再由分析结果做审计程序；三件套的同版性由 programs.json
 // 单一事实源 + 对齐闸保证，不再靠"一个会话写全部"。
 // 同版验收口径不变：方案+附表+programs.json 同版提交 G1；programs.json 返工期冻结（keepPrograms）。

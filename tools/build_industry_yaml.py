@@ -5,7 +5,7 @@
 跨 company/业态 的条目只作"异构参考"旁证，不进基准段（横向比对闸）。
 
 用法：
-  python tools/build_industry_yaml.py --company 示例集团 --业态 购物中心 \
+  python tools/build_industry_yaml.py --company 集团 --业态 购物中心 \
       --yaml industry/商业物业.yaml            # 生成并回写基准段
   加 --dry-run 只打印生成结果，不写文件（校验/试跑用）。
   [--vault 经验库根目录] 缺省 <经验库目录 AUDIT_EXPERIENCE_VAULT>

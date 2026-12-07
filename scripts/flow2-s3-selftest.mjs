@@ -237,7 +237,7 @@ const FOUR_STATE_CHECKS = [
   ok("exec prompt 绑定责任角色与程序 id", calls.dispatch.find((d) => d.requestId.startsWith("flow2-s3:exec:P002:"))?.agent === "contract-analyst");
 }
 
-// ══════════ 夹具 D：崩溃后规格漂移 → supersede 恢复（试点项目实跑反例）══════════
+// ══════════ 夹具 D：崩溃后规格漂移 → supersede 恢复（历史项目实跑反例）══════════
 {
   console.log("夹具 D：同号异参恢复语义（spec drift supersede）");
   const root = mkProject("D");

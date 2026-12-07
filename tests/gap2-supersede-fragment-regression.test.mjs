@@ -1,4 +1,4 @@
-// gap② 回归：supersede 不回写片段（试点项目全量实案 ISS-2：P23-U1-C2 confirmed→insufficient，
+// gap② 回归：supersede 不回写片段（历史项目全量实案 ISS-2：P23-U1-C2 confirmed→insufficient，
 // frag-ISS-2.json 陈旧仍 confirmed → S4 据陈旧片段误报证实）。
 // 钉死：①S3 supersede 改判回写旧 frag 标 superseded（保留原冻结 facts/conclusion，幂等、缺件不补造）；
 //       ②S4 输入按有效账筛（readChecks supersede 优先）＋片段 superseded 标记双保险排除陈旧片段，有效/未知不误杀；

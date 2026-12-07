@@ -114,8 +114,8 @@ test("折算语汇识别：收 DH-07 词族，不收「月数」这类宽词（�
 test("来源分类：合同／招标文件／制度＝权威；台账＝单方记录；「供应商服务协议台账」两者皆中→拒", () => {
   assert.deepEqual(classifyBenchmarkSource("招标文件第五章 4.2（3）"), { authoritative: true, selfRecord: false, empty: false });
   assert.deepEqual(classifyBenchmarkSource("《外包服务管理办法》第 12 条"), { authoritative: true, selfRecord: false, empty: false });
-  assert.equal(classifyBenchmarkSource("2023 年试点项目服务时间台账").authoritative, false);
-  assert.equal(classifyBenchmarkSource("2023 年试点项目服务时间台账").selfRecord, true);
+  assert.equal(classifyBenchmarkSource("2023 年历史项目服务时间台账").authoritative, false);
+  assert.equal(classifyBenchmarkSource("2023 年历史项目服务时间台账").selfRecord, true);
   const mixed = classifyBenchmarkSource("供应商服务协议台账");
   assert.equal(mixed.authoritative, true);
   assert.equal(mixed.selfRecord, true, "拼上权威词的台账仍是台账，两条件都要判");
@@ -148,7 +148,7 @@ test("基准闸：confirmed 差异论断缺 benchmark → REFUSE（公式重算�
 test("基准闸：以台账为基准来源 → REFUSE（M-01 病根形态）", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", {
     ...baseCheck,
-    benchmark: { ...GOOD_BENCH, source: "2023 年试点项目服务时间台账", denominator: "台账自载应出勤天数" },
+    benchmark: { ...GOOD_BENCH, source: "2023 年历史项目服务时间台账", denominator: "台账自载应出勤天数" },
   });
   assert.equal(r.ok, false);
   assert.match(r.reason, /基准来源非权威/);
@@ -284,7 +284,7 @@ test("verifier：REFUSE 在 verdict 阶梯最高位（基准错时重算再准�
 });
 
 test("verifier：台账基准 → REFUSE 并给理由；招标条款基准 → 通过", () => {
-  const bad = reviewBenchmarkBasis({ basis: "服务天数 ÷ 应出勤天数", source: "2023 年试点项目服务时间台账", ref: "", quote: "" });
+  const bad = reviewBenchmarkBasis({ basis: "服务天数 ÷ 应出勤天数", source: "2023 年历史项目服务时间台账", ref: "", quote: "" });
   assert.equal(bad.verdict, "REFUSE");
   assert.ok(bad.reasons.length >= 3, JSON.stringify(bad.reasons));
   assert.ok(bad.reasons.some((r) => /非权威来源/.test(r)));

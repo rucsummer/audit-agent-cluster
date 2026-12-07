@@ -195,7 +195,7 @@ test("findingsHeader：项目名缺省回落根名、期间取片段登记", () 
 // ── 通用性：模块源码零项目词 ──
 test("通用性：findings-merge 源码零项目专属词（换项目照跑）", () => {
   const src = readFileSync(join(HERE, "..", "src", "findings-merge.mjs"), "utf-8");
-  for (const w of ["试点项目", "示例集团", "示例集团", "试点项目", "购物物业", "保证金"]) {
+  for (const w of ["历史项目", "集团", "集团", "历史项目", "购物物业", "保证金"]) {
     assert.ok(!src.includes(w), `源码含项目词 ${w}`);
   }
 });

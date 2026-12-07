@@ -12,7 +12,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { providerConnection } from "./models.mjs";
 import { spawnPyCapture } from "./py-spawn.mjs";
 
-// 一号 L2 同款内网轻量模型（pipeline/config.py DEFAULT_L2_示例集团_MODEL，实测 26.9 tok/s、L2 样例零错误）
+// 一号 L2 同款内网轻量模型（pipeline/config.py DEFAULT_L2_PRIVATE_MODEL，实测 26.9 tok/s、L2 样例零错误）
 export const LIGHT_SUMMARY_MODEL = "qwen2.5-32b-instruct";
 
 // 语料白名单：extracted/ 的解析文本＋资料/ 的原件文本与表格。pdf/docx 原件不入索引——

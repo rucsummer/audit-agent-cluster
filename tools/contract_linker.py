@@ -15,8 +15,8 @@
 流程：
   1. 规范化：全半角统一（NFKC）、繁简统一（内置字表，装了 opencc 则优先）、
      去文件名键前缀（物业公司-<键>- / <业务码>-）、去部门标签与日期段、
-     去样板词（示例商场/年份/服务项目/审批单/审批流程/用印流程/扫描件/最终版…）
-  2. 向量化：优先示例集团平台 Qwen3-Embedding（OpenAI 兼容 /v1/embeddings，
+     去样板词（某商场/年份/服务项目/审批单/审批流程/用印流程/扫描件/最终版…）
+  2. 向量化：优先集团平台 Qwen3-Embedding（OpenAI 兼容 /v1/embeddings，
      key 从 pi models.json 取），按候选序降级（bge-m3 → 本地 hash/字符 n-gram，
      本地降级在「向量质量」列标注，阈值口径不变）
   3. 分档+裁决：cos≥--auto-threshold(0.90) 自动连；0.70–0.90 调 qwen-max
@@ -54,7 +54,7 @@ except Exception:
 DEFAULT_MODELS_JSON = os.environ.get("AUDIT_MODELS_CONFIG", str(Path(__file__).resolve().parent.parent / "config" / "models.json"))
 DEFAULT_PROVIDER = os.environ.get("AUDIT_PROVIDER", "default")
 DEFAULT_BASE = os.environ.get("AUDIT_BASE_URL", "")
-# 候选嵌入模型（按序探测，首个可用者胜出；Qwen3-Embedding 为规格首选，bge-m3 为示例集团平台实测可用项）
+# 候选嵌入模型（按序探测，首个可用者胜出；Qwen3-Embedding 为规格首选，bge-m3 为集团平台实测可用项）
 EMBED_MODEL_CANDIDATES = ["Qwen3-Embedding", "bge-m3"]
 JUDGE_SYSTEM = (
     "你是合同档案对齐专家。判断「台账记录」与「语料文件」是否指向同一份合同。"
@@ -108,11 +108,11 @@ def trad2simp(s: str) -> str:
 
 # ---------------------------------------------------------------- 规范化
 # 地点别名（前缀/中缀剔除）
-PLACE_ALIASES = ["示例商场", "示例集团集团", "示例集团", "示例集团", "北京试点项目", "试点项目"]
+PLACE_ALIASES = ["某商场", "集团集团", "集团", "集团", "北京历史项目", "历史项目"]
 # 部门标签：形如 「-客户服务部」「_安全管理部 2023.07.01-2024.06.30」「物业客户服务部-」「物业客服部-」
 _DEPT_PATTERNS = [
     re.compile(r"[-_—]?(物业)?(客户服务部|客服部|客户部|服务部|工程维修部|维修部|品质管理部|品质部|安全管理部|安全部|人力资源部|人事部|行政部|综合部|财务部|物业部)(?![\u4e00-\u9fff])?\s*(\d{4}[.年/-]\s*\d{1,2}[.月/-]\s*\d{0,2}日?\s*[-—~至到]+\s*\d{4}[.年/-]\s*\d{1,2}[.月/-]\s*\d{0,2}日?)?"),
-    re.compile(r"示例商场[-_](物业)?(客户服务部|客服部|工程维修部|品质管理部|安全管理部|人力资源部)[-_]"),
+    re.compile(r"某商场[-_](物业)?(客户服务部|客服部|工程维修部|品质管理部|安全管理部|人力资源部)[-_]"),
 ]
 # 样板词（出现即剔除）
 BOILERPLATE = [
@@ -281,7 +281,7 @@ def scan_corpus(path: str) -> list[dict]:
 
 # ---------------------------------------------------------------- 向量化
 class ApiEmbedder:
-    """示例集团平台 OpenAI 兼容 /v1/embeddings，按候选序探测模型。"""
+    """集团平台 OpenAI 兼容 /v1/embeddings，按候选序探测模型。"""
 
     def __init__(self, base: str, api_key: str, candidates: list[str], timeout: int = 60):
         self.base = base.rstrip("/")

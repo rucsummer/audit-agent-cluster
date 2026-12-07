@@ -123,7 +123,7 @@ def cmd_check(db, args):
             hit = db.execute(f"SELECT count(*) FROM {q(t)} WHERE abs(TRY_CAST({q(c)} AS DOUBLE) - {tot or 0}) < 0.01").fetchone()[0]
             if hit: findings.append({"check": "合计自洽", "column": c, "detail": f"有 {hit} 行≈全表该列总和（{tot}），疑总计行混入明细"})
 
-    # 2 列间恒等式发现（阈值 0.5：试点项目实案 87% 命中也要能发现并报违反行）
+    # 2 列间恒等式发现（阈值 0.5：历史项目实案 87% 命中也要能发现并报违反行）
     import itertools
     for a, b in itertools.permutations(nums, 2):
         for c in nums:

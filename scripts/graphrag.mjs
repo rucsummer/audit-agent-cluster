@@ -86,7 +86,7 @@ if (cmd === "build") {
   // 通用性自检：src/graphrag 剥注释后代码行零硬编码路径/零项目词（bench-concurrency --check 同构）
   const dir = join(import.meta.dirname, "..", "src", "graphrag");
   // 项目词黑名单＝业务主体/项目名（providerConnection 是集群 models.mjs 基础设施 API 名，非项目数据词，不入黑名单；端点/baseUrl 全在 models.json 外部配置）
-  const PROJECT_WORDS = [/试点项目/, /示例集团/, /示例集团/, /<历史代号>/, /ZLDSX/, /p1_xy/];
+  const PROJECT_WORDS = [/历史项目/, /集团/, /集团/, /<历史代号>/, /ZLDSX/, /p1_xy/];
   const PATH_PATTERNS = [/[A-Za-z]:[\\/]/, /C:\\Users/, /\/Users\//, /workspace[\\/]/];
   let hits = 0;
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) {

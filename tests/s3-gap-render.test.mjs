@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { writeHumanFiles } from "../scripts/flow2-s3.mjs";
 import { whenXlsxIdle } from "../src/deliverables.mjs";
 
-// 回归：人读核查/疑点清单 md 版结构化 gap 必须渲染成人读字段，禁 [object Object]（试点项目实案 144 处）。
+// 回归：人读核查/疑点清单 md 版结构化 gap 必须渲染成人读字段，禁 [object Object]（历史项目实案 144 处）。
 const sample = [
   { checkId: "P01-U1-C1", programId: "P01", conclusion: "insufficient", subject: "合同正本", process: "核卷内有无", logic: "未到位", basis: "主清单M-006",
     gap: { 资料名: "信息技术服务外包合同正本", 类型: "合同协议", 期间: "2023-06~2024-09", 缺什么: "缺签署件正本及附件一结算单格式", 找谁要: "被审计单位" }, at: "2026-11-23T00:00:00Z", agent: "business-analyst" },

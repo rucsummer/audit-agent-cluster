@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""审计方案 md → docx（试点项目样张版式；纯结构映射，不改事实）
+"""审计方案 md → docx（历史项目样张版式；纯结构映射，不改事实）
 
 用法：python scripts/render-plan-docx.py <src.md> <out.docx> [template.docx]
-- 版式取自示例商场报告样张（标题/页面设置克隆自集团模板）；样张缺失时退化为 python-docx 默认版式，不失败。
+- 版式取自某商场报告样张（标题/页面设置克隆自集团模板）；样张缺失时退化为 python-docx 默认版式，不失败。
 - 结构映射：# → 文件大标题（居中），## → 一级标题（一、二、…），### → 二级标题，
   pipe 表 → docx 表格（全边框），- 列表 → 项目符号段，**粗体** → run 级加粗。
 """
@@ -29,7 +29,7 @@ def main():
     except Exception:
         doc = Document()  # 样张缺失退化：版式降级不停线（渲染产物仍在）
 
-    # 试点项目样张缺 Word 内置列表样式（p6 实踩 KeyError: no style with name 'List Number'）——
+    # 历史项目样张缺 Word 内置列表样式（p6 实踩 KeyError: no style with name 'List Number'）——
     # 样式缺失时降级为正文段落并把序号/圆点符号内嵌进文本，结构不丢、渲染不停线
     _style_names = {s.name for s in doc.styles}
     def list_para(marker, text, num_prefix=""):

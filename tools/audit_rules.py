@@ -499,7 +499,7 @@ def main():
 
     wb = Workbook()
     ws0 = wb.active; ws0.title = "总览"
-    ws0.cell(1, 1, "线索层规则包（试点项目 P0）：重复付款 / 红冲重建 / Benford 首数 / 账户未活动时长").font = F_TITLE
+    ws0.cell(1, 1, "线索层规则包（历史项目 P0）：重复付款 / 红冲重建 / Benford 首数 / 账户未活动时长").font = F_TITLE
     ws0.cell(2, 1, "数据源：journal_2023.parquet + journal_2024.parquet；账户未活动时长观察截止日 2024-12-31。措辞纪律：Benford 命中只表述为'值得抽查的线索'，不作舞弊定性。").font = F_NOTE
 
     # ---- R1

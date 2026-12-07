@@ -31,7 +31,7 @@
         "outputs": { "l1_text": "文本层", "l2_struct": "结构化", "_pages": "渲染 PNG（默认跑完删除）" }
       },
       "divergence": "断点指纹=sha1(路径+size+mtime)，依赖 mtime——不满足本仓『内容hash+解析版本』口径（方案 §12）。本仓 src/project-intake-profile.mjs checkpointKey 自建该口径；外部仓只读不改，差异登记 C08 open-items。",
-      "cloudNote": "scan/image 默认走 mineru（示例集团 hub）/private VL 外部服务——未经用户授权不得对扫描件/图片跑默认引擎；离线验证用 --parse-engine none 或只处理 digital/office（本仓 C08 验证即按此执行）。"
+      "cloudNote": "scan/image 默认走 mineru（外部 hub）/private VL 外部服务——未经用户授权不得对扫描件/图片跑默认引擎；离线验证用 --parse-engine none 或只处理 digital/office（本仓 C08 验证即按此执行）。"
     }
   }
 }

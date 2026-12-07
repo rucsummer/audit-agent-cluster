@@ -331,7 +331,7 @@ test("通用性：机制模块与重提派发词零项目词（定位/锚点由�
   const moduleSrc = readFileSync(new URL("../src/extraction-rework.mjs", import.meta.url), "utf-8");
   const { root } = mkFixture();
   const spec = xr.buildRereadSpec(root, { sourceFile: SRC, items: [defectItem()], parseVersion: "0", round: 1, jobId: "flow2-s3:reread:x:y" });
-  const banned = ["试点项目", "示例集团", "示例集团", "MinerU", "季真", "po单", "PO单"];
+  const banned = ["历史项目", "集团", "集团", "MinerU", "季真", "po单", "PO单"];
   for (const w of banned) {
     assert.ok(!moduleSrc.includes(w), `模块含项目词：${w}`);
   }

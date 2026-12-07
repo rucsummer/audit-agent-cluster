@@ -184,7 +184,7 @@ test("通用性：writer-brief 模块/写手契约零项目特化词（机制通
   const files = [join(REPO, "src", "writer-brief.mjs"), join(REPO, "agents", "unit-writer.md"), join(REPO, "agents", "section-writer.md")];
   for (const f of files) {
     const text = readFileSync(f, "utf-8");
-    assert.ok(!/试点项目|IT外包|保证金|示例集团|示例集团|试点项目|DH-\d|WY-\d|JZ-\d/.test(text), `${f} 零项目特化词/硬编码规则号`);
+    assert.ok(!/历史项目|IT外包|保证金|集团|集团|历史项目|DH-\d|WY-\d|JZ-\d/.test(text), `${f} 零项目特化词/硬编码规则号`);
   }
 });
 
@@ -271,6 +271,6 @@ test("折算分母事实：通用提取（值＋条款原文＋出处）；折�
     assert.deepEqual(briefConversionMisses(emptyBrief, true), [], "缺口声明也算给全");
     // 通用性：提取机制零项目词
     const src = readFileSync(join(REPO, "src", "writer-brief.mjs"), "utf-8");
-    assert.ok(!/试点项目|IT外包|示例集团|示例集团|22天|4\.2\(3\)/.test(src), "提取机制零项目词/非硬编码值");
+    assert.ok(!/历史项目|IT外包|集团|集团|22天|4\.2\(3\)/.test(src), "提取机制零项目词/非硬编码值");
   } finally { rmSync(root0, { recursive: true, force: true }); }
 });

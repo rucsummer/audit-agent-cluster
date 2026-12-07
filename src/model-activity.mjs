@@ -1,7 +1,7 @@
 // gap④ 根治（2026-12-04 用户裁定，集群级判活信号增强，不动 vendor）：
 // 看门狗旧判活只认 pi.live(LiveDoc) 指纹变化。vendor pi-durable streamResponse 只在 content.length>0
 // 提交 partial——长思考期若 content 为空（或网关缓冲/partial 提交失败），pi.live 停更→叶会话被空闲闸误掐
-// （试点项目 rework DR-09ED43DC/DR-42AF7871 实案）。本模块在 host 侧（models 装配层）包装模型流，
+// （历史项目 rework DR-09ED43DC/DR-42AF7871 实案）。本模块在 host 侧（models 装配层）包装模型流，
 // 把"模型仍在流式活动"记成判活信号，供 host 看门狗消费。全部机制层、零业务语义，与 guardrails 同口径。
 //
 // 业界对齐（父补充）：OpenClaw PR#145850 reasoning_tokens as progress / providerkit two-clocks /

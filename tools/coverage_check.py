@@ -148,7 +148,7 @@ def load_executed(path):
         if not pid:
             raise ValueError(f"{path.name} 第{number}行/项缺少程序 id")
         # 显式换代登记的旧行（supersededBy 指向继任 id@date）是历史留痕而非静默覆盖，
-        # 剔除出唯一性校验与覆盖统计；无 supersededBy 的重复 id 仍拒绝（2026-11-10 试点项目 p5 实案引入）
+        # 剔除出唯一性校验与覆盖统计；无 supersededBy 的重复 id 仍拒绝（2026-11-10 历史项目 p5 实案引入）
         if not isinstance(row, str) and str(record.get("supersededBy") or "").strip():
             superseded += 1
             continue

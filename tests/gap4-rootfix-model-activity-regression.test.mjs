@@ -1,6 +1,6 @@
 // gap④ 根治回归（2026-12-04 用户裁定，集群级判活信号增强，不动 vendor）：
 // 钉死看门狗判活＝pi.live 更新 OR 模型流式活动（两时钟）。旧判活只认 pi.live 指纹——长思考期 content 空
-// （vendor streamResponse content.length===0 不提交 partial）→pi.live 停更→叶会话误掐（试点项目 DR-09ED43DC/DR-42AF7871）。
+// （vendor streamResponse content.length===0 不提交 partial）→pi.live 停更→叶会话误掐（历史项目 DR-09ED43DC/DR-42AF7871）。
 // 本套件用「可控流式 provider」精确复现各形态（事件 partial.content=[] → vendor 跳过 → pi.live 真停更，但模型事件在流）：
 //   ① 长思考不误掐（content 空＋pi.live 停更，但 thinking 事件在流）；
 //   ② 真死仍掐（无字节无事件超 socket floor）——闸不减；

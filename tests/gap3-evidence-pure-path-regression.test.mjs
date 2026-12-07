@@ -1,4 +1,4 @@
-// gap③ 回归：证据格式缺陷复发（试点项目全量实案 P17-U3-C2 confirmed / P29-U2-C3 finding：
+// gap③ 回归：证据格式缺陷复发（历史项目全量实案 P17-U3-C2 confirmed / P29-U2-C3 finding：
 // evidence 把定位/说明词空格拼 .pdf/.json 路径后 → freezeEvidence 整串当路径 PATH_NOT_FOUND fail-closed 停线）。
 // 钉死：①evidenceFileViolation 纯路径判据（空格/全角描述括号/字符串元素/缺 file 拒，纯路径放行）；
 //       ②validateCheck confirmed＋finding 同卡，违则拒（走定向更正重派，不流到冻结闸停线）；
@@ -26,27 +26,27 @@ const PACK_MIN = {
 
 // ── 单元：evidenceFileViolation 纯路径判据 ──
 test("evidenceFileViolation：纯路径放行；拼空格/全角描述括号/字符串元素/缺 file 拒", () => {
-  assert.equal(evidenceFileViolation("P/C", [{ file: "资料/结算单/23年_试点项目6月.pdf", loc: "第4页签署栏", note: "签署栏核对" }]), null);
+  assert.equal(evidenceFileViolation("P/C", [{ file: "资料/结算单/23年_历史项目6月.pdf", loc: "第4页签署栏", note: "签署栏核对" }]), null);
   assert.equal(evidenceFileViolation("P/C", [{ file: "analysis/P29/run_15db9cff99.json" }]), null);
   assert.equal(evidenceFileViolation("P/C", []), null);
   // 实案 P17-U3-C2：空格拼定位词
-  assert.match(evidenceFileViolation("P17/U3-C2", [{ file: "资料/结算单/23年_试点项目6月.pdf 第4页签署栏" }]), /纯路径禁拼描述/);
+  assert.match(evidenceFileViolation("P17/U3-C2", [{ file: "资料/结算单/23年_历史项目6月.pdf 第4页签署栏" }]), /纯路径禁拼描述/);
   // 实案 P29-U2-C3：全角括号拼说明
   assert.match(evidenceFileViolation("P29/U2-C3", [{ file: "run_15db9cff99.json（全150行三计法拟合）" }]), /纯路径禁拼描述/);
   assert.match(evidenceFileViolation("P29/U2-C3", [{ file: "台账xlsx 2023年12月工作表（结算）" }]), /纯路径禁拼描述/);
   assert.match(evidenceFileViolation("P/C", [{ file: "png（条款二4.2原文影像）" }]), /纯路径禁拼描述/);
   // 字符串元素 / 缺 file
-  assert.match(evidenceFileViolation("P/C", ["资料/结算单/23年_试点项目6月.pdf"]), /对象数组/);
+  assert.match(evidenceFileViolation("P/C", ["资料/结算单/23年_历史项目6月.pdf"]), /对象数组/);
   assert.match(evidenceFileViolation("P/C", [{ loc: "第4页" }]), /缺 file/);
 });
 
 // ── 单元：validateCheck confirmed＋finding 同卡 ──
 test("validateCheck：confirmed 拼描述 evidence 拒（实案 P17-U3-C2），干净放行", () => {
   const base = { checkId: "P17-U3-C2", subject: "结算签署栏核对", conclusion: "confirmed", process: "p", logic: "l", basis: "b", facts: "白描事实 f", ...PACK_MIN };
-  const bad = validateCheck("P17", { ...base, evidence: [{ file: "资料/结算单/23年_试点项目6月.pdf 第4页签署栏" }] });
+  const bad = validateCheck("P17", { ...base, evidence: [{ file: "资料/结算单/23年_历史项目6月.pdf 第4页签署栏" }] });
   assert.equal(bad.ok, false);
   assert.match(bad.reason, /纯路径禁拼描述/);
-  const good = validateCheck("P17", { ...base, evidence: [{ file: "资料/结算单/23年_试点项目6月.pdf", loc: "第4页签署栏" }] });
+  const good = validateCheck("P17", { ...base, evidence: [{ file: "资料/结算单/23年_历史项目6月.pdf", loc: "第4页签署栏" }] });
   assert.equal(good.ok, true, good.reason);
 });
 
@@ -62,9 +62,9 @@ test("validateCheck：finding 拼描述 evidence 拒（实案 P29-U2-C3），干
 });
 
 test("normalizeCheck 字符串拼描述元素→{file} 后仍被纯路径闸拒（不借归一化绕过）", () => {
-  const c = { checkId: "P17-U3-C2", subject: "s", conclusion: "confirmed", process: "p", logic: "l", basis: "b", facts: "白描 f", evidence: ["资料/结算单/23年_试点项目6月.pdf 第4页签署栏"], ...PACK_MIN };
+  const c = { checkId: "P17-U3-C2", subject: "s", conclusion: "confirmed", process: "p", logic: "l", basis: "b", facts: "白描 f", evidence: ["资料/结算单/23年_历史项目6月.pdf 第4页签署栏"], ...PACK_MIN };
   normalizeCheck(c);
-  assert.equal(c.evidence[0].file, "资料/结算单/23年_试点项目6月.pdf 第4页签署栏");
+  assert.equal(c.evidence[0].file, "资料/结算单/23年_历史项目6月.pdf 第4页签署栏");
   const v = validateCheck("P17", c);
   assert.equal(v.ok, false);
   assert.match(v.reason, /纯路径禁拼描述/);

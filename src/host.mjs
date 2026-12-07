@@ -792,7 +792,7 @@ async function dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idle
   if (run._guardrails && RECEIPT_ASK_RE.test(String(prompt))) run._guardrails.requireReceipt(conv.id);
   // gap④：空闲阈值优先取派发显式值，其次 agent 契约 idleTimeoutMs（长思考岗 generous），最后缺省 IDLE_TIMEOUT_MS。
   // 长思考期 content 为空 pi.live 不更新（vendor streamResponse 只在 content.length>0 提交 partial），叶会话无子树探活兜底，
-  // 缺省 15min 会误掐底稿写手/复核（试点项目 rework DR-09ED43DC/DR-42AF7871 实案）——契约声明 generous 阈值防误掐。
+  // 缺省 15min 会误掐底稿写手/复核（历史项目 rework DR-09ED43DC/DR-42AF7871 实案）——契约声明 generous 阈值防误掐。
   const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? spec?.timeoutMs, idleTimeoutMs ?? spec?.idleTimeoutMs);
   try {
     await updateDeadline(run, identity, { evaluate: false }); // 提交之前落盘，submit 后崩溃也不能重新赠预算。
@@ -1189,7 +1189,7 @@ async function awaitSubmission(run, conv, submission, identity) {
 }
 
 /** 同会话续跑（P0 止血②）：往既有会话发续跑输入（新 requestId），保住上下文与中间产物——
- *  runner 对瞬时故障原地重试用，不再 -rN 新开会话从零做（试点项目 P09 白丢 1h44m、P10 白丢 45m 的修法）。
+ *  runner 对瞬时故障原地重试用，不再 -rN 新开会话从零做（历史项目 P09 白丢 1h44m、P10 白丢 45m 的修法）。
  *  调度权/readOnly 断言与 dispatch 同口径；abort 后部分内容留在 transcript，续跑提示词让 agent 从断点继续。 */
 export async function dispatchContinue(run, conversationId, agentName, prompt, { requestId, timeoutMs, idleTimeoutMs } = {}) {
   if (run.control) {

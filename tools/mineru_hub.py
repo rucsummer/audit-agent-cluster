@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MinerU 示例集团 AI Hub 新契约封装（multipart 版）。
+"""MinerU 集团 AI Hub 新契约封装（multipart 版）。
 
 接口：POST <模型平台端点>/other_api/mineru/file_parse
 - multipart 表单：files=(filename, bytes, mime) + language=zh

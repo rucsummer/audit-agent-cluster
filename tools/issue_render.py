@@ -82,7 +82,7 @@ def _evidence_doc_name(path):
     """人读件证据定位用中文名（人读件写作规范 §3.1：仓库路径不进人读件）。
 
     去掉目录里的机器段与全部文件扩展名，保留最近两级中文业务段，
-    例如 extracted/结算单/分页/l1_text/23年_试点项目6月/p0002.pdf.md → 结算单／23年_试点项目6月／p0002。
+    例如 extracted/结算单/分页/l1_text/23年_历史项目6月/p0002.pdf.md → 结算单／23年_历史项目6月／p0002。
     完整路径只保留在机读版（问题核查表.xlsx 来源列、问题记录.json）。
     """
     posix = PurePosixPath(str(path).replace(chr(92), "/"))

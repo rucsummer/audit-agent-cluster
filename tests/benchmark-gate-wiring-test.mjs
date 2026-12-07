@@ -49,7 +49,7 @@ test("S3 接线：以台账为基准来源 → REFUSE（M-01 病根形态：拿�
   const r = validateCheck("P09", {
     ...CHECK,
     basis: "台账逐月表自载应出勤天数",
-    benchmark: { ...GOOD, source: "2023 年试点项目服务时间台账", ref: "逐月表", quote: "台账各月应出勤天数 18~23 天", denominator: "台账自载应出勤天数" },
+    benchmark: { ...GOOD, source: "2023 年历史项目服务时间台账", ref: "逐月表", quote: "台账各月应出勤天数 18~23 天", denominator: "台账自载应出勤天数" },
   });
   assert.equal(r.ok, false);
   assert.match(r.reason, /基准闸 REFUSE/);

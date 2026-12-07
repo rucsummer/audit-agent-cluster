@@ -2,7 +2,7 @@
 // 为什么：四类件（流程卡/身份映射/宽表/差距登记）一个入口；判断产物物化按问题编址，拼一次处处复用。
 // 边界：解析件/源库只读；产物全落 --out 根（analysis/materialize/＋analysis/审计引擎/ae.duckdb）；
 // 引擎库只由本 CLI（runner）经 ae.py ingest 写入（单写者）；agent 消费走 ae_query（L2 切片）＋card/trace（L1/L3）。
-// §10 默认值（待用户确认）：①试点试点项目IT外包人员×金额链 ②核心深核/辅助浅核 ③按问题编址跟项目 ④AI梳理带引用+人确认。
+// §10 默认值（待用户确认）：①试点历史项目IT外包人员×金额链 ②核心深核/辅助浅核 ③按问题编址跟项目 ④AI梳理带引用+人确认。
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { PY as PYCMD } from "../src/py-cmd.mjs";
 import { join, resolve } from "node:path";
@@ -289,7 +289,7 @@ if (cmd === "tabularize") {
 } else if (cmd === "check") {
   // 通用性自检：src/materialize 剥注释后代码行零硬编码路径/零项目词（graphrag check 同构）
   const dir = join(import.meta.dirname, "..", "src", "materialize");
-  const PROJECT_WORDS = [/试点项目/, /示例集团/, /示例集团/, /<历史代号>/, /ZLDSX/, /p1_xy/];
+  const PROJECT_WORDS = [/历史项目/, /集团/, /集团/, /<历史代号>/, /ZLDSX/, /p1_xy/];
   const PATH_PATTERNS = [/[A-Za-z]:[\\/]/, /C:\\Users/, /\/Users\//, /workspace[\\/]/];
   let hits = 0;
   for (const f of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) {

@@ -1,4 +1,4 @@
-// gap⑤ 回归：index-check 同号缺号（试点项目实案 ISS-9/ISS-21 同核查单 P15-U1-C2 双开号→闭合断裂；
+// gap⑤ 回归：index-check 同号缺号（历史项目实案 ISS-9/ISS-21 同核查单 P15-U1-C2 双开号→闭合断裂；
 // ISS-2 降资料不足被排除→流水缺号）。修（设计内，不自动改号吞并，**旧获准片段不迁移**既有安全语义）：
 // 实质改判仍发新号（旧号保留不动）＋作废保留号纯由有效账派生（deriveVoidedIssues）＋index-check 闭合/缺号豁免。
 // 注：复用原号换版（supersedeIssueFacts）会迁移旧获准片段，与 s3-evidence-binding-regression「旧获准片段不迁移」

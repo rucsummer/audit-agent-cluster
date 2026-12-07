@@ -1,4 +1,4 @@
-// 固定人读交付契约（对齐旧版合格交付包 p1_dh-v3-real/交付物_试点项目_20261123；2026-12-03 交付 redesign：07 审计报告→审计发现、06 底稿→核查底稿＋06附问题底稿）；只收阅读件，不以机读账或一份导读冒充成套底稿。
+// 固定人读交付契约（对齐旧版合格交付包 p1_dh-v3-real/交付物_历史项目_20261123；2026-12-03 交付 redesign：07 审计报告→审计发现、06 底稿→核查底稿＋06附问题底稿）；只收阅读件，不以机读账或一份导读冒充成套底稿。
 // 打包仅验证路径、类型和非空，不把一字节路径夹具当成 Office 可读性证明。
 import { existsSync, mkdirSync, readFileSync, copyFileSync, readdirSync, lstatSync } from "node:fs";
 import { join, resolve, dirname, basename, extname, sep, relative } from "node:path";

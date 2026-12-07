@@ -17,20 +17,20 @@ function withBrief(text) {
 }
 
 test("值内括号注记冒号不截断标签值（被审计单位含委托方注记）", () => {
-  const root = withBrief("- 被审计单位：示例软件股份公司（委托方：示例集团贸易公司）。\n- 审计期间：2023-06 ~ 2024-09。\n- 审计范围：七维度合规核查。\n");
+  const root = withBrief("- 被审计单位：某软件公司（委托方：集团贸易公司）。\n- 审计期间：2023-06 ~ 2024-09。\n- 审计范围：七维度合规核查。\n");
   try {
     const { facts, missing } = readMinimalFacts(root);
     assert.equal(missing.length, 0);
-    assert.match(facts.被审计单位, /^示例软件股份公司/, "收件单位必须是示例软件，不是括号注记里的示例集团贸易公司");
-    assert.ok(facts.被审计单位.includes("委托方：示例集团贸易公司"), "注记保留在事实值里（完整记载，不丢信息）");
+    assert.match(facts.被审计单位, /^某软件公司/, "收件单位必须是某软件公司，不是括号注记里的集团贸易公司");
+    assert.ok(facts.被审计单位.includes("委托方：集团贸易公司"), "注记保留在事实值里（完整记载，不丢信息）");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("标签型行（关键词在括号内、冒号在后）仍正确取值", () => {
-  const root = withBrief("- 乙方（被审计对象供应商）：示例软件\n- 审计时间：2023 年度\n- 审计内容：外包合规\n");
+  const root = withBrief("- 乙方（被审计对象供应商）：某软件公司\n- 审计时间：2023 年度\n- 审计内容：外包合规\n");
   try {
     const { facts } = readMinimalFacts(root);
-    assert.equal(facts.被审计单位, "示例软件");
+    assert.equal(facts.被审计单位, "某软件公司");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -59,9 +59,9 @@ for (const label of [
 }
 
 test("标签与值同时含括号冒号时，完整保留原值", () => {
-  const root = withBrief("- 被审计单位（类型：供应商）：示例软件（委托方：示例集团贸易公司）\n- 审计期间：2024\n- 审计范围：核查\n");
+  const root = withBrief("- 被审计单位（类型：供应商）：某软件公司（委托方：集团贸易公司）\n- 审计期间：2024\n- 审计范围：核查\n");
   try {
-    assert.equal(readMinimalFacts(root).facts.被审计单位, "示例软件（委托方：示例集团贸易公司）");
+    assert.equal(readMinimalFacts(root).facts.被审计单位, "某软件公司（委托方：集团贸易公司）");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

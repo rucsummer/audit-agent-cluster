@@ -3,7 +3,7 @@
 // （并发，business-analyst）→ 统稿拆两段（P1-a O1，2026-11-28）：programs 骨架串行（合并/去重/编号/依赖＝全局操作）
 // → 逐程序并行拆执行单元（SoT：每写手只喂本程序证据切片＋基准纪律，独立块储，runner 多储 compose 定稿 units.json）
 // → 双路并行投影（方案.md=plan-writer ∥ 附表＝T1–T12 单会话＋T13 逐程序并行＋T14/T15 机械投影，runner 拼接，P1-a O2）
-// → 渲染出厂（方案=Word·试点项目版式，附表=Excel；md 落 runDir/中间稿 作渲染源稿，不进交付目录）→ 对齐闸 → 人读机扫闸 → G1。
+// → 渲染出厂（方案=Word·历史项目版式，附表=Excel；md 落 runDir/中间稿 作渲染源稿，不进交付目录）→ 对齐闸 → 人读机扫闸 → G1。
 // 拆分理由（用户裁定）：先根据资料做分析、再由分析结果做审计程序；三件套的同版性由 programs.json
 // 单一事实源 + 对齐闸保证，不再靠"一个会话写全部"。
 // 同版验收口径不变：方案+附表+programs.json 同版提交 G1；programs.json 返工期冻结（keepPrograms）。

@@ -252,7 +252,7 @@ export function unitAnswerFirstMisses(units = []) {
   const misses = [];
   for (const u of units ?? []) {
     const id = u?.unitId ?? "?";
-    for (const field of ["单元任务", "单元内容", "验收口径"]) { // 单元任务也纳入：真实 units.json（试点项目 P09-U2）三个字段都写过答案
+    for (const field of ["单元任务", "单元内容", "验收口径"]) { // 单元任务也纳入：真实 units.json（历史项目 P09-U2）三个字段都写过答案
       const hits = answerFirstHits(u?.[field], field);
       if (hits.length) {
         misses.push(`${id}·${field}：验收标准里预填了结果数值（${hits.map((h) => `${h.kind}「${h.match.trim()}」`).join("、")}）——`

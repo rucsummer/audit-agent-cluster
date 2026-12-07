@@ -1,4 +1,4 @@
-// gap① 回归：resume 哈希漂移孤儿双派（试点项目全量 S3 P10-U1/P15-U4 实案 + S4 rework 同族）。
+// gap① 回归：resume 哈希漂移孤儿双派（历史项目全量 S3 P10-U1/P15-U4 实案 + S4 rework 同族）。
 // 钉死：①S3 exec jobId/inputHash 不吃 engineNote（易变引擎表清单经 liveNote 派发时注入，设计稿 §4.4 稳定标识）；
 //       ②退件更正注记仍改 jobId（C11-OI-5 语义不丢）；③orphanFamilyOf 逻辑族前缀（尾冒号定界不误匹配）；
 //       ④S4 reworkJobKey 不吃 verify attemptId（rounds+objectVersion+input 稳定键）；

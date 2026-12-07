@@ -14,11 +14,11 @@ test("canonicalMaterialKey：路径/扩展名/括号注记/数量后缀/限定�
   assert.equal(k("资料/结算单"), k("采购结算单6份（含采购订单）"), "路径名≡语义名（结算单）");
   assert.equal(k("采购结算单（含PO单）6份"), k("采购结算单6份（含采购订单）"), "括号注记+PO单同义");
   assert.equal(k("资料/劳动合同"), k("派驻人员劳动合同23份"), "路径≡语义（劳动合同）");
-  assert.notEqual(k("资料/投标文件"), k("投标文件（示例集团贸易公司2023年度IT服务外包项目）"), "主体与年度不是可删除的注记");
-  assert.notEqual(k("投标文件（示例集团贸易公司2023年度IT服务外包项目）"), k("投标文件（示例集团贸易公司2024年度IT服务外包项目）"), "不同年度项目不得合并");
+  assert.notEqual(k("资料/投标文件"), k("投标文件（集团贸易公司2023年度IT服务外包项目）"), "主体与年度不是可删除的注记");
+  assert.notEqual(k("投标文件（集团贸易公司2023年度IT服务外包项目）"), k("投标文件（集团贸易公司2024年度IT服务外包项目）"), "不同年度项目不得合并");
   assert.notEqual(k("投标文件（甲公司2023年度IT服务外包项目）"), k("投标文件（乙公司2023年度IT服务外包项目）"), "不同主体项目不得合并");
-  assert.equal(k("22年_某参照_历史参照.xlsx"), "22年某参照历史参照", "扩展名+标点剥离但保留年度");
-  assert.notEqual(k("22年_某参照_历史参照.xlsx"), k("23年_某参照_历史参照.xlsx"), "不同年度不得合并");
+  assert.equal(k("22年_参照件_历史参照.xlsx"), "22年参照件历史参照", "扩展名+标点剥离但保留年度");
+  assert.notEqual(k("22年_参照件_历史参照.xlsx"), k("23年_参照件_历史参照.xlsx"), "不同年度不得合并");
   assert.equal(k("派驻人员社会保险个人参保证明"), k("派驻人员社保个人参保证明"), "社会保险与社保按既有同义词映射");
 });
 
@@ -119,7 +119,7 @@ test("demand 防复活：重登已退役名不新建（剔除尊重；mergeInto 
     reg.init(root);
     const a = reg.demand(root, { name: "采购结算单6份", status: "已到位" });
     const b = reg.demand(root, { name: "派驻人员社会保险个人参保证明", status: "已到位" });
-    // 剔除 a（无 mergeInto，模拟某参照剔除）；合并 b→a 之外另设：b mergeInto a
+    // 剔除 a（无 mergeInto，模拟参照件剔除）；合并 b→a 之外另设：b mergeInto a
     reg.retire(root, a.item.itemId, { reason: "用户剔除" });
     const b2 = reg.demand(root, { name: "派驻人员社保证明", status: "已到位" }); // 另一条活资料（合并目标）
     reg.retire(root, b.item.itemId, { reason: "语义合并", mergeInto: b2.item.itemId });

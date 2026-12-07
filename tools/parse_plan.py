@@ -302,7 +302,7 @@ def extract_scope(paras, chapters):
                     continue
                 cand = re.split(r"[、，,]\s*", p["text"])
                 cand = [c.strip().rstrip("。") for c in cand
-                        if re.search(r"示例集团|广场|产业园|大厦|悦街|中心", c)
+                        if re.search(r"集团|广场|产业园|大厦|悦街|中心", c)
                         and not re.match(r"^（[一二三四五六七八九十]", c.strip())
                         and not ("（" in c and "）" not in c)
                         and len(c.strip()) <= 20]

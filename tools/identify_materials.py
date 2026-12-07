@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """identify_materials.py — 开卷识别：先看内容定资料类型（用户 2026-09-23 指示）
 
-背景指示：资料类型不能只靠文件名/目录判断（试点项目反例：`电费/2023结算总表明细.xlsx`
+背景指示：资料类型不能只靠文件名/目录判断（历史项目反例：`电费/2023结算总表明细.xlsx`
 按目录会被当成电费资料，开卷看内容是 ERP 商户结算全量明细，费用代码列覆盖所有
 费用类型）。本工序在提取+前置去重之后、分析开工之前，对每个 l1_text 文件采样
 开头 ~600 字 + 结构信号（表格管道符/表头关键词/数字密度），调平台模型判类型。
@@ -27,7 +27,7 @@ JSONL 记录字段：
    建议用途(程序A—L|备查), 置信度, 结构信号, 模型, 状态(成功|空白|失败), 错误}
 
 CLI:
-  python tools/identify_materials.py                 # 试点项目默认全量（断点续跑）
+  python tools/identify_materials.py                 # 历史项目默认全量（断点续跑）
   python tools/identify_materials.py --dirs A/l1_text B/l1_text -o <out>
       [--workers 6] [--retry-failed] [--thinking]
       [--models-json config/models.json]

@@ -3,7 +3,7 @@
 // （并发，business-analyst）→ 统稿拆两段（P1-a O1，2026-11-28）：programs 骨架串行（合并/去重/编号/依赖＝全局操作）
 // → 逐程序并行拆执行单元（SoT：每写手只喂本程序证据切片＋基准纪律，独立块储，runner 多储 compose 定稿 units.json）
 // → 双路并行投影（方案.md=plan-writer ∥ 附表＝T1–T12 单会话＋T13 逐程序并行＋T14/T15 机械投影，runner 拼接，P1-a O2）
-// → 渲染出厂（方案=Word·试点项目版式，附表=Excel；md 落 runDir/中间稿 作渲染源稿，不进交付目录）→ 对齐闸 → 人读机扫闸 → G1。
+// → 渲染出厂（方案=Word·历史项目版式，附表=Excel；md 落 runDir/中间稿 作渲染源稿，不进交付目录）→ 对齐闸 → 人读机扫闸 → G1。
 // 拆分理由（用户裁定）：先根据资料做分析、再由分析结果做审计程序；三件套的同版性由 programs.json
 // 单一事实源 + 对齐闸保证，不再靠"一个会话写全部"。
 // 同版验收口径不变：方案+附表+programs.json 同版提交 G1；programs.json 返工期冻结（keepPrograms）。
@@ -951,7 +951,7 @@ async function settleHumanReadable(run, runDir, projectRoot, deps, { tag, delive
 
 export async function runFlow2S2(argv, deps = defaultDeps()) {
   const projectRoot = resolve(need(argv, "project-root")); // B6 路径守卫：入口一律绝对化，相对根双拼误报根治（问题清单第 22 条）
-  const runDir = resolve(need(argv, "run-dir")); // B6 补全：runDir 同绝对化——相对 runDir 在写手会话(cwd=projectRoot)与 runner(cwd=仓库根)两侧解析错位，致投影部件落错路径/claim 误判（试点项目重跑实证）
+  const runDir = resolve(need(argv, "run-dir")); // B6 补全：runDir 同绝对化——相对 runDir 在写手会话(cwd=projectRoot)与 runner(cwd=仓库根)两侧解析错位，致投影部件落错路径/claim 误判（历史项目重跑实证）
   const lock = acquireProjectRunLock(projectRoot, { script: "flow2-s2", runDir }); // 项目级单写者：CLI 行为不变，自取锁再调 service
   return runFlow2S2Service(argv, deps, lock);
 }

@@ -220,10 +220,10 @@ export function normalizeCheck(c) {
   return c;
 }
 /** gap③：evidence file 纯路径闸——file 须项目内纯相对路径，禁把定位/说明词拼在路径后。
- *  实案 P17-U3-C2/P29-U2-C3：「资料/结算单/23年_试点项目6月.pdf 第4页签署栏」「run_xxx.json（全150行…）」
+ *  实案 P17-U3-C2/P29-U2-C3：「资料/结算单/23年_历史项目6月.pdf 第4页签署栏」「run_xxx.json（全150行…）」
  *  → freezeEvidence 把整串当路径 authorizeFinalPath → PATH_NOT_FOUND fail-closed 整线停。本闸在机读闸阶段
  *  拒（退件走定向更正重派 ≤2 轮），不让缺陷流到冻结闸停线。机器判据：file 含_whitespace_或全角描述括号
- *  （）「」『』〔〕 → 判拼描述（试点项目全量 150 条合法证据路径无_whitespace/无全角括号，实证不误伤；契约 execPrompt
+ *  （）「」『』〔〕 → 判拼描述（历史项目全量 150 条合法证据路径无_whitespace/无全角括号，实证不误伤；契约 execPrompt
  *  本就禁「带空格的混杂描述」）。定位放 loc、说明放 note（evidence={file,loc,note}）。返回违规 reason 或 null。 */
 export function evidenceFileViolation(where, ev) {
   if (!Array.isArray(ev)) return `evidence 须为数组（${where}）`;
@@ -463,7 +463,7 @@ function execPrompt(program, analyzed, gaps = [], engineNote = null, relevanceTe
     `- confirmed 必填 facts（白描事实：事实、期间、金额性质、条款来源、实体明细）与 evidence（原始证据文件清单）`,
     `- refuted 必填 exclusion（排除依据）与 searchScope（检索范围）`,
     `- insufficient 必填 gap——**结构化对象**（禁自由文本长段）：{"资料名":"规范资料名（≥6字）","类型":"合同协议/台账记录/人员用工/…","期间":"2023-06~2024-09 等","缺什么":"缺的具体内容","找谁要":"被审计单位/采购方/…"}——资料名是给被审计单位看的规范名（不写程序号/工具名/裁定语）；需要时 policy-checker 供制度依据，引用制度名+条款`,
-    `- defects：核查过程发现的质量缺陷与审计内部工序差异 [{checkId, level:"P0"/"P1"/"P2", text}]——**审计内部工序（机读登记一致性/提取缺行/资料清单治理/OCR纠正/集群工序）的差异必须归此，不得定 confirmed/finding 业务问题**（试点项目实案 ISS-4 机读登记一致性、ISS-51 提取缺行、ISS-83 索取清单治理误登 confirmed 的根因修复）；质量缺陷与业务问题分开登记`,
+    `- defects：核查过程发现的质量缺陷与审计内部工序差异 [{checkId, level:"P0"/"P1"/"P2", text}]——**审计内部工序（机读登记一致性/提取缺行/资料清单治理/OCR纠正/集群工序）的差异必须归此，不得定 confirmed/finding 业务问题**（历史项目实案 ISS-4 机读登记一致性、ISS-51 提取缺行、ISS-83 索取清单治理误登 confirmed 的根因修复）；质量缺陷与业务问题分开登记`,
     `confirmed 另外必填（素材包=底稿直接取用的成套素材，2026-10-24 提速裁定"信息前面定好"）：`,
     `- evidence：原始证据清单，必须是对象数组 [{"file":"项目内相对路径（必须真实存在）","loc":"页/sheet/行定位（可选）","note":"注（可选）"}]——禁止只给字符串路径或带空格的混杂描述（S4 素材包闸逐条解析 file，不过即停线）`,
     `- trail：侦查轨迹时序链 [{"read":"读了什么（文件/页/sheet/行定位）","conclusion":"得出什么"}]——按"拿到疑点→读了什么→中间结论→再读什么→终结论"呈现，核查清单照此汇编；每步 read 与 conclusion 都必须非空（有一步断链 S4 即停线）`,
@@ -1269,7 +1269,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
   if (execUnits) {
     const byProg = new Map(programs.map((p) => [p.id, p]));
     // 子集程序运行（--programs 指小程序文件）：units.json 是全量唯一事实源（原件不动），
-    // 执行单元须收敛到选中程序，否则校验/执行会波及未选程序（试点项目重跑 P02+P25 实证 P01-U1 误拦）。
+    // 执行单元须收敛到选中程序，否则校验/执行会波及未选程序（历史项目重跑 P02+P25 实证 P01-U1 误拦）。
     // 全量运行时 byProg 含全部程序→过滤无损；子集运行只留选中程序的单元。
     execUnits = execUnits.filter((u) => byProg.has(u.programId));
     for (const u of execUnits) {
