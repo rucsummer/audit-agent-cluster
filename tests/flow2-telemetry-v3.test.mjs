@@ -1,5 +1,5 @@
 // C10 完整计量（方案 §14）：recordTelemetry/summarizeTelemetry 六维分账 + 事件去重 + 缓存键 + 并发登记 + 降档判定式。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c10/。零模型、零计费：费用未知一律 null+原因，不估算。
+// 夹具自建自清于 tests/_artifacts/synthetic/c10/。零模型、零计费：费用未知一律 null+原因，不估算。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -11,7 +11,7 @@ import {
 } from "../src/flow2-telemetry.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c10");
+const BASE = join(HERE, "_artifacts", "synthetic", "c10");
 let n = 0;
 const freshDir = () => {
   const d = join(BASE, `t-${++n}`);

@@ -1,7 +1,7 @@
 # 二号集群架构文档
 
 > 本目录记录审计集群与 Pi Durable 底座的映射关系、共享状态设计、崩溃恢复语义等架构决策。
-> 项目整体规划见 `PLAN.md`；执行口径（S0–S8、人机门禁）见 `docs/阶段编排.md` 与 `docs/sop/审计编排-playbook.md`。
+> 项目整体规划见 `PLAN.md`；执行口径见 `docs/sop/审计编排-playbook.md` 与 `docs/普通Pi会话编排_详细解决方案.md`。
 
 ## 文档清单
 

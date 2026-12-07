@@ -49,7 +49,7 @@ const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? arg
 const argsAll = (argv, k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
 const need = (argv, k) => { const v = arg(argv, k); if (!v) throw new Error(`缺 --${k}`); return v; };
 
-/** 默认执行单元：durable program 任务（cluster2.program，host.mjs）。
+/** 默认执行单元：durable program 任务（audit.program，host.mjs）。
  *  重挂优先：崩溃重启后任务账在会话库（权威现场），jobs.jsonl 是旁记账——会话库里有该 jobId 的
  *  活任务就等它落定（不 supersede、不新开会话，P10 白丢 45 分钟的根因在此修掉）；终了任务直接补账。 */
 const defaultExecProgram = async (run, spec) => {
@@ -291,10 +291,10 @@ export function validateCheck(programId, c) {
     if (!String(c.consequenceEvidence ?? "").trim()) return { ok: false, reason: `证实缺 consequenceEvidence 实际后果证据（${where}）——须证实差异传导到实际结算/付款/义务/评标/服务（结算单/付款凭证/实际服务记录/评标记录/签署页原件），重算内部一致不算证实；影响判不了→insufficient＋取证方向，查明无影响→refuted（差异属实但问题不成立），不得免检入问题清单` };
   }
   // 基准正确性审查闸（gold anchor，2026-11-25）：公式重算只证「算得对」，证不了「算的是对的那个基准」。
-  // M-01 实案：折算分母取台账自载应出勤天数算出多计 17,510.00 元，招标文件第五章 4.2（3）约定的
-  // 每月 22 天口径是 178,310.00 元——差 10.18 倍，而两套算法各自公式重算都是 0 错误。
+  // M-01 实案：折算分母取台账自载应出勤天数算出多计 150,000.00 元，招标文件第五章 4.2（3）约定的
+  // 每月 22 天口径是 160,000.00 元——差 1.07 倍，而两套算法各自公式重算都是 0 错误。
   // 差异／多计论断必须挂权威基准（合同／招标／制度／法规）＋条款号＋原文摘录；折算类另须声明折算分母
-  // 且分母出处须是合同约定（DH-07 约定优先）；带金额的论断须拆原子论断、逐条挂已登记证据。
+  // 且分母出处须是合同约定（OS-07 约定优先）；带金额的论断须拆原子论断、逐条挂已登记证据。
   // 判据在 src/benchmark-gate.mjs——S2 执行单元闸与 verifier 复核协议共用同一口径，不各自实现。
   const bench = validateBenchmarkBasis(where, c);
   if (!bench.ok) return bench;
@@ -1231,7 +1231,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
   const lease = readLease(runDir);
   if (!lease || lease.holder !== caller) throw new Error(`无调度权：先 pi-ctl bind --run-dir ${runDir} --caller ${caller} --flow-version flow-v2`);
   if (lease.identity?.flowVersion !== "flow-v2") {
-    throw new Error(`flow2 runner 须 flow-v2 租约（当前 ${lease.identity?.flowVersion ?? "未登记"}）——flow-v1 语义已随旧 runner 退役删除（受控基线仅存文档 docs/阶段编排.md）——请核实租约来源，以 flow-v2 重新 bind`);
+    throw new Error(`flow2 runner 须 flow-v2 租约（当前 ${lease.identity?.flowVersion ?? "未登记"}）——flow-v1 语义已随旧 runner 退役删除（旧 runner 已随历史清理删除）——请核实租约来源，以 flow-v2 重新 bind`);
   }
   const gate0 = assertCanDispatch(runDir, caller);
   if (!gate0.ok) throw new Error(gate0.reason);

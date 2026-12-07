@@ -1,5 +1,5 @@
 // C03 §7.2/§3.1 崩溃与恢复测试：素材准备中断、commit 后投影中断、重复恢复、两问题只改其一、
-// 改期间使旧批准失效而旧绑定仍可历史审读。夹具自建自清于 tests/_artifacts/cluster2-v3/c03/recovery/。
+// 改期间使旧批准失效而旧绑定仍可历史审读。夹具自建自清于 tests/_artifacts/synthetic/c03/recovery/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +16,7 @@ import { proposeIssueChange, applyIssueChange, resolveMaterialPackVersion, CHANG
 import { freezeBaseline, packVersionsDir, preparePackVersion } from "../src/material-pack-version.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c03", "recovery");
+const BASE = join(HERE, "_artifacts", "synthetic", "c03", "recovery");
 let n = 0;
 
 function freshCase({ issueId = "ISS-1", clue = "CLUE-A", amount = 100.0 } = {}) {

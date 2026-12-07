@@ -1,6 +1,6 @@
 // C04 可信人工授权测试（方案 §3.4）：伪造 human 对象/跨动作/旧 hash/已撤销/testOnly 进生产全部拒收；
 // 无可信通道报 HUMAN_CHANNEL_UNAVAILABLE，不退回默认批准；账本损坏 fail-closed。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c04/human-auth/。不读取、不靠近任何真实密钥或凭据。
+// 夹具自建自清于 tests/_artifacts/synthetic/c04/human-auth/。不读取、不靠近任何真实密钥或凭据。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import {
 } from "../src/human-authorization.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c04", "human-auth");
+const BASE = join(HERE, "_artifacts", "synthetic", "c04", "human-auth");
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const throwCode = (fn) => { try { fn(); return null; } catch (e) { return e.code ?? String(e.message); } };
 

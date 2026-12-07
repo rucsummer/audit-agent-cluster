@@ -581,7 +581,7 @@ try:
 
     # 旧格式（无 rec_hash）→ 不算"断裂"，但**完整性未被证明** → 必须 ok=False。
     # 2026-09-10 修的空转假绿灯：旧契约在这里报 ok=True，等于把"什么都没验"当成"验过了"。
-    # 信科第 1+2 段的 119 条记录正是全旧格式，当时报了「完整 ✓」。
+    # 历史任务第 1+2 段的 119 条记录正是全旧格式，当时报了「完整 ✓」。
     legacy = [{'seq': i, 'ts': 'x', 'source': s, 'src_len': len(s),
                'truncated': False, 'result_head': ''} for i, s in enumerate(srcs, 1)]
     write_journal(jp, legacy)
@@ -701,7 +701,7 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
-print('\n===== T6  真实信科 notebook + 改造前旧格式日志（不得崩、不得假通过）=====')
+print('\n===== T6  历史 notebook + 改造前旧格式日志（不得崩、不得假通过）=====')
 W = os.path.expanduser(r'~/workspace/audit_jobs/<示例作业目录>')
 nb_path = os.path.join(W, 'audit_notebook.ipynb')
 j_path = os.path.join(W, 'guard_journal.log')
@@ -745,7 +745,7 @@ if os.path.exists(nb_path) and os.path.exists(j_path):
     else:
         ck('有凭据但缺段3日志 → 无法做反伪造校验', False, f'creds={len(creds)}')
 else:
-    ck('真实信科产物存在', False, f'缺 {nb_path} 或 {j_path}')
+    ck('历史产物存在', False, f'缺 {nb_path} 或 {j_path}')
 
 print('\n===== T7  compliance_check：向后兼容 + nb 分支拦截 =====')
 tmp = tempfile.mkdtemp(prefix='rt_cc_')

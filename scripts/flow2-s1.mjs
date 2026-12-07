@@ -227,7 +227,7 @@ export async function runFlow2S1Service(argv, deps = defaultDeps(), lockContext)
   const lease = readLease(runDir);
   if (!lease || lease.holder !== caller) throw new Error(`无调度权：先 pi-ctl bind --run-dir ${runDir} --caller ${caller} --flow-version flow-v2`);
   if (lease.identity?.flowVersion !== "flow-v2") {
-    throw new Error(`flow2 runner 须 flow-v2 租约（当前 ${lease.identity?.flowVersion ?? "未登记"}）——flow-v1 语义已随旧 runner 退役删除（受控基线仅存文档 docs/阶段编排.md）——请核实租约来源，以 flow-v2 重新 bind`);
+    throw new Error(`flow2 runner 须 flow-v2 租约（当前 ${lease.identity?.flowVersion ?? "未登记"}）——flow-v1 语义已随旧 runner 退役删除（旧 runner 已随历史清理删除）——请核实租约来源，以 flow-v2 重新 bind`);
   }
   const gate0 = assertCanDispatch(runDir, caller);
   if (!gate0.ok) throw new Error(gate0.reason);

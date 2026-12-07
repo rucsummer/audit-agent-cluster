@@ -2,7 +2,7 @@
 // 口径（2026-11-30 用户裁定）：①风险模板降参考——规则层是候选清单非必选菜单，程序可不挂 rule_id
 //       （OFF-自定义直接立项：catalog 缺号 / exploratory 免逐程序批准 / legacy 均放行）；
 //       ②溯源保留——引用的 rule_id 必须真实存在，禁编造/近似编号（RULE_NOT_FOUND）；
-//       ③口径裁定（DH-07 折算分母 / benchmark 权威来源）另闸硬约束，本闸不放宽（见 benchmark-gate-test.mjs）。
+//       ③口径裁定（OS-07 折算分母 / benchmark 权威来源）另闸硬约束，本闸不放宽（见 benchmark-gate-test.mjs）。
 //       exploratory/OFF-自定义须 origin/steps/acceptance/budget 四件（内容结构底线）；human 形成待办；
 //       不删方法库已有有效范围（范围外引用须说明）；候选规则入库当通用规则仍须验证+人工批准。
 import test from "node:test";
@@ -90,11 +90,11 @@ test("三分法·OFF-自定义直接立项：untyped 无 rule_id（legacy 通道
 });
 
 test("三分法·溯源保留：OFF-自定义不得借编造 rule_id 绕过（挂假号仍拦，不改写程序）", () => {
-  const p = { id: "OFF-02", type: "catalog", rule_id: "DH-99", 事项名称: "x" };
+  const p = { id: "OFF-02", type: "catalog", rule_id: "OS-99", 事项名称: "x" };
   const r = validateProgramRuleScope({ programs: [p], ruleIds: RULES });
   assert.equal(r.ok, false);
   assert.ok(r.violations.some((v) => v.code === "RULE_NOT_FOUND"));
-  assert.equal(p.rule_id, "DH-99"); // 原样保留，不自动改成相近真实编号
+  assert.equal(p.rule_id, "OS-99"); // 原样保留，不自动改成相近真实编号
 });
 
 test("三分法·通用性：换规则集（物业册）OFF-自定义与溯源行为一致，不依赖具体编号/行业", () => {
@@ -112,7 +112,7 @@ test("三分法·库完整性保留：候选规则入库当通用规则仍须验
   assert.ok(r.violations.some((v) => v.code === "CANDIDATE_RULE_UNAPPROVED"));
 });
 
-test("三分法·口径裁定另闸：本闸只判模板引用/溯源/结构，不涉基准/折算（DH-07/benchmark 归 benchmark-gate）", () => {
+test("三分法·口径裁定另闸：本闸只判模板引用/溯源/结构，不涉基准/折算（OS-07/benchmark 归 benchmark-gate）", () => {
   // OFF-自定义程序即便后续要折算/比对，本闸放行立项；口径对错由 benchmark-gate/基准闸另行硬拦（见 benchmark-gate-test.mjs）。
   const r = validateProgramRuleScope({ programs: [{ id: "P13", type: "exploratory", origin: "折算异常", steps: ["重算"], acceptance: "差异清单", budget: "2h" }], ruleIds: RULES });
   assert.equal(r.ok, true);

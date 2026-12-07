@@ -1,7 +1,7 @@
 // C03 §3.1 权威事件/投影/冻结读取协议测试。
 // 必测三案：①commit 已落、兼容投影未更新时判门读者仍见同一新事实及旧批准失效；
 // ②旧复核排队后新事实提交，旧任务恢复读旧素材而不能批准新包（绑定解析在 issue-change 套件）；
-// ③截断尾事件不产生半个新版本。夹具自建自清于 tests/_artifacts/cluster2-v3/c03/。
+// ③截断尾事件不产生半个新版本。夹具自建自清于 tests/_artifacts/synthetic/c03/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { readIssueView, rebuildProjections, migrateRunToV3 } from "../src/issue-
 import * as ip from "../src/issue-package.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c03", "view");
+const BASE = join(HERE, "_artifacts", "synthetic", "c03", "view");
 let n = 0;
 function freshRun() {
   const d = join(BASE, `case-${++n}`);

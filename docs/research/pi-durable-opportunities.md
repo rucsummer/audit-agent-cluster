@@ -36,7 +36,7 @@
 | **现状** | `IssuesDoc` 已定义，但 `docs/architecture/pi-durable-映射.md` §2.4 明确写“生产 runner 实际走 JSON/xlsx 文件契约 + `index-check` 机检；`src/state.mjs` 仅存自测引用”。 |
 | **Pi Durable 解法** | 把 `analysis/issues.json` 的 issues 数组和状态流转迁到 `IssuesDoc`；`run-s6.mjs`、`run-s7.mjs` 等通过 `addIssue`/`transition` 操作；xlsx 由 Document 导出。 |
 | **好在哪** | ① 状态转移（open→checking→confirmed→refuted）在 Document 内强制合法路径，agent 不能非法跳跃；② `confirmed→issue` 必须 `human=true` 可在 Document 层硬约束；③ 历史 rewindable，便于复盘每个问题经历了哪些轮次。 |
-| **风险/问题** | ① 外部 `issue_store.py` 的 snapshot 包装格式是跨仓契约，很多下游工具依赖，必须保留文件导出；② 问题清单 xlsx 是人工审改入口，不能取消；③ 迁移需同步改 `src/issue-schema.mjs`、`src/deliverables.mjs`、多个 runner，工程量大。 |
+| **风险/问题** | ① 外部 `issue_store.py` 的 snapshot 包装格式是跨仓契约，很多下游工具依赖，必须保留文件导出；② 问题清单 xlsx 是人工审改入口，不能取消；③ 迁移需同步改 `src/deliverables.mjs`、多个 runner，工程量大。 |
 
 ---
 

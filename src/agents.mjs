@@ -53,7 +53,7 @@ export function loadAgents(agentsDir = fileURLToPath(new URL("../agents/", impor
     const unwired = Object.keys(meta).filter((k) => !WIRED_KEYS.includes(k));
     if (!warnedAgents.has(name) && (droppedTools.length || unwired.length)) {
       warnedAgents.add(name);
-      console.warn(`[agents] ${name} 契约含二号不接线字段（静默丢弃，评审 M6/M7/H2）：` +
+      console.warn(`[agents] ${name} 契约含白名单外字段（静默丢弃，评审 M6/M7/H2）：` +
         [droppedTools.length ? `tools 丢弃=${droppedTools.join(",")}` : "",
          unwired.length ? `未接线字段=${unwired.join(",")}` : ""].filter(Boolean).join("；") +
         "——生效字段仅 name/description/model/thinking/timeoutMs/idleTimeoutMs/tools(映射后)/defaultReads/正文");

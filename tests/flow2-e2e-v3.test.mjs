@@ -4,7 +4,7 @@
 //     ⑥跨段重新核查（S5 复核跨段 P0→消费执行→上游受控再生→报告按新版重出） ⑤报告返工（G5 反馈→contentRev 翻版→重渲染重验）
 //   Case B（物业计量/期间核对，段 service 直驱）：①全案正常无问题（零 confirmed + 执行轨迹 + --zero-coverage 零问题分支）
 //   Case C（采购缺件）：②部分资料缺失（缺口如实披露，不编造缺失资料内容）
-// 输出落 tests/_artifacts/cluster2-v3/e2e/（不清理，供 verify-cluster2-v3 复验）。
+// 输出落 tests/_artifacts/synthetic/e2e/（不清理，供 verify-synthetic 复验）。
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -215,7 +215,7 @@ test("Case A 采购对账整案：成套→人审更正→跨段重核→报告�
   for (const op of ["case-start", "stage-run", "stage-advance", "rework-enter", "rework-consume", "case-complete", "retrospective-dispatch"])
     assert.ok(evs.some((e) => e.op === op), `事件账缺 ${op}`);
   assert.ok(evs.find((e) => e.op === "retrospective-dispatch")?.ok === true, "C10 复盘官收官派发成功");
-  // 终态数字闸（报告中间稿 md 层；docx 数值复核归 verify-cluster2-v3）
+  // 终态数字闸（报告中间稿 md 层；docx 数值复核归 verify-synthetic）
   const reportMd = readFileSync(join(runDir, "中间稿", "审计发现.md"), "utf-8");
   for (const anchor of ["100.00", "80.00", "20.00", "ISS-1", "ISS-2"])
     assert.ok(reportMd.includes(anchor), `报告含锚点 ${anchor}`);
@@ -447,8 +447,8 @@ test("Case C 部分资料缺失：缺口如实披露停点，不编造未到位�
   caseIndex.push({ name: "case-c-missing", kind: "runFlow2Case", business: "procurement", projectRoot, runDir, finalState: "stopped", scenarios: ["部分资料缺失"] });
 });
 
-// ═══ 案例索引（verify-cluster2-v3 复验入口；空索引=验收失败）═══
-test("case-index 落盘（供 verify-cluster2-v3 消费）", () => {
+// ═══ 案例索引（verify-synthetic 复验入口；空索引=验收失败）═══
+test("case-index 落盘（供 verify-synthetic 消费）", () => {
   assert.ok(caseIndex.length >= 3, `至少三案（实际 ${caseIndex.length}）`);
   mkdirSync(E2E_OUT, { recursive: true });
   writeFileSync(join(E2E_OUT, "case-index.json"), JSON.stringify({ testOnly: true, generatedAt: new Date().toISOString(), cases: caseIndex }, null, 2), "utf-8");

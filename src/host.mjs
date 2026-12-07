@@ -1,4 +1,4 @@
-// 二号审计集群 host：pi-durable 编排载体
+// audit-agent-cluster host：pi-durable 编排载体
 // 职责：段编排 = host 代码（child conversations + fanout），机器闸/恢复 = pi-durable 原生机制
 // 纪律：G1—G6 人审在段边界由人触发，host 不代替；agent 间禁互聊，通信唯一介质 = Documents + 文件
 import { mkdirSync } from "node:fs";
@@ -254,7 +254,7 @@ async function placeStranded(run, conv, rid, context) {
     return key;
   }, context);
   if (run._closed) return;
-  await conv.submit({ type: "write", requestId, entry: { kind: "cluster2.requeue", data: { after: rid }, model: [] } }, context);
+  await conv.submit({ type: "write", requestId, entry: { kind: "audit.requeue", data: { after: rid }, model: [] } }, context);
 }
 
 // 掐断已生效后，请求已落定，调用方的再检查直接收尾不会回来补位；清扫与补位只能就地有限重试。
@@ -356,7 +356,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
   // 看门狗状态进 checkpoint。闭包经 runRef 取 run（registry 装配早于 run 对象就位，相位执行时 run 已齐）。
   const runRef = { current: null };
   const programTask = makeProgramTask(runRef);
-  registry.install(defineExtension({ name: "cluster2-program-task", tasks: [programTask, DispatchTask] })); // DispatchTask 一并注册：锚任务的 anchor 相位才真正可跑（缺定义会被调度器标 blocked）
+  registry.install(defineExtension({ name: "audit-program-task", tasks: [programTask, DispatchTask] })); // DispatchTask 一并注册：锚任务的 anchor 相位才真正可跑（缺定义会被调度器标 blocked）
   // jupyter-mcp server 随 run 生命周期启停（openRun 启动 / 句柄 close 回收 / 进程 exit 兜底 SIGKILL）。
   // 连接失败（server exe 缺失、mcp.json 缺条目）直接 throw——Jupyter 通道 fail-closed，不允许静默降级成假可用。
   // 例外：readOnly（纯查询入口，v0.8.25 P1 flow-v2 C01——查询不得拉起执行面：不启 jupyter、
@@ -535,7 +535,7 @@ export async function armResumeTimeouts(run, { now = Date.now(), timeoutMs = 3_6
         if (t.state.kind === "blocked" || !ordinaryTasks.has(rec.id) || rec.conversationId === run.root.id) continue;
         const submissionRec = ins.submissions?.find((s) => s.type === "input" && s.conversationId === rec.conversationId && s.status === "placed");
         // program 本体挂在 root，但预算属于其子会话请求；旧库只有 checkpoint 时也不能被角色兜底覆盖。
-        const program = ins.tasks.find((x) => x.record.kind === "cluster2.program" && x.record.state?.checkpoint?.conversationId === rec.conversationId && (!submissionRec?.requestId || x.record.state.checkpoint.requestId === submissionRec.requestId));
+        const program = ins.tasks.find((x) => x.record.kind === "audit.program" && x.record.state?.checkpoint?.conversationId === rec.conversationId && (!submissionRec?.requestId || x.record.state.checkpoint.requestId === submissionRec.requestId));
         const cp = program?.record.state.checkpoint ?? t.state.checkpoint ?? rec.state?.checkpoint;
         const requestId = submissionRec?.requestId ?? cp?.requestId ?? `resume-task:${rec.id}`;
         const key = deadlineKey(rec.conversationId, requestId);
@@ -613,7 +613,7 @@ export async function armResumeTimeouts(run, { now = Date.now(), timeoutMs = 3_6
 /** 派发锚任务：本体立即完成的持久任务，唯一职责是给派发 conversation 一个可查找的
  *  ownerTaskId（框架要求 task 所有权引用的任务必须存在；顺带让"一次派发"成为可审计的持久实体） */
 export const DispatchTask = defineTask({
-  name: "cluster2.dispatch",
+  name: "audit.dispatch",
   version: 1,
   initial: () => ({ phase: "anchor" }),
   phases: {
@@ -654,7 +654,7 @@ export async function dispatch(run, agentName, prompt, { requestId, timeoutMs, i
 export async function findAnchor(run, rid) {
   let cursor = undefined;
   do {
-    const page = await run.root.commit((tx) => tx.scanTasks({ kind: "cluster2.dispatch" }, 100, cursor), ctx);
+    const page = await run.root.commit((tx) => tx.scanTasks({ kind: "audit.dispatch" }, 100, cursor), ctx);
     const hit = page.items.find((t) => t.input?.rid === rid);
     if (hit) return hit;
     cursor = page.next;
@@ -744,7 +744,7 @@ function agentConfigFor(run, agentName, spec, rid) {
     model: spec.model,
     thinkingLevel: spec.thinkingLevel,
     extensions: { add: [...(SUBAGENT_AGENTS.has(agentName) ? [Subagent] : [])] }, // 写白名单不在这里叠加（扩展按名取 registry，会话级实例会被丢弃）——由 registry 的 PathGuard 按派发抬头识别岗位；Subagent 装配给 verifier/两分析岗——回源重算与疑点深挖派子会话，防主会话膨胀
-    // 规则全文放尾段：系统提示词前缀稳定才能命中前缀缓存（实测结论见 docs/research/上下文注入机制调研_二号集群_20261102.md）。
+    // 规则全文放尾段：系统提示词前缀稳定才能命中前缀缓存（实测结论：前缀稳定才命中缓存）。
     // 内容只从 runDir/rules-bundle/ 快照渲染——新建与崩溃重建的派单会话吃进的都是 openRun 时冻结的那份。
     instructions: `[agent: ${agentName} | dispatch: ${rid}]\n${spec.instructions}${defaultReads}${rulesInjectionFor(run.runDir, agentName)}`,
     tools: [...spec.tools.map((t) => TOOL_OBJECTS[t]).filter(Boolean), ...nativeTools, ...(SUBAGENT_AGENTS.has(agentName) ? [subagentTool] : [])],
@@ -763,7 +763,7 @@ async function ensureDispatchConversation(run, agentName, spec, rid) {
     let anchorId;
     let cursor;
     do {
-      const page = await tx.scanTasks({ kind: "cluster2.dispatch" }, 100, cursor);
+      const page = await tx.scanTasks({ kind: "audit.dispatch" }, 100, cursor);
       const hit = page.items.find((t) => t.input?.rid === rid);
       if (hit) {
         anchorId = hit.id;
@@ -802,7 +802,7 @@ async function dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idle
   } finally { await stopCompactionWatch(run, conv.id); }
 }
 
-// ─── durable 派发任务（cluster2.program）：S3 程序的执行单元 ─────────────────
+// ─── durable 派发任务（audit.program）：S3 程序的执行单元 ─────────────────
 // 设计来源：pi-durable 官方示例 24-child-tasks（子任务 + on/policy 等待）与 23-subagent-background
 // （requestId exactly-once、重启后续跑）。三相状态机：dispatch（建会话+提交）→ poll（sleepUntil 持久轮询，
 // 不占 invocation，进程崩溃重开后睡眠自己醒来）→ retry（sleepUntil 持久退避后回 dispatch 发续跑提示）。
@@ -980,7 +980,7 @@ async function finalizeProgramAttempt(task, runtime, context, run, conv, rec, cp
 
 function makeProgramTask(runRef) {
   return defineTask({
-    name: "cluster2.program",
+    name: "audit.program",
     version: 1,
     // input: { jobId, agent, prompt, timeoutMs?, idleTimeoutMs?, pollMs?, backoffMs?, maxRetries? }
     // 注意：pi-durable 1.3.0 的持久睡眠是 runtime.sleep(绝对时间)——醒来继续本相位；
@@ -1008,7 +1008,7 @@ function makeProgramTask(runRef) {
           let anchorId;
           let cursor;
           do {
-            const page = await tx.scanTasks({ kind: "cluster2.dispatch" }, 100, cursor);
+            const page = await tx.scanTasks({ kind: "audit.dispatch" }, 100, cursor);
             const hit = page.items.find((t) => t.input?.rid === task.input.jobId);
             if (hit) {
               anchorId = hit.id;
@@ -1115,7 +1115,7 @@ export async function findProgramTask(run, jobId, { liveOnly = true } = {}) {
   let cursor;
   let terminal;
   do {
-    const page = await run.root.commit((tx) => tx.scanTasks({ kind: "cluster2.program" }, 100, cursor), ctx);
+    const page = await run.root.commit((tx) => tx.scanTasks({ kind: "audit.program" }, 100, cursor), ctx);
     for (const t of page.items) {
       if (t.input?.jobId !== jobId) continue;
       const status = t.state?.status ?? t.state?.kind;

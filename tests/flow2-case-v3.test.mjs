@@ -1,5 +1,5 @@
 // C07 整案控制（方案 §11/§3.3）：runFlow2Case 四动作 + case-state.json/事件账 + 控制上下文门禁。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c07/。零模型：可写动作用合成依赖另案驱动（见 cross-rework 测试）。
+// 夹具自建自清于 tests/_artifacts/synthetic/c07/。零模型：可写动作用合成依赖另案驱动（见 cross-rework 测试）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +24,7 @@ import { withWritingContract } from "./s2-writing-fixture.mjs";
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c07");
+const BASE = join(HERE, "_artifacts", "synthetic", "c07");
 
 let n = 0;
 function freshCase() {
@@ -286,7 +286,7 @@ test("stop 在业务项目长锁持有时立即设置栅栏（不等业务锁）
 });
 
 test("目标 CLI 真实子进程：status 空案可跑（§11 目标命令，夹具原地保留）", async () => {
-  const proj = join(BASE, "project"), run = join(BASE, "run"); // tests/_artifacts/cluster2-v3/c07/{project,run}
+  const proj = join(BASE, "project"), run = join(BASE, "run"); // tests/_artifacts/synthetic/c07/{project,run}
   mkdirSync(proj, { recursive: true });
   mkdirSync(run, { recursive: true });
   const { execFileSync } = await import("node:child_process");

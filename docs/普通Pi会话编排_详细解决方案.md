@@ -2,7 +2,7 @@
 
 方案版本：2.1（设计文档版本，不是软件发布版本）  
 日期：2026-10-20（2.1 增补 §6.3 官方示例对标）  
-状态：**现行权威流程**（2026-10-30 用户拍板「以最新版为准」；P1—P4 已落地，落地清单与事故记录见 实施记录）。旧版九段流程（flow-v1）转为受控基线，冻结于 [阶段编排](阶段编排.md)，仅作历史对照（2026-11-18 注：旧 runner run-s*.mjs 已删除，无回退路径，不可作为运行参照）。
+状态：**现行权威流程**（P1—P4 已落地）。旧版九段流程（flow-v1）已随旧 runner 一并退役删除，无回退路径。
 配套：方案验收清单。
 
 ## 1．目标与本次裁定
@@ -36,14 +36,14 @@
 
 | 现状 | 为什么不符合目标 | 改造方向 |
 |---|---|---|
-| [run-s2.mjs](../scripts/run-s2.mjs) 61—80、105—112 行先要求已批准程序清单，再起草通知书 | 先方案后通知，且未识别资料时可跳过资料台账 | 通知与初始资料清单仅依赖最小项目事实，不依赖 programs；清单先建立，后补到位与分析记录 |
-| [阶段编排](阶段编排.md)保留独立审前分析与 G3 | 分析被推到方案之后，还多出单独停点 | 分析及样本设计并入方案形成过程，以方案为送审件 |
+| 旧流程先要求已批准程序清单，再起草通知书 | 先方案后通知，且未识别资料时可跳过资料台账 | 通知与初始资料清单仅依赖最小项目事实，不依赖 programs；清单先建立，后补到位与分析记录 |
+| 旧流程保留独立审前分析与 G3 | 分析被推到方案之后，还多出单独停点 | 分析及样本设计并入方案形成过程，以方案为送审件 |
 | [working-paper-writer.md](../agents/working-paper-writer.md) 22—26 行要求先有 G4 批准定性清单 | 底稿无法在问题清单送审前形成 | 接收事实已证实、最终定性待人的问题片段及证据；不以 G4 批准为编稿前置 |
-| [run-s6.mjs](../scripts/run-s6.mjs) 与 [run-s7.mjs](../scripts/run-s7.mjs) 分开审批清单、生产底稿 | 人审时看不到成套底稿 | 同一问题形成清单条目和底稿包，以统一批次送审 |
+| 旧流程分开审批清单、生产底稿 | 人审时看不到成套底稿 | 同一问题形成清单条目和底稿包，以统一批次送审 |
 | [review.mjs](../src/review.mjs)归档反馈箱后判通过，[feedback-auto.mjs](../src/feedback-auto.mjs)按消费指纹过滤 | 任务跑完或消息消费可能被误当缺陷解决 | 接收去重、整改执行、质量验收、人工批准分别记账 |
 | [cli.mjs](../scripts/cli.mjs)只有有限调用入口；openRun 会恢复任务 | 普通 Pi 缺少完整异步派发和纯查询入口 | 增加薄扩展，明确项目绑定、异步受理、查询、结果及事件接口 |
 
-原 [AGENTS.md](../AGENTS.md)、阶段编排、playbook 和底稿作者契约仍含旧 S/G 语义。本文件描述目标，不声称现行文件已经同步。实施时必须成组更新并验证真实加载，见 §10；冲突未处理前不能切换真实项目。
+本文件为现行语义权威；[AGENTS.md](../AGENTS.md) 与 playbook 已按本口径同步。
 
 ## 3．目标业务流程与 S/G 映射
 
@@ -90,7 +90,7 @@ S 是工作归属，G 是具体人工审改事项。为减少错误复用旧审�
 
 运行身份必须包含项目、流程版本、轮次。阶段键建议采用 `notice-materials`、`analysis-plan`、`investigation`、`issue-package`、`report-communication` 等业务键，S 号作为该版本内的显示和寻址映射。G 决策同时绑定流程版本、审批事项及材料包版本，不能仅按“同 G／同 S 曾通过”复用。
 
-历史 `run-sN`、rid、反馈箱和 D-xx 账保留原义。旧数据导入新轮次时带来源与映射；不就地把旧 S1 标成新通知阶段，不批量重写历史编号。机检和回执可带编号，人读正文遵守现有写作规范。
+历史 rid、反馈箱和 D-xx 账保留原义。旧数据导入新轮次时带来源与映射；不就地把旧 S1 标成新通知阶段，不批量重写历史编号。机检和回执可带编号，人读正文遵守现有写作规范。
 
 ## 4．前半程：通知、资料与方案
 
@@ -295,11 +295,11 @@ P1 后即可做受控接口测试；P2 与 P3 可在相互隔离的夹具上开�
 
 ### 10.1 实施必须同步的文件组（本次尚未修改）
 
-- 总规则：[AGENTS.md](../AGENTS.md)、[阶段编排](阶段编排.md)、[审计编排-playbook](sop/审计编排-playbook.md)、[审计门禁与交付物清单](sop/审计门禁与交付物清单.md)。删除旧硬顺序和独立停点指令，保留人的权力边界。
-- 输入与背景：[plan-writer](../agents/plan-writer.md)、[项目背景生长设计](项目背景生长设计_v0.8.21.md)、旧 [run-s1](../scripts/run-s1.mjs)、[run-s2](../scripts/run-s2.mjs)、[run-s3](../scripts/run-s3.mjs)。明确来源可选、期间与用途，取消通知对已批准程序的反向依赖。
-- 问题成套：[project-scribe](../agents/project-scribe.md)、[working-paper-writer](../agents/working-paper-writer.md)、旧 [run-s5](../scripts/run-s5.mjs)、[run-s6](../scripts/run-s6.mjs)、[run-s7](../scripts/run-s7.mjs)、[底稿与报告规格](sop/审计底稿与报告规格.md)、[索引设计](索引设计.md)。同步事实证实与最终定性语义、清单底稿前置和版本绑定。
+- 总规则：[AGENTS.md](../AGENTS.md)、[审计编排-playbook](sop/审计编排-playbook.md)、[审计门禁与交付物清单](sop/审计门禁与交付物清单.md)。删除旧硬顺序和独立停点指令，保留人的权力边界。
+- 输入与背景：[plan-writer](../agents/plan-writer.md)。明确来源可选、期间与用途，取消通知对已批准程序的反向依赖。
+- 问题成套：[project-scribe](../agents/project-scribe.md)、[working-paper-writer](../agents/working-paper-writer.md)、[底稿与报告规格](sop/审计底稿与报告规格.md)、[索引设计](索引设计.md)。同步事实证实与最终定性语义、清单底稿前置和版本绑定。
 - 执行与质量：[host](../src/host.mjs)、[cli](../scripts/cli.mjs)、[review](../src/review.mjs)、[feedback-auto](../src/feedback-auto.mjs)、[gates](../src/gates.mjs)、[guard](../src/guard.mjs)。将目标规则落在可测试接口，不能只改提示词。
-- 入口与交付：[run-all](../scripts/run-all.mjs)、[run-s8](../scripts/run-s8.mjs)、[deliverables](../src/deliverables.mjs)、[输出物格式契约](输出物格式契约.md)、[onboarding](onboarding.md)以及有关测试。新入口不再裸调用旧整段 runner 冒充新流程。
+- 入口与交付：[deliverables](../src/deliverables.mjs)、[输出物格式契约](输出物格式契约.md)、[onboarding](onboarding.md)以及有关测试。
 
 实施前登记文件版本与在途运行，先备份并隔离工作；其他会话正在维护的规则和交付文件须核对最新状态，不覆盖并行修改。变更权限和审批设置属于后续实施范围，不能以本文已写成就视为已授权生效。
 

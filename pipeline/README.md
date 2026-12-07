@@ -1,7 +1,7 @@
 # pipeline — 审计资料批量提取管线（doc-extractor 批处理层）
 
-对应设计文档 `docs/superpowers/specs/2026-09-17-audit-agent-orchestration-design.md` §3.2/§4.1，
-VL 通道细节见 spike 报告 `docs/spike/2026-09-17-private-vl-extraction.md`。
+设计要点：
+
 
 ## 提取通道（先文本层检测，再分派）
 
@@ -22,7 +22,7 @@ VL 通道细节见 spike 报告 `docs/spike/2026-09-17-private-vl-extraction.md`
 
 | parse_engine | L1+ 产出 | 说明 |
 |--------------|---------|------|
-| `mineru`（默认） | **MinerU hub**（`tools/mineru_hub.py`，集团内网 hub，实测 13s/页）md_content 真 markdown 落 l1_text/ | 首选：零部署维护、质量与 Paddle 同档、印章环文更优（依据 `docs/spike/2026-09-21-mineru对决.md`）。hub 不可达（连接错/超时/空结果）自动 WARNING 留痕并回退 paddle-vl |
+| `mineru`（默认） | **MinerU hub**（`tools/mineru_hub.py`，集团内网 hub，实测 13s/页）md_content 真 markdown 落 l1_text/ | 首选：零部署维护、质量与 Paddle 同档、印章环文更优（实测对比结论）。hub 不可达（连接错/超时/空结果）自动 WARNING 留痕并回退 paddle-vl |
 | `paddle-vl` | 本地 PaddleOCR-VL（`tools/doc_vl.py` 子进程，提速补丁版 473s→37s/密表页） | 断网兜底；补丁代码冻结不再投入 |
 | `none` | —（L1=L2 JSON，同旧云端档） | 关闭解析层 |
 
@@ -45,7 +45,7 @@ VL 通道细节见 spike 报告 `docs/spike/2026-09-17-private-vl-extraction.md`
   `fallback_from`，见 spike 对决文档）。
 - 子进程纪律（paddle-vl 档）：每文件按 `local_parse_pages_per_proc`（默认 4 页）
   拆独立子进程，防多页累积显存 segfault（集成设计 §5.1 红线2）；CPU 路径默认拒绝。
-- 部署前提与红线见 **[docs/sop/paddleocr-vl集成设计.md](../docs/sop/paddleocr-vl集成设计.md)**
+- 部署前提：本地 paddleocr-vl（断网兜底通道）
   §4/§5.1（paddlepaddle-gpu 3.3.1 + paddleocr[doc-parser]，≥8GB 显存，权重 ~2.2GB；
   该文档已降级为断网兜底方案，首选解析层为 MinerU hub）。
 - 提速补丁依赖 paddlex 3.7.x 内部实现：**升级 paddleocr/paddlex 必须复核补丁**
@@ -96,7 +96,7 @@ manifest 行示例：
  "size": 123456, "mtime": 1720000000.0, "fingerprint": "sha1...",
  "status": "success", "output_l1": ".../l1_text/....md",
  "output_l2": ".../l2_struct/....json",
- "key_fields": "类型:补充协议 | 甲方:... | 金额:41,416.33元", "error": ""}
+ "key_fields": "类型:补充协议 | 甲方:... | 金额:12,500.00元", "error": ""}
 ```
 
 ## 断点续跑
@@ -199,7 +199,7 @@ L2 的 parse 块带 `fallback_from`）；`parse_engine=none` 恢复旧云端档�
 ## 前置去重（walk 阶段，2026-09-21 用户指示：重复件不进提取队列）
 
 提取前先过两层消解，被消解者标 `skipped` + 原因、记 manifest、**不进提取队列**
-（替代 2026-09-21 前的收官消解脚本 `scripts/manifest_resolve_dups.py`）：
+：
 
 | 层 | 规则 | 留痕 |
 |----|------|------|

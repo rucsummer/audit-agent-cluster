@@ -20,9 +20,9 @@ const program = { id: "P01", 事项名称: "结算与合同核对", 程序步骤
 const prompt = () => buildExecSpec(program, []).input;
 const unitPrompt = () => buildUnitSpec({ unitId: "P01-U1", programId: "P01", 单元内容: "x", 输入素材: "y", 验收口径: "z" }, program, []).input;
 
-// 类型特定核查断言/项目实案参数黑名单（IT 外包专业匹配、22 天折算、M-01 金额、采购评标链、DH-07 数值优先级、历史项目表行数）。
+// 类型特定核查断言/项目实案参数黑名单（IT 外包专业匹配、22 天折算、M-01 金额、采购评标链、OS-07 数值优先级、历史项目表行数）。
 // 「折算分母」作为通用验收契约字段不在黑名单——契约保留，取值参数归规则层/KB。
-const TYPE_SPECIFIC = /IT外包|IT 专业|IT 岗位|音乐学|机械自动化|专业与岗位|半月|请假|投标简历|评标链|零进场|22\s*天|17,510|178,310|21\.75|自然日\s*30|社保|DH-07|台账 12 张月表|150 行|488 行/;
+const TYPE_SPECIFIC = /IT外包|IT 专业|IT 岗位|音乐学|机械自动化|专业与岗位|半月|请假|投标简历|评标链|零进场|22\s*天|150,000|160,000|21\.75|自然日\s*30|社保|OS-07|台账 12 张月表|150 行|488 行/;
 
 // ── ① 自主规划核查路径 ──
 test("execPrompt：程序＝目标＋验收契约＋方向，agent 自主设计核查路径（不写死操作步骤）", () => {
@@ -104,7 +104,7 @@ test("机闸不放松：confirmed 缺主体/后果/成套仍 fail-closed 拒（�
 });
 
 // ── ⑥ 通用性自检：派发词无类型特定核查断言 ──
-test("通用性自检：程序级/单元级派发词零类型特定断言（IT 外包/22 天折算/M-01 金额/评标链/DH-07 数值）", () => {
+test("通用性自检：程序级/单元级派发词零类型特定断言（IT 外包/22 天折算/M-01 金额/评标链/OS-07 数值）", () => {
   for (const [name, p] of [["程序级", prompt()], ["单元级", unitPrompt()]]) {
     const hit = p.match(TYPE_SPECIFIC);
     assert.equal(hit, null, `${name}派发词出现类型特定内容：${hit?.[0]}`);
@@ -112,7 +112,7 @@ test("通用性自检：程序级/单元级派发词零类型特定断言（IT �
 });
 
 // ── ⑦ 退件更正注记通用化（假 host 端到端：机读闸退件→自动更正重派，注记无类型参数） ──
-test("runFlow2S3：机读闸退件注记通用化——约定优先措辞在，DH-07 数值优先级/实案金额不在", async () => {
+test("runFlow2S3：机读闸退件注记通用化——约定优先措辞在，OS-07 数值优先级/实案金额不在", async () => {
   const t = mkdtempSync(join(tmpdir(), "s3-autonomy-e2e-"));
   const root = join(t, "proj");
   const runDir = join(t, "run");

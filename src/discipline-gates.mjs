@@ -11,9 +11,8 @@ export const REPO1 = process.env.AUDIT_REPO1 ?? fileURLToPath(new URL("..", impo
 export const TOOLS_DIR = process.env.AUDIT_TOOLS_DIR ?? `${REPO1}/tools`; // 外部审计工具链，只读调用
 export const POLICY_KB_DIR = process.env.AUDIT_POLICY_KB_DIR ?? ""; // 制度库（AI 分域研判检索源，只读；未配置=空，提示词降级为"制度库未配置"）
 
-// TOOLS_DIR 钉版留痕（复评 P2b）：PLAN.md M4 要求评估报告注明当轮一号仓 commit——
-// 无代码强制则一号仓工具变更会静默改变二号闸语义。模块级缓存只查一次；
-// 一号仓缺失/非 git 仓/git 不可用一律 "unknown" 优雅降级，不抛错。
+// TOOLS_DIR 钉版留痕：工具链变更会静默改变闸语义；模块级缓存只查一次，
+// 目录缺失/非 git 仓/git 不可用一律 "unknown" 优雅降级，不抛错。
 let _toolsDirStamp;
 export function toolsDirStamp() {
   if (_toolsDirStamp === undefined) {
@@ -32,7 +31,7 @@ export function toolsDirStamp() {
  * 跑单条机检工具闸：spawn 显式 utf-8（外部 Python 工具 Windows GBK 前科，同 src/gates.mjs 口径），
  * 与 runMachineGates 的区别是捕获 stdout/stderr——工具报错原文要进 STATUS.md 回执。
  * 返回 { gate, exitCode, pass, output, toolsDir }；spawn 失败/异常关闭按 fail-closed 记 exitCode=1。
- * toolsDir = 一号仓当轮 commit short-sha（钉版留痕，查不到 = "unknown"）；
+ * toolsDir = 工具链目录当轮 commit short-sha（钉版留痕，查不到 = "unknown"）；
  * spawn 本体走 py-spawn.mjs 共享件，nullExitCode/spawnErrorCode/stderrSep 保持调用方指定语义。
  */
 export async function runToolGate(gate, script, argv, cwd) {

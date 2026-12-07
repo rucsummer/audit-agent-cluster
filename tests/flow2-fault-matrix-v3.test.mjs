@@ -1,4 +1,4 @@
-// C11 必测故障矩阵（方案 §15.2，11 行各一测）。隔离夹具于 tests/_artifacts/cluster2-v3/fault/。
+// C11 必测故障矩阵（方案 §15.2，11 行各一测）。隔离夹具于 tests/_artifacts/synthetic/fault/。
 // 本文件零真实 Python（渲染面全注假）——与 flow2-e2e-v3（真 Office 组）可同命令并行跑（C07 IPC 前科纪律）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -29,7 +29,7 @@ import { runFlow2Case } from "../src/flow2-case.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "fault");
+const BASE = join(HERE, "_artifacts", "synthetic", "fault");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const codeOf = (fn) => { try { fn(); return null; } catch (e) { return e.code ?? String(e.message) } };
 const acodeOf = async (fn) => { try { await fn(); return null; } catch (e) { return e.code ?? String(e.message) } };

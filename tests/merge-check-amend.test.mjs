@@ -3,7 +3,7 @@
 // - V3 run：expectedCheckRevision + 可信授权（requireTrustedDecision）+ 冻结素材绑定（resolveMaterialPackVersion），
 //   提交事件生效、旧批准同时失效；升档从冻结素材版本回填（不读活动 manifest）；
 // - 授权缺失/未知 → waiting_human 停止（不自动标 human、不回退 legacy）。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/merge/check-amend/。
+// 夹具自建自清于 tests/_artifacts/synthetic/merge/check-amend/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { appendCheck, readChecks } from "../scripts/flow2-s3.mjs";
 import { amendCheck, checkRevisionOf } from "../src/check-amend.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "merge", "check-amend");
+const BASE = join(HERE, "_artifacts", "synthetic", "merge", "check-amend");
 let n = 0;
 
 /** 旧模式夹具：租约 + 一条 confirmed 账 + 含该号快照（对齐 pi-ctl-amend 夹具） */

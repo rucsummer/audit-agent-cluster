@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { captureArtifactSnapshot, assertSnapshotCurrent, canonicalJSON } from "../src/artifact-snapshot.mjs";
 
-const PARENT = path.resolve("tests/_artifacts/cluster2-v3/c01");
+const PARENT = path.resolve("tests/_artifacts/synthetic/c01");
 async function mkroot(t, prefix = "snapshot-") {
   await mkdir(PARENT, { recursive: true });
   const root = await mkdtemp(path.join(PARENT, path.sep === "\\" ? prefix : prefix));

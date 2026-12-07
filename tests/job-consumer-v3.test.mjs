@@ -1,7 +1,7 @@
 // C05 队列不仅落账还能按原输入执行（方案 §3.2 任务attempt/派发意图/对账协议 + §9）。
 // 核心断言哲学：只有 readyJobs 返回数组不算通过——必须看到 dispatch 被真实调用、结果落盘、
 // 幂等消费（consumedOperationId）、销项回执齐全。崩溃恢复四处必测，每处恢复最多一个有效结果。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c05/。所有 now 注入假时钟，不真 sleep。
+// 夹具自建自清于 tests/_artifacts/synthetic/c05/。所有 now 注入假时钟，不真 sleep。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
@@ -18,7 +18,7 @@ import { createControlContext, requestTrustedStop } from "../src/control-context
 import { runCtl } from "../scripts/pi-ctl.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c05");
+const BASE = join(HERE, "_artifacts", "synthetic", "c05");
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const codeOf = (fn) => { try { fn(); return null; } catch (e) { return e.code ?? String(e.message); } };
 const acodeOf = async (fn) => { try { await fn(); return null; } catch (e) { return e.code ?? String(e.message); } };

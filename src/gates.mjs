@@ -138,7 +138,7 @@ export async function receiptExemption(run, { stage, gate, d }) {
 // ── handoff.jsonl 接进闸链（复评 #1 P0）——contact_supervisor 是 agent 唯一上行通道，
 // 此前写了无人消费（死信，HITL 语义空转）。段出口检查：自上次检查以来的新移交条目显式落 RunLedger
 // receipt 并返回待清清单；未清移交跨段仍然挂着（下一段检查继续 warn+落 receipt），清账前不消失。
-// 人介入三档对齐（docs/阶段编排.md）：默认档不阻断但全程留痕；--manual 档 blocked=true 作为停等理由
+// 人介入三档：默认档不阻断但全程留痕；--manual 档 blocked=true 作为停等理由
 // （runner 据以 exit 0 停等，不做交互式 stdin 阻塞——runner 无头跑）。
 // 清账动作（显式、非交互）：人在 runs/<run>/feedback/ 落 handoff-clearance.json（{"clearedAt":"<ISO8601>"}），
 // at <= clearedAt 的条目视为已清；落 clearance 本身也落一条 receipt（谁清的、清到哪）。

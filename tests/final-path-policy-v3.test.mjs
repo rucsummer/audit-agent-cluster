@@ -1,6 +1,6 @@
 // C04 最终路径策略行为测试（方案 §8）：authorizeFinalPath 的真实落点裁决 + assertWriterIdentity 代次复用。
 // 反例先行：相似前缀目录、`..`、盘符变体、ADS/UNC/扩展前缀、链接逃逸必须拒；正常子文件必须过。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c04/fpp/；链接能力缺失时写 blocked 标记文件，
+// 夹具自建自清于 tests/_artifacts/synthetic/c04/fpp/；链接能力缺失时写 blocked 标记文件，
 // 记 blocked 不算跳过通过（验收侧读 link-escape-blocked.json 如实登记）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { authorizeFinalPath, assertWriterIdentity } from "../src/final-path-poli
 import { acquire, stop, resumeOps } from "../src/control.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c04", "fpp");
+const BASE = join(HERE, "_artifacts", "synthetic", "c04", "fpp");
 const PROJ = join(BASE, "proj");
 const OUTSIDE = join(BASE, "outside");
 const EVIL = join(BASE, "proj-evil"); // 相似前缀兄弟目录
@@ -157,7 +157,7 @@ test("链接逃逸拒绝：只归一字符串不算过（junction 实证）", (t
     junctionError: linkErr ? String(linkErr.code ?? linkErr.message) : undefined,
     fileSymlinkError: fileErr ? String(fileErr.code ?? fileErr.message) : undefined, at: new Date().toISOString() };
   // 标记落 c04 根（BASE 会被后续用例的 fresh() 清掉，不能放里面）
-  writeFileSync(join(HERE, "_artifacts", "cluster2-v3", "c04", "fpp-link-escape-blocked.json"), JSON.stringify(blocked, null, 1));
+  writeFileSync(join(HERE, "_artifacts", "synthetic", "c04", "fpp-link-escape-blocked.json"), JSON.stringify(blocked, null, 1));
   if (linkErr) t.diagnostic(`junction 建链能力缺失（${linkErr.code}）——记 blocked，不算通过`);
   if (fileErr) t.diagnostic(`file symlink 建链能力缺失（${fileErr.code ?? fileErr.message}）——记 blocked，不算通过`);
 });

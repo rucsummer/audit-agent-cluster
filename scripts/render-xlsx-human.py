@@ -50,7 +50,7 @@ PATH_RE = re.compile(r"(?:analysis|extracted|verification|project_profile|materi
 N_ROW_RE = re.compile(r"(?<![第0-9０-９一二两三四五六七八九十百千万零])([0-9０-９]+|[一二两三四五六七八九十百千万零]+)\s*行")
 N_JIAN_RE = re.compile(r"(第\s*)?([0-9０-９]+|[一二两三四五六七八九十百千万零]+)\s*件")
 AXIS_RE = re.compile(r"轴(?![线承瓦套])")
-DH_CODE_RE = re.compile(r"(?<![A-Za-z0-9_])DH-?\d[\w-]*", re.I)
+DH_CODE_RE = re.compile(r"(?<![A-Za-z0-9_])OS-?\d[\w-]*", re.I)
 D0_CODE_RE = re.compile(r"\bD-0\d+\b")
 
 

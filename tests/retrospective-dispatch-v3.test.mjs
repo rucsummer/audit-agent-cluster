@@ -1,5 +1,5 @@
 // C10 收官派复盘官（方案 §14）：dispatchRetrospective 经 job-ledger 受理 + payload 五件齐备 + 归口人必填；
-// 候选规则/故障改进 outputClass=candidate 不直接入制度或生产规则。夹具自建自清于 tests/_artifacts/cluster2-v3/c10/。
+// 候选规则/故障改进 outputClass=candidate 不直接入制度或生产规则。夹具自建自清于 tests/_artifacts/synthetic/c10/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -9,7 +9,7 @@ import { dispatchRetrospective, onCaseComplete, recordTelemetry, RETRO_CANDIDATE
 import { listJobs, readJobPayload } from "../src/job-ledger.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c10", "retro");
+const BASE = join(HERE, "_artifacts", "synthetic", "c10", "retro");
 let n = 0;
 const freshDir = () => {
   const d = join(BASE, `t-${++n}`);

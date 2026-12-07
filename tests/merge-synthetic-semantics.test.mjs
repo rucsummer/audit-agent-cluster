@@ -1,6 +1,6 @@
 // 合并综合语义测试（合并方案 §7，MC01-MC12）：主仓 main 与 refactor/v3 两测语义在整合树的共存核验。
 // 判据按方案 §7 表逐行核验；合成新 run，禁止拿 p6 做首次验证。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/merge-semantics/。
+// 夹具自建自清于 tests/_artifacts/synthetic/merge-semantics/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,7 +25,7 @@ import { dispatchRetrospective } from "../src/flow2-telemetry.mjs";
 import { listJobs } from "../src/job-ledger.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "merge-semantics");
+const BASE = join(HERE, "_artifacts", "synthetic", "merge-semantics");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 let n = 0;
 

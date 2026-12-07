@@ -54,7 +54,7 @@ def human_text(text):
     import re as _re
     s = _re.sub(r"\.(jsonl?|xlsx|docx|csv|md)\b", "", s)  # 格式名不进人读件
     s = _re.sub(r"(?<![第0-9０-９一二两三四五六七八九十百千万零])([0-9０-９]+|[一二两三四五六七八九十百千万零]+)\s*行", r"\1条", s)  # N行→N条
-    s = _re.sub(r"(?<![A-Za-z0-9_])DH-?\d[\w-]*", "相关事项", s)  # DH 内部案件码
+    s = _re.sub(r"(?<![A-Za-z0-9_])OS-?\d[\w-]*", "相关事项", s)  # DH 内部案件码
     s = _re.sub(r"\bD-0\d+\b", "相关事项", s)
     return s.strip()
 

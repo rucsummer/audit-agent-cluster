@@ -1,7 +1,7 @@
 // findAnchor 分页回归 selftest（事故 dh4-r1-s8_20261014 配套件）
 // 阈值型 bug：锚任务 ≤100 时幂等续跑正常（单页），破 100 后旧实现只查第一页即退出、
 // 重跑为同 rid 新建会话与提交（存储铁证见 eval/事故_历史轮锚文件）。
-// 本件：向临时 runDir 写入 105 个 cluster2.dispatch 锚，取末位/首位/未知 rid 三案必验。
+// 本件：向临时 runDir 写入 105 个 audit.dispatch 锚，取末位/首位/未知 rid 三案必验。
 // 只写 os.tmpdir，不动任何盲测运行目录；不开模型（零网络）。
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,9 +12,9 @@ import { openRun, findAnchor } from "../src/host.mjs";
 let pass = 0, fail = 0;
 const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
 
-// 与 host.mjs DispatchTask 同 kind（"cluster2.dispatch"），立即 terminal，零副作用
+// 与 host.mjs DispatchTask 同 kind（"audit.dispatch"），立即 terminal，零副作用
 const TestAnchor = defineTask({
-  name: "cluster2.dispatch",
+  name: "audit.dispatch",
   version: 1,
   initial: () => ({ phase: "anchor" }),
   phases: {

@@ -1,6 +1,6 @@
 // C04 控制上下文、stop 与 resume 协议测试（方案 §3.3）：
 // 进程私有标记防伪、每次写前重核持久代次与停止栅栏、stop 短锁不等业务长锁、恢复须可信人工授权。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c04/ctx/。
+// 夹具自建自清于 tests/_artifacts/synthetic/c04/ctx/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { createControlContext, assertControlContext, requestTrustedStop, resumeT
 import { openTrustedHumanChannel, recordTrustedDecision } from "../src/human-authorization.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c04", "ctx");
+const BASE = join(HERE, "_artifacts", "synthetic", "c04", "ctx");
 const ID = (caller) => ({ caller, flowVersion: "flow-v2" });
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const codeOf = (fn) => { try { fn(); return null; } catch (e) { return e.code ?? String(e.message); } };

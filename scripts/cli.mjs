@@ -1,4 +1,4 @@
-// 二号集群 CLI：node scripts/cli.mjs <command> [opts]
+// 集群 CLI：node scripts/cli.mjs <command> [opts]
 //   ask --agent X --prompt "..." [--run runs/x]   单 agent 派发
 //   fanout --agents a,b --prompt "..." [--run x]  段内并行
 //   ledger [--run x]                              看黑板登记

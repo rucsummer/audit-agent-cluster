@@ -56,7 +56,7 @@ node tests/flow2-e2e-v3.test.mjs                   # 合成资料全链自测（
 node scripts/flow2-s1.mjs --project-root <路径> --run-dir <路径> --caller pi-main
 ```
 
-段/门禁全图见 `docs/onboarding.md` 与 `docs/阶段编排.md`；单发调试用 `scripts/cli.mjs`。
+段/门禁全图见 `docs/onboarding.md` 与 `docs/普通Pi会话编排_详细解决方案.md`；单发调试用 `scripts/cli.mjs`。
 
 ## 配置（环境变量）
 
@@ -88,7 +88,7 @@ pipeline/   文档提取引擎（文本层检测→VL 分派、质量自校验�
 industry/   行业参数层（示例基准、阈值、报告结构）
 docs/sop/   审计 playbook 与规格（方法论权威）
 gates/      门禁证据协议与提示词模板
-tests/      自包含测试脚本＋合成夹具（tests/fixtures/cluster2-v3 为 TEST_ONLY 合成资料；真实项目出厂件与依赖它们的测试不随仓发布）
+tests/      自包含测试脚本＋合成夹具（tests/fixtures/synthetic 为 TEST_ONLY 合成资料；真实项目出厂件与依赖它们的测试不随仓发布）
 skills/     随仓技能契约（xlsx、de-AI-writing、internal-audit-data-scientist、financial-report-analysis）
 patches/    pi-durable/chord 1.3.0 审计补丁（附逐字节原版备份）
 ```

@@ -26,7 +26,7 @@ whenToUse: 用户要求做数据审计、数据分析、异常检测、找审计
 
 **内核会泄漏，且会跨项目污染（纪律修订，历史轮 E4 教训）**：`START_NEW_CODE_SANDBOX=true` 每次连接新建内核且不回收（实测一次探测遗留 11 个）。**取核纪律：禁止捡空闲内核复用**——长任务一律新建内核，并先用 `tools/kernel_lease.py` 按 `reserve → attach → begin → finish → release` 为本任务（项目＋阶段-修订＋任务-尝试）登记归属，执行前后各做一次归属与工具指纹校验；如确需复用既有 id，必须先在该内核执行 `os.getcwd()` 与 `sys.path` 断言全部属于**本项目作业目录**，任一指向其他项目即弃用换新；`import` 任何工具箱前用 `模块.__file__` 断言加载路径属于本项目（E4 事故即静默加载了上一项目目录的同名模块）。后续 `execute_code` 都传同一个 `kernel_id` 与显式 `timeout`。**收尾只回收本次登记且已确认停止的内核**：先 `kernel_lease.py release` 取得关闭证据，再对该 id 发 `DELETE http://127.0.0.1:8888/api/kernels/<id>` 并 GET 复确认消失。**禁止按“发现 idle 且 connections=0”批量清理**——别人的内核、状态 uncertain 的内核都不能删；关闭结果不明时登记保持原状并交人工核对，不重发关闭也不复活旧 id。
 
-## 工具箱修订记录（2026-09-10，信科资金核对真实数据验收后）
+## 工具箱修订记录（2026-09-10，资金核对真实数据验收后）
 
 在 21,082×13 司库流水 × 17,347×81 银行序时账的真实核对任务里跑通全链路后，`assets/reconcile_toolkit.py` 修了 6 处。**pandas 3.0.5 下 10 个重函数零个因兼容性失败**（`match_validated` 双实现+第三实现互证一致、`±0==精确` 与 `放宽>=收紧` 两项不变量全通过、`window_schedule` 0.8~0.9s/基准无 O(n²) 退化）。已知残留：**MultiIndex `groupby(level=0)` 陷阱在 pandas 3.0.5 下依然存在**（4 行 `(日期,金额)` 键只得 2 组），但工具箱三个计数函数走 Counter/单层索引/defaultdict、不经 groupby，所以不受影响——**你自己手写聚合时仍须避开**。
 
@@ -290,7 +290,7 @@ pd.set_option('display.float_format', lambda x: f'{x:,.2f}')
 
 来源（以下都已**通读原文**，不是搜索摘要转述）：
 
-- **你自己的最佳实践** `<旧资金核对作业目录>/信科/benford_analysis_v3.ipynb`：77 格 = 27 code + **50 markdown（65%）**、严格 `m m C` 节奏、中文数字章节 一~十六、五层漏斗、10 张图各配 `### 图N:` + `**图表解读**:`、两轮迭代
+- **你自己的最佳实践** `<历史资金核对作业目录>/benford_analysis_v3.ipynb`：77 格 = 27 code + **50 markdown（65%）**、严格 `m m C` 节奏、中文数字章节 一~十六、五层漏斗、10 张图各配 `### 图N:` + `**图表解读**:`、两轮迭代
 - **Ten Simple Rules for writing and sharing computational analyses in Jupyter Notebooks**（Rule et al., *PLOS Comput Biol* 2019，作者含 Jupyter 创始人 Fernando Pérez）→ Rule 1 为受众讲故事、Rule 2 记录过程**含死路**、Rule 3 cell 划分与**目录**、Rule 4 模块化、Rule 5 **依赖版本清单放末尾**、Rule 7 Restart&Run All、Rule 9 **静态 HTML/PDF 存档**
 - **Writing Effective Notebooks**（Michael Ekstrand，Boise State/Drexel 课程讲义，带完整 checklist）→ notebook 首先是**文档**与**沟通工具**；输出必须在（读者不重跑也能读）；标题层级**有语义**（`##` 不是"大字号加粗"）；**标题要短不要整句**；防 **"sea of charts"**（不推进叙事的图表让文档更难读）
 - **datafield.dev《Technical Writing》ch27** → **"methodology wall"** 反模式：拿数据源/样本量/模型选择开头，读者在爬到结论前就跳到最后（错过限定条件）或直接放弃
@@ -555,7 +555,7 @@ rt.save_checkpoint(os.path.join(WORK, 'checkpoint.json'),
                    next_plan='下钻 B 侧残差 C1 组（期末科目重分类 24 行 / 11.37 亿）')
 ```
 
-**固定路径 `<作业目录>/checkpoint.json`**。入档：模式、疑点账本全表、attention 历史、轮次、覆盖矩阵、数据源指纹、notebook 路径、kernel_id、下一段计划、守护链头、工具箱版本。**不入档 DataFrame**（太大）—— 靠 `口径` + 指纹重读重建；信科那两张表（21,082×13 与 17,347×81）实测重读约 40 秒，比整段重跑便宜两个数量级。
+**固定路径 `<作业目录>/checkpoint.json`**。入档：模式、疑点账本全表、attention 历史、轮次、覆盖矩阵、数据源指纹、notebook 路径、kernel_id、下一段计划、守护链头、工具箱版本。**不入档 DataFrame**（太大）—— 靠 `口径` + 指纹重读重建；两张大表（约 2.1 万×13 与 1.7 万×81）实测重读约 40 秒，比整段重跑便宜两个数量级。
 
 **接续（新一段开工第一件事，在重读数据之后）**：
 

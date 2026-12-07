@@ -216,7 +216,7 @@ export function onCaseComplete({ runDir, state, result, deps = {}, now } = {}) {
   const telemetry = summarizeTelemetry(readTelemetryLog(runDir));
   const payload = {
     projectId: state?.projectId ?? null,
-    runId: state?.runId ?? deps.runId ?? (runDir ? basename(runDir) : null), // 整案 state 无 runId 字段：兜底 runDir 基名，保同案一号稳定
+    runId: state?.runId ?? deps.runId ?? (runDir ? basename(runDir) : null), // 整案 state 无 runId 字段：兜底 runDir 基名，保同案 id 稳定
     execution: {
       history: state?.history ?? [],
       artifacts: state?.artifacts ?? {},

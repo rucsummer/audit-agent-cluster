@@ -1,7 +1,7 @@
 // C03 §7 事实/素材版本审改测试：人工意见真正改事实（100→80 关键案）、素材和问题包同版、
 // 授权绑定具体提议（无授权 waiting_human/旧 hash 拒收/跨动作拒收）、字段白名单与数字凭证纪律。
 // 硬验收：仅版本变而事实未变必失败；material 两文件不同版必失败。
-// 夹具自建自清于 tests/_artifacts/cluster2-v3/c03/change/。
+// 夹具自建自清于 tests/_artifacts/synthetic/c03/change/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { proposeIssueChange, applyIssueChange, resolveMaterialPackVersion, propo
 import { packVersionsDir } from "../src/material-pack-version.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c03", "change");
+const BASE = join(HERE, "_artifacts", "synthetic", "c03", "change");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 let n = 0;
 

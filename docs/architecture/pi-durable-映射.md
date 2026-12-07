@@ -51,7 +51,7 @@
 
 v0.8.x 修复：从“每 agent 常驻 conversation 复用”改为**每次派发独立 conversation**。
 
-- 锚任务：`cluster2.dispatch`，`ownerTaskId` 可查。
+- 锚任务：`audit.dispatch`，`ownerTaskId` 可查。
 - 恢复：`scanTasks({kind})` 按 `input.rid` 定位锚任务 → `scanConversations({ownerTaskId})` 找回同一会话 → `submit` 的 `requestId` exactly-once 取回同一 submission。
 - 同 rid 并发经 `dispatchLocks` 串行化（锁粒度：每 rid）。
 

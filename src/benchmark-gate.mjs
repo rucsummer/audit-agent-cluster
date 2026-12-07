@@ -2,7 +2,7 @@
 //
 // 病根（M-01 实案，2026-11-24 调查）：机读闸与复核只有「公式重算」（silver anchor，证计算可复现），
 // 对「基准选得对不对」沉默。服务月数折算按台账自载应出勤天数算出多计 150,000.00 元，
-// 按招标文件第五章 4.2（3）约定的每月 22 天算是 160,000.00 元——差 10.18 倍，
+// 按招标文件第五章 4.2（3）约定的每月 22 天算是 160,000.00 元——同一论断两套口径，
 // 而两套算法各自公式重算都是 0 错误。口径错误是基准选择的审计判断问题，不是算术问题：
 // 重算能证「算得对」，证不了「算的是对的那个」。
 //
@@ -12,7 +12,7 @@
 // 两类判据：
 //   A 基准来源权威性（gold anchor）：多计／差异论断必须挂权威来源基准（合同／招标文件／投标文件／
 //     制度／法规），并给条款号＋原文摘录；以被审计单位单方记录（台账／自报／自制汇总表）充当基准
-//     即判不符 → REFUSE。折算类另受 DH-07 约束：折算基数取值优先级＝合同明确约定＞自然日 30
+//     即判不符 → REFUSE。折算类另受 OS-07 约束：折算基数取值优先级＝合同明确约定＞自然日 30
 //     ＞计薪天数 21.75＞默认 30；约定分母不得降为「备选」，不得以台账自载天数充当分母。
 //   B 答案前置禁令（answer-first acceptance）：验收标准＝「判断风险成立＋基准正确」，
 //     不是「复现上游写死的数字」。程序候选／执行单元的验收口径里出现结果数值
@@ -31,18 +31,18 @@
 export const AUTHORITATIVE_SOURCE_RE = /合同|协议|招标文件|投标文件|投标承诺|投标响应|中标通知|偏离表|澄清函|报价表|价格条款|费用条款|制度|办法|规定|细则|规范|准则|法规|法律|条例|国家标准|行业标准|预算批复|概算批复|立项批复|主管部门|会议纪要|董事会决议|股东会决议|章程/;
 
 /** 合同／招标一类「约定」来源（比 AUTHORITATIVE_SOURCE_RE 更窄）。
- *  折算基数是合同条款事项——制度与法规给不出「每月按几天折算」，故 DH-07 折算口径只认这一档
- *  （规则层 IT外包结算.yaml DH-07 计算逻辑：合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30）。 */
+ *  折算基数是合同条款事项——制度与法规给不出「每月按几天折算」，故 OS-07 折算口径只认这一档
+ *  （规则层 IT外包结算.yaml OS-07 计算逻辑：合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30）。 */
 export const CONTRACT_SOURCE_RE = /合同|协议|招标文件|投标文件|投标承诺|投标响应|中标通知|偏离表|澄清函|报价表|价格条款|费用条款|约定/;
 
 /** 被审计单位单方记录：不得充当基准（可作被审对象、可作线索、可作差异的一侧）。 */
 export const SELF_RECORD_RE = /台账|自载|自报|自制|自行填|自行编制|单方|被审计单位提供|供应商提供|汇总表|登记簿|明细账|序时账|内部记录|系统导出|填报|抄表|签到表|工时表/;
 
-/** 折算类语汇（DH-07 触发词）：命中即要求声明折算分母，且分母出处须是合同／招标约定。
+/** 折算类语汇（OS-07 触发词）：命中即要求声明折算分母，且分母出处须是合同／招标约定。
  *  刻意不收「月数」这类宽词——账龄月数、租期月数与折算口径无关，收进来只会制造假阳性。 */
 export const CONVERSION_RE = /折算|人月|人天|服务月数|服务时间（月）|服务时间\(月\)|计薪天数|应出勤天数|每天费用标准|整月费用标准|人天单价|(?:÷|除以|\/)\s*\d+(?:\.\d+)?\s*天/;
 
-/** 以被审计单位自载天数充当折算分母的写法（DH-07 违规主形态）。 */
+/** 以被审计单位自载天数充当折算分母的写法（OS-07 违规主形态）。 */
 export const SELF_DENOMINATOR_RE = /应出勤天数|实际出勤天数|自载天数|填报天数|台账(?:记载|填写|自载)?(?:的)?(?:应出勤|出勤|实际)?天数|出勤天数/;
 
 /** 差异／多计论断触发词：命中即进入基准闸（结论为 confirmed／finding 时）。
@@ -158,7 +158,7 @@ export function validateBenchmarkBasis(where, c) {
       + `只写条款号等于让人无从比对；摘录须与 ref 指向的同一处`);
   }
 
-  // DH-07 折算口径：合同÷约定天数为最高优先级；制度／法规不足以充当折算分母出处
+  // OS-07 折算口径：合同÷约定天数为最高优先级；制度／法规不足以充当折算分母出处
   const convTexts = [basis, c.subject, c.process, c.logic, c.negativeImpact, c.facts];
   if (isConversionClaim(...convTexts)) {
     const den = String(b.denominator ?? "").trim();
@@ -167,11 +167,11 @@ export function validateBenchmarkBasis(where, c) {
         + "分母选错，公式重算全对也是错的（M-01 实案：台账分母 150,000 元 vs 招标 22 天分母 160,000 元）");
     }
     if (!CONTRACT_SOURCE_RE.test(source)) {
-      return refuse(`折算分母出处不是合同／招标一类约定（source=「${source}」）——DH-07 折算基数取值优先级为「合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30」，`
+      return refuse(`折算分母出处不是合同／招标一类约定（source=「${source}」）——OS-07 折算基数取值优先级为「合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30」，`
         + `折算基数是合同条款事项，制度／法规给不出「每月按几天折算」；约定文件未在卷的降 suspect 并写清是敞口不是认定金额`);
     }
     if (SELF_DENOMINATOR_RE.test(den) && !CONTRACT_SOURCE_RE.test(den)) {
-      return refuse(`折算分母取被审计单位自载天数（denominator=「${den}」）——DH-07 约定优先，台账自载「应出勤天数」是被审对象不是基准；`
+      return refuse(`折算分母取被审计单位自载天数（denominator=「${den}」）——OS-07 约定优先，台账自载「应出勤天数」是被审对象不是基准；`
         + `确需以实际出勤天数折算的，须在 denominator 内写明该口径出自哪一条合同约定`);
     }
   }
@@ -263,7 +263,7 @@ export function unitAnswerFirstMisses(units = []) {
   return misses;
 }
 
-// ── 判据 A 在 S2 侧的接线：折算口径（DH-07 合同÷约定天数优先） ──────────────
+// ── 判据 A 在 S2 侧的接线：折算口径（OS-07 合同÷约定天数优先） ──────────────
 
 /** 分母 token 归一：去空白；裸数字补「天」（折算语汇里的除数就是天数，写法上常省略单位）。
  *  归一后才能跨单元比较——「÷ 22」与「22 天为唯一适用分母」必须判为同一分母，
@@ -275,7 +275,7 @@ function normDayToken(tok) {
 }
 
 /** 单元主分母提取：折算表达式里的除数，或「N 天为（唯一适用）分母」的声明。
- *  明确标为备选／参照的不作主分母——那正是 DH-07 违规形态，由 unitBenchmarkMisses 的 A 项单独报。 */
+ *  明确标为备选／参照的不作主分母——那正是 OS-07 违规形态，由 unitBenchmarkMisses 的 A 项单独报。 */
 export function primaryDenominator(unit) {
   const text = `${unit?.单元任务 ?? ""} ${unit?.单元内容 ?? ""} ${unit?.验收口径 ?? ""}`;
   if (!CONVERSION_RE.test(text)) return null;
@@ -301,7 +301,7 @@ export function primaryDenominator(unit) {
 }
 
 /**
- * 执行单元基准闸（S2 统稿后、投影前）：三项，全部只对折算类单元接线（DH-07 语汇触发），
+ * 执行单元基准闸（S2 统稿后、投影前）：三项，全部只对折算类单元接线（OS-07 语汇触发），
  * 非折算单元零影响——避免把 IT 外包的口径纪律硬套到别的业务域上。
  *   A 约定分母被降为「备选」；B 以台账自载天数充当分母；C 同一程序内单元折算分母互相冲突。
  * @returns {string[]} 缺项清单（空＝合格）
@@ -315,7 +315,7 @@ export function unitBenchmarkMisses(units = []) {
     if (!CONVERSION_RE.test(text)) continue;
     const demoted = text.match(/(\d+(?:\.\d+)?)\s*天\s*(?:\/\s*月)?\s*(?:为|作|降为|列为|当作)?\s*(备选|备用|参照|对照|次要|辅助)/);
     if (demoted) {
-      misses.push(`${id}：折算口径把约定分母（${demoted[1]} 天／月）降为「${demoted[2]}」——DH-07 折算基数取值优先级为「合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30」，`
+      misses.push(`${id}：折算口径把约定分母（${demoted[1]} 天／月）降为「${demoted[2]}」——OS-07 折算基数取值优先级为「合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30」，`
         + `合同／招标文件约定的分母是最高优先级，不得作备选口径；不采用的口径须显式排除并写明理由`);
     }
     const selfDen = text.match(/(?:÷|除以|\/|按|以|用)\s*(?:台账)?\s*(?:自载|记载|填写)?\s*(应出勤天数|实际出勤天数|出勤天数)/)
@@ -380,9 +380,9 @@ export function reviewBenchmarkBasis({ basis = "", source = "", ref = "", quote 
   if (!String(ref).trim()) reasons.push("缺条款号／章节号／页码定位，基准无法回溯核证");
   if (String(quote).trim().length < MIN_QUOTE) reasons.push(`缺基准条款原文摘录（${String(quote).trim().length} 字 < ${MIN_QUOTE} 字）`);
   if (conversion || isConversionClaim(basis, source)) {
-    if (!CONTRACT_SOURCE_RE.test(String(source))) reasons.push("折算类基准的出处不是合同／招标一类约定（DH-07：折算基数是合同条款事项，制度给不出每月按几天折算）");
+    if (!CONTRACT_SOURCE_RE.test(String(source))) reasons.push("折算类基准的出处不是合同／招标一类约定（OS-07：折算基数是合同条款事项，制度给不出每月按几天折算）");
     const den = String(basis);
-    if (SELF_DENOMINATOR_RE.test(den) && !CONTRACT_SOURCE_RE.test(den)) reasons.push("折算分母取被审计单位自载天数（DH-07 约定优先）");
+    if (SELF_DENOMINATOR_RE.test(den) && !CONTRACT_SOURCE_RE.test(den)) reasons.push("折算分母取被审计单位自载天数（OS-07 约定优先）");
   }
   return { verdict: reasons.length ? "REFUSE" : "通过", reasons };
 }

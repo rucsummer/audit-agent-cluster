@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""人读件出版链（P1-9 七件之二号落地）：本仓 issues-待审.json → issue_store 问题快照 → issue_render 渲染
+"""人读件出版链（P1-9 件）：本仓 issues-待审.json → issue_store 问题快照 → issue_render 渲染
 （措辞 = 《交付物写作规范》renderer v2：内部编号清零退附录/中文标点/证据中文定位，机读指纹只在机读版）
 → human_readable_check 机扫闸（ERROR=0）→ fieldwork_checklist 叙述式核查单。
 
@@ -33,7 +33,7 @@ def convert(workspace: Path, issues_path: Path) -> Path:
     issues, changes = [], []
     for n, it in enumerate(items, 1):
         persons = it.get("persons") or []
-        # 人读件指纹纪律：身份证号线索只存机读版（二号 issues-待审.json），人读件只留姓名——
+        # 人读件指纹纪律：身份证号线索只存机读版（issues-待审.json），人读件只留姓名——
         # 姓名承担"点名"（P1-8 entities 须在正文逐字出现），证号留核查环节
         names = [re.sub(r"[（(].*?[)）]", "", p).strip() for p in persons]
         names = [x for x in names if x]
@@ -74,7 +74,7 @@ def convert(workspace: Path, issues_path: Path) -> Path:
     snapshot = {
         "schemaVersion": 1,
         "revision": 1,
-        "project": {"id": workspace.name, "name": "历史项目 IT23 专项审计（二号集群轮）", "period": PERIOD},
+        "project": {"id": workspace.name, "name": "历史项目 IT23 专项审计", "period": PERIOD},
         "stage": "S4",
         "runStatus": "completed",
         "issues": issues,

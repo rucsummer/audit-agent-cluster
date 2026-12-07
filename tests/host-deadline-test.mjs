@@ -829,7 +829,7 @@ test("期限掐断后，同会话有自身预算的 queued 请求被接上跑完
   assert.equal(result?.status, "done", `排队请求被搁浅：${JSON.stringify(result)}`);
   const entries = (await f.run.root.commit((tx) => tx.scanEntries({ conversationId: conv.id }, 100), f.run.ctx)).items;
   assert.deepEqual(entries.filter((e) => e.kind === "pi.user").map((e) => e.model[0].content).sort(), ["测试", "队列"].sort(), "接续不得多塞用户消息");
-  assert.deepEqual(entries.filter((e) => e.kind === "cluster2.requeue").map((e) => e.model), [[]]);
+  assert.deepEqual(entries.filter((e) => e.kind === "audit.requeue").map((e) => e.model), [[]]);
 });
 
 // 清扫须先列 queued 再读预算：预算先于 submit 落盘，反过来读会把夹缝里新到的独立请求当成无预算撤走。

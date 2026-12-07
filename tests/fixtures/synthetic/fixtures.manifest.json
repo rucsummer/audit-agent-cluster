@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "testOnly": true,
-  "note": "C11 合成资料源清单（方案 §15.1）：固定真值为 verify-cluster2-v3 复算基准，任何漂移即验收失败",
+  "note": "C11 合成资料源清单（方案 §15.1）：固定真值为 verify-synthetic 复算基准，任何漂移即验收失败",
   "fixedTruth": {
     "procurement.currentLedgerTotal": 100.00,
     "procurement.currentVoucherTotal": 80.00,

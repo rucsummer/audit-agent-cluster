@@ -1,5 +1,5 @@
 // C02 §6 报告复核严格收口契约测试：红灯全拒、空 checks 须完整 coverage、上游升版即失效、
-// 真实渲染组（真 py + 真 docx + 真机检）。夹具 tests/_artifacts/cluster2-v3/c02/。
+// 真实渲染组（真 py + 真 docx + 真机检）。夹具 tests/_artifacts/synthetic/c02/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import {
 } from "../src/report-review-contract.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c02");
+const BASE = join(HERE, "_artifacts", "synthetic", "c02");
 let n = 0;
 const freshDir = () => { const d = join(BASE, `case-${++n}`); rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); return d; };
 

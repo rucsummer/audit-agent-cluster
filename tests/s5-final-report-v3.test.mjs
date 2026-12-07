@@ -16,7 +16,7 @@ import * as dr from "../src/defect-registry.mjs";
 import { computeInputSetHash, renderReportOffice, inspectReportOffice } from "../src/report-review-contract.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c02", "s5");
+const BASE = join(HERE, "_artifacts", "synthetic", "c02", "s5");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 let n = 0;
 

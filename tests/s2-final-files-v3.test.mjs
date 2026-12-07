@@ -23,7 +23,7 @@ import { writeFakeDomainPlan } from "./s2-domain-plan-fixture.mjs";
 import { lightSummaryViaDispatch } from "./s2-light-summary-fixture.mjs";
 import { withWritingContract } from "./s2-writing-fixture.mjs";
 
-const PARENT = join(process.cwd(), "tests", "_artifacts", "cluster2-v3", "c01");
+const PARENT = join(process.cwd(), "tests", "_artifacts", "synthetic", "c01");
 mkdirSync(PARENT, { recursive: true });
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 

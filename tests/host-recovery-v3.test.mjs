@@ -43,12 +43,12 @@ function fauxModels(steps) {
   return { models, faux };
 }
 
-/** 翻页扫全 cluster2.dispatch 锚任务中该 rid 的全部锚（检测"另建新锚"的唯一可信口径） */
+/** 翻页扫全 audit.dispatch 锚任务中该 rid 的全部锚（检测"另建新锚"的唯一可信口径） */
 async function scanAnchors(run, rid) {
   const out = [];
   let cursor;
   do {
-    const page = await run.root.commit((tx) => tx.scanTasks({ kind: "cluster2.dispatch" }, 100, cursor), run.ctx);
+    const page = await run.root.commit((tx) => tx.scanTasks({ kind: "audit.dispatch" }, 100, cursor), run.ctx);
     out.push(...page.items.filter((t) => t.input?.rid === rid));
     cursor = page.next;
   } while (cursor);

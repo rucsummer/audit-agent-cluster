@@ -22,7 +22,7 @@ const CHECK = {
   detailTables: [{ table: "折算复核明细", rows: 150, columns: ["月份", "服务天数", "重算月数", "台账月数", "差"] }],
 };
 
-// DH-07 合格基准：合同约定分母 22 天，四件齐，两个口径金额各挂一条原子论断
+// OS-07 合格基准：合同约定分母 22 天，四件齐，两个口径金额各挂一条原子论断
 const GOOD = {
   basis: "服务月数＝实际服务天数 ÷ 22（每月按 22 天折算）",
   source: "招标文件第五章 4.2（3）", ref: "第五章 4.2（3）",
@@ -56,14 +56,14 @@ test("S3 接线：以台账为基准来源 → REFUSE（M-01 病根形态：拿�
   assert.match(r.reason, /基准来源非权威/);
 });
 
-test("S3 接线 DH-07：折算分母取台账自载天数 → REFUSE（合同约定优先，不得替代）", () => {
+test("S3 接线 OS-07：折算分母取台账自载天数 → REFUSE（合同约定优先，不得替代）", () => {
   const r = validateCheck("P09", { ...CHECK, benchmark: { ...GOOD, denominator: "台账各月应出勤天数（18~23 天）" } });
   assert.equal(r.ok, false);
   assert.match(r.reason, /折算分母取被审计单位自载天数/);
-  assert.match(r.reason, /DH-07/);
+  assert.match(r.reason, /OS-07/);
 });
 
-test("S3 接线 DH-07：折算类缺 denominator → REFUSE，并在退件语里给出两口径金额差", () => {
+test("S3 接线 OS-07：折算类缺 denominator → REFUSE，并在退件语里给出两口径金额差", () => {
   const { denominator, ...noDen } = GOOD;
   const r = validateCheck("P09", { ...CHECK, benchmark: noDen });
   assert.equal(r.ok, false);
@@ -71,7 +71,7 @@ test("S3 接线 DH-07：折算类缺 denominator → REFUSE，并在退件语里
   assert.match(r.reason, /150,000 元 vs 招标 22 天分母 160,000 元/, "退件语须把两口径金额差写出来，让执行岗知道代价");
 });
 
-test("S3 接线 DH-07：折算分母只给制度出处 → REFUSE（折算基数是合同条款事项）", () => {
+test("S3 接线 OS-07：折算分母只给制度出处 → REFUSE（折算基数是合同条款事项）", () => {
   const r = validateCheck("P09", {
     ...CHECK,
     benchmark: { ...GOOD, source: "《信息技术服务外包管理办法》第 12 条", quote: "服务费用按月结算并考核" },
@@ -109,7 +109,7 @@ test("S3 接线：非差异论断（义务未履行类 confirmed）不被基准�
   assert.equal(r.ok, true, JSON.stringify(r));
 });
 
-// ── S2 执行单元闸：答案前置拦截 ＋ DH-07 优先级 ──────────────────────────────
+// ── S2 执行单元闸：答案前置拦截 ＋ OS-07 优先级 ──────────────────────────────
 
 test("S2 接线：验收口径预填结果数值 → 拦（M-01 P09-U2 原文）", () => {
   const units = [{
@@ -132,7 +132,7 @@ test("S2 接线：同一单元只写产出与覆盖要求 → 放行（不误伤
   assert.deepEqual(s2UnitBenchmarkGate(units), []);
 });
 
-test("S2 接线 DH-07：约定分母被降为「备选」→ 拦，并给出优先级原文", () => {
+test("S2 接线 OS-07：约定分母被降为「备选」→ 拦，并给出优先级原文", () => {
   const units = [{
     unitId: "P09-U2", programId: "P09",
     单元内容: "全量重算服务天数除以应出勤天数，同时以 22 天/月为备选分母并列一套结果，两套口径差异分列不合并",
@@ -140,11 +140,11 @@ test("S2 接线 DH-07：约定分母被降为「备选」→ 拦，并给出优�
   }];
   const misses = s2UnitBenchmarkGate(units);
   assert.ok(misses.some((m) => /降为「备选」/.test(m)), JSON.stringify(misses));
-  assert.ok(misses.some((m) => /DH-07/.test(m) && /合同明确约定＞自然日 30/.test(m)), JSON.stringify(misses));
+  assert.ok(misses.some((m) => /OS-07/.test(m) && /合同明确约定＞自然日 30/.test(m)), JSON.stringify(misses));
   assert.ok(misses.some((m) => /折算分母取被审计单位单方记录的「应出勤天数」/.test(m)), JSON.stringify(misses));
 });
 
-test("S2 接线 DH-07：同一程序内两单元分母冲突 → 拦（U1 用 22 天、U2 用台账自载天数）", () => {
+test("S2 接线 OS-07：同一程序内两单元分母冲突 → 拦（U1 用 22 天、U2 用台账自载天数）", () => {
   const units = [
     { unitId: "P09-U1", programId: "P09", 单元内容: "取招标文件第五章 4.2（3）折算条款原文入表头", 验收口径: "22 天/月为唯一适用分母的条款出处（条款号加页码加原文摘录）入表头" },
     { unitId: "P09-U2", programId: "P09", 单元内容: "以台账自载应出勤天数为分母重算服务月数", 验收口径: "全量有重算值与差值" },

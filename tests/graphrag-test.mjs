@@ -43,7 +43,7 @@ section("T1 util：确定性序列化/数字提取/相似度");
 ok("stableStringify 键排序", stableStringify({ b: 1, a: [2, { d: 3, c: 4 }] }) === '{"a":[2,{"c":4,"d":3}],"b":1}');
 ok("extractNumbers 千分位/小数", [...extractNumbers("金额28,000元/月，15500元，0.5月，3天")].sort().join(",") === "0.5,15500,28000");
 ok("extractNumbers 忽略单位数", extractNumbers("第3条 5人").size === 0);
-ok("similarity 一字差", Math.abs(similarity("某软件公司", "某软件公司（OCR 变体）") - 0.875) < 1e-9);
+ok("similarity 一字差", Math.abs(similarity("东联软件股份公司", "东联软股份公司") - 0.875) < 1e-9);
 ok("foldWidth 全角转半角", foldWidth("ＡＢＣ（）") === "ABC()");
 {
   const { parseJsonTail } = await import("../src/graphrag/model.mjs");
@@ -101,7 +101,7 @@ ok("表格密度信号", tableDensity("<td>".repeat(25)).dense && tableDensity("
 
 // ---------- T4 extract ----------
 section("T4 extract：解析/gleaning/截断/缓存");
-const sampleOut = fakeExtractOutput("某软件公司 张三 28,000元/月");
+const sampleOut = fakeExtractOutput("东联软件股份公司 张三 28,000元/月");
 const parsed = parseRecords(sampleOut, "tu-test");
 ok("解析实体/关系", parsed.entities.length >= 3 && parsed.relationships.length >= 2 && parsed.bad.length === 0);
 const stuck = parseRecords('("entity"<|>测试公司<|>组织机构<|>描述)<|COMPLETE|>', "u");
@@ -111,19 +111,19 @@ ok("gleaning 表格定点1", gleaningFor({ table: { dense: true } }) === 1 && gl
 ok("gleaning 禁2", gleaningFor({ table: { dense: true } }, 5) === 1);
 {
   const { client, state } = mkClient();
-  const r = await extractUnit("tu-g1", "某软件公司 张三", client, { gleaning: 1 });
+  const r = await extractUnit("tu-g1", "东联软件股份公司 张三", client, { gleaning: 1 });
   ok("g1＝extract＋continue（无 LOOP）", state.byStage.extract === 1 && state.byStage.continue === 1 && !state.byStage.loop1);
   ok("g1 补充实体并入", r.entities.some((e) => e.title === "补充单据"));
 }
 {
   const { client, state } = mkClient({ truncateFirst: true });
-  const r = await extractUnit("tu-trunc", "某软件公司 张三", client, { gleaning: 0, maxTokens: 8192 });
+  const r = await extractUnit("tu-trunc", "东联软件股份公司 张三", client, { gleaning: 0, maxTokens: 8192 });
   ok("截断升档重跑", state.calls.length === 2 && r.truncated === false && r.entities.length >= 2);
 }
 {
   const cacheDir = join(WORK, "cache_t4");
   const { client, state } = mkClient({}, join(cacheDir, "responses"));
-  const units = [{ id: "tu-c1", text: "某软件公司 张三", occ: { quality: { grade: "ok" }, table: { dense: false } } }];
+  const units = [{ id: "tu-c1", text: "东联软件股份公司 张三", occ: { quality: { grade: "ok" }, table: { dense: false } } }];
   await extractAll(units, client, cacheDir, { concurrency: 1 });
   const callsAfterFirst = state.calls.length;
   const r2 = await extractAll(units, client, cacheDir, { concurrency: 1 });
@@ -138,17 +138,17 @@ ok("gleaning 禁2", gleaningFor({ table: { dense: true } }, 5) === 1);
 
 // ---------- T5 normalize ----------
 section("T5 normalize：规则/三档裁决/守卫");
-ok("规则归一化全角括号", ruleNormalize("某数据（示例）公司 ") === "某数据（示例）公司");
+ok("规则归一化全角括号", ruleNormalize("某数据（示例）公司 ") === "某数据(示例)公司");
 ok("角色词改型", cleanType("甲方", "组织机构").type === "岗位/角色" && cleanType("招标人", "组织机构").flags.includes("generic_role"));
 ok("裸短编号丢弃", cleanType("01", "单据/文件").drop === true);
 ok("身份证归单据标记", cleanType("11010119900101004X", "人员").type === "单据/文件" && cleanType("11010119900101004X", "人员").flags.includes("identifier"));
-ok("分公司守卫", branchGuard("某软件公司", "某软件公司滨海分公司") && !branchGuard("某软件公司", "某软件公司（OCR 变体）"));
+ok("分公司守卫", branchGuard("东联软件股份公司", "东联软件股份公司滨海分公司") && !branchGuard("东联软件股份公司", "东联软股份公司"));
 {
   const mentions = [
-    { title: "某软件公司", type: "组织机构", description: "d1", source_id: "u1" },
-    { title: "某软件公司", type: "组织机构", description: "d2", source_id: "u2" },
-    { title: "某软件公司（OCR 变体）", type: "组织机构", description: "d3", source_id: "u3" },
-    { title: "某软件公司滨海分公司", type: "组织机构", description: "d4", source_id: "u4" },
+    { title: "东联软件股份公司", type: "组织机构", description: "d1", source_id: "u1" },
+    { title: "东联软件股份公司", type: "组织机构", description: "d2", source_id: "u2" },
+    { title: "东联软股份公司", type: "组织机构", description: "d3", source_id: "u3" },
+    { title: "东联软件股份公司滨海分公司", type: "组织机构", description: "d4", source_id: "u4" },
     { title: "张三", type: "人员", description: "p1", source_id: "u1" },
     { title: "张王", type: "人员", description: "p2", source_id: "u3" },  // 与张三同长两字、首字同、尾字异（一字差）
     { title: "甲方", type: "组织机构", description: "r", source_id: "u1" },
@@ -157,8 +157,8 @@ ok("分公司守卫", branchGuard("某软件公司", "某软件公司滨海分�
   const { client } = mkClient(); // 裁决全 N（保守）
   const norm = await normalizeEntities(mentions, { client });
   const org = norm.clusters.filter((c) => c.type === "组织机构");
-  ok("OCR 变体自动并（≥0.86）", org.some((c) => c.title === "某软件公司" && c.variants.some((v) => v.title === "某软件公司（OCR 变体）")));
-  ok("分公司不并", org.some((c) => c.title === "某软件公司滨海分公司"));
+  ok("OCR 变体自动并（≥0.86）", org.some((c) => c.title === "东联软件股份公司" && c.variants.some((v) => v.title === "东联软股份公司")));
+  ok("分公司不并", org.some((c) => c.title === "东联软件股份公司滨海分公司"));
   ok("人员一字差不自动并（全N裁决）", norm.clusters.filter((c) => c.type === "人员").length === 2);
   ok("人员候选进模型档", norm.adjudications.some((a) => a.tier === "model" && a.reason === "人员一字差"));
   ok("角色词聚簇改型", norm.clusters.some((c) => c.title === "甲方" && c.type === "岗位/角色"));
@@ -175,25 +175,25 @@ ok("分公司守卫", branchGuard("某软件公司", "某软件公司滨海分�
 section("T6 graph：合并/悬空/确定性");
 {
   const mentions = [
-    { title: "某软件公司", type: "组织机构", description: "供应商", source_id: "u1" },
-    { title: "某软件公司", type: "组织机构", description: "乙方", source_id: "u2" },
+    { title: "东联软件股份公司", type: "组织机构", description: "供应商", source_id: "u1" },
+    { title: "东联软件股份公司", type: "组织机构", description: "乙方", source_id: "u2" },
     { title: "张三", type: "人员", description: "服务人员", source_id: "u1" },
     { title: "28,000元/月", type: "金额", description: "月单价", source_id: "u1" },
   ];
   const unitResults = [
     { unit_id: "u1", entities: mentions.filter((m) => m.source_id === "u1"), relationships: [
-      { source: "张三", target: "某软件公司", description: "服务关系", weight: 8, source_id: "u1" },
+      { source: "张三", target: "东联软件股份公司", description: "服务关系", weight: 8, source_id: "u1" },
       { source: "张三", target: "28,000元/月", description: "结算单价", weight: 7, source_id: "u1" },
       { source: "张三", target: "不存在实体", description: "悬空", weight: 5, source_id: "u1" },
       { source: "张三", target: "张三", description: "自环", weight: 5, source_id: "u1" },
     ] },
     { unit_id: "u2", entities: mentions.filter((m) => m.source_id === "u2"), relationships: [
-      { source: "某软件公司", target: "张三", description: "反向同对", weight: 6, source_id: "u2" },
+      { source: "东联软件股份公司", target: "张三", description: "反向同对", weight: 6, source_id: "u2" },
     ] },
   ];
   const norm = await normalizeEntities(mentions, {});
   const g = buildGraph(unitResults, norm);
-  ok("实体描述合并去重", g.entities.find((e) => e.title === "某软件公司").descriptions.length === 2);
+  ok("实体描述合并去重", g.entities.find((e) => e.title === "东联软件股份公司").descriptions.length === 2);
   ok("无向关系去重＋权重和", g.relationships.length === 2 && g.relationships.find((r) => r.description.includes("服务关系")).weight === 14);
   ok("悬空丢弃留痕", g.dangling.length === 1 && g.dangling[0].target === "不存在实体");
   ok("自环不入图", !g.relationships.some((r) => r.source === r.target));

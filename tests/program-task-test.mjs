@@ -1,4 +1,4 @@
-// program 任务（cluster2.program）真引擎自测：真 Harness + faux 模型，覆盖四条——
+// program 任务（audit.program）真引擎自测：真 Harness + faux 模型，覆盖四条——
 //   1. happy：派发→回答→done
 //   2. 看门狗：挂死（无流）→ idle-watchdog 掐断 → 持久退避 → 同会话续跑成功（retries=1）
 //   3. 崩溃重挂：任务睡在 poll 时关掉 harness 再开，任务自己醒来补账（findProgramTask）
@@ -14,7 +14,7 @@ import { LiveDoc, defineTask } from "@earendil-works/pi-durable";
 
 // 合成子会话链用的探针任务类型（createTask 只认 defineTask 定义的类型，不接受裸字符串 kind）
 const ProbeTask = defineTask({
-  name: "cluster2.probe",
+  name: "audit.probe",
   version: 1,
   initial: () => ({}),
   phases: { idle: async () => {} },

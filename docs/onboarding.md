@@ -29,7 +29,7 @@
 
 ## 目录地图
 
-见 README「目录地图」。方法论权威链：`docs/sop/审计编排-playbook.md`（总纲）→ `docs/阶段编排.md`（段规格）→ `docs/sop/` 各专项规格 → `规则层/`（可执行规则）→ `industry/`（参数）。
+见 README「目录地图」。方法论权威链：`docs/sop/审计编排-playbook.md`（总纲）→ `docs/普通Pi会话编排_详细解决方案.md`（段编排规格）→ `docs/sop/` 各专项规格 → `规则层/`（可执行规则）→ `industry/`（参数）。
 
 ## 干活纪律（摘要，全文见 AGENTS.md）
 

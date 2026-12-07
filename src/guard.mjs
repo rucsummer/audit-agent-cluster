@@ -2,11 +2,8 @@
 // 与段末批跑 gates.mjs 分工：出口闸查产物，过程闸查动作——签发类越界写在发生时刻即被拦
 // 软引导（P2a，非拦截）：非提取岗 read 原始 PDF 时 console.warn 提示优先 read_parsed——不硬拦（bash 绕行已知接受）。
 // 三层拦截口径：
-//   ① FORBIDDEN_PATTERNS 禁写+禁读（blind 产物/答案键/历史各轮产出）——read 也在拦截面，
-//     否则禁读清单对 read 工具形同虚设；
-//     FORBIDDEN_WRITE_ONLY 只禁写（历史项目原件区 pilot_it23）：2026-10-22 用户裁定 agent 可翻原件
-//     （设计：doc-extractor 维护资料清单，其他 agent 先查清单再按事项翻原件），
-//     但原件永远禁写（2026-10-12 只读红线不变）；
+//   ① FORBIDDEN_PATTERNS 禁写+禁读（答案键/评估区）——read 也在拦截面，否则禁读清单对 read 工具形同虚设；
+//     FORBIDDEN_WRITE_ONLY 只禁写（审计原件区可读、永远禁写——只读红线）；
 //   ② WRITE_PROTECTED_PREFIXES 全员写保护：extracted/ 语料 + project_profile/ 立项档案
 //     （审计资料只读红线，2026-10-12 用户裁定：审计资料任何 agent 不得改写）
 //   ②的通道口径（fix② 对齐评审 M4 已裁决例外，不新创政策）：project_profile/ 下 suspicions/<疑点id>/
@@ -175,25 +172,19 @@ import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
 import { authorizeFinalPath } from "./final-path-policy.mjs"; // C04：最终路径裁决（注册表钩子层与参数/底层共用同一规则）
 
 export const FORBIDDEN_PATTERNS = [
-  "dh_blind",        // 历史盲测轮产物与现场
-  "p0_pilot",        // 历史项目各轮产出
-  "p1_pilot_blind",   // 历史盲测轮（模式精确到 _blind 后缀）
-  "blind5",   // 历史盲测轮
   "/benchmark/",     // 答案键区（评分卡/基准）
   "/eval/",
   "答案键",
 ];
 
-// 只禁写、放行读（①的另一半）：历史项目原件区。2026-10-22 用户裁定原件可看——
-// 此前 pilot_it23 在禁读名单是盲测隔离纪律的遗留，直接导致 S3 六个程序反复撞
-// "调阅原件"缺口（p5-f2b/f2c 实跑取证）；写拦截保留，审计资料只读红线不动。
-export const FORBIDDEN_WRITE_ONLY = ["pilot_it23"];
+// 只禁写、放行读（①的另一半）：审计原件区可读禁写（只读红线）。
+export const FORBIDDEN_WRITE_ONLY = ["extracted_archives/"];
 
 // ② 全员写保护前缀（项目根相对 或 绝对路径中的目录段；审计资料只读红线）
 export const WRITE_PROTECTED_PREFIXES = ["extracted/", "project_profile/"];
 
 // ⑤ 审批面写保护（v0.8.25 P1 flow-v2 B05/F03）：批准/清账/反馈箱/待办只走受控入口
-// （runner 代码与人），agent 工具三通道一律禁写——否则"无意见"首行、D-xx 账、blind 授权文件、
+// （runner 代码与人），agent 工具三通道一律禁写——否则"无意见"首行、裁决账、
 // handoff 清账都可被业务 agent 伪造出自签批准。匹配用 norm 后小写段。
 export const APPROVAL_PROTECTED = [
   "反馈/",                // 反馈箱：首行"无意见"=伪造通过的直接入口

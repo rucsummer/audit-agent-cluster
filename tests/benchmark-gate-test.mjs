@@ -1,6 +1,6 @@
 // 基准正确性审查闸（gold anchor）单元测试——src/benchmark-gate.mjs 的判据自证。
 // 夹具全部取自 M-01 实案原文（p1_dh-v3-real/deliverables/units.json 的 P09-U1／P09-U2、
-// 规则层/IT外包结算.yaml 的 DH-07），不用合成串——合成串只能证明正则能匹配我想象中的写法，
+// 规则层/IT外包结算.yaml 的 OS-07），不用合成串——合成串只能证明正则能匹配我想象中的写法，
 // 真实原文才能证明这道闸拦得住那次真实漏过。
 // 用法：node --test tests/benchmark-gate-test.mjs
 import { test } from "node:test";
@@ -69,39 +69,39 @@ test("答案前置：程序候选侧同一判据（预期证据里预填结果�
   assert.deepEqual(proposalAnswerFirstMisses([{ 事项名称: "x", 预期证据: "折算复核明细表（全量）" }]), []);
 });
 
-// ── 判据 A：折算口径（DH-07 合同÷22 优先） ──────────────────────────────────
+// ── 判据 A：折算口径（OS-07 合同÷22 优先） ──────────────────────────────────
 
-test("DH-07：约定分母被降为「备选」报缺（M-01 原文「以22天/月为备选分母」）", () => {
+test("OS-07：约定分母被降为「备选」报缺（M-01 原文「以22天/月为备选分母」）", () => {
   const misses = unitBenchmarkMisses([UNIT_U2]);
   assert.ok(misses.some((m) => /降为「备选」/.test(m)), JSON.stringify(misses));
-  assert.ok(misses.some((m) => /DH-07/.test(m) && /合同明确约定＞自然日 30/.test(m)), "退件语须给出 DH-07 优先级原文");
+  assert.ok(misses.some((m) => /OS-07/.test(m) && /合同明确约定＞自然日 30/.test(m)), "退件语须给出 OS-07 优先级原文");
 });
 
-test("DH-07：以台账自载应出勤天数为分母报缺（M-01 原文「服务天数除以应出勤天数」）", () => {
+test("OS-07：以台账自载应出勤天数为分母报缺（M-01 原文「服务天数除以应出勤天数」）", () => {
   const misses = unitBenchmarkMisses([UNIT_U2]);
   assert.ok(misses.some((m) => /折算分母取被审计单位单方记录的「应出勤天数」/.test(m)), JSON.stringify(misses));
 });
 
-test("DH-07：同一程序内单元折算分母冲突报缺（U1＝22天 vs U2＝应出勤天数）", () => {
+test("OS-07：同一程序内单元折算分母冲突报缺（U1＝22天 vs U2＝应出勤天数）", () => {
   assert.equal(primaryDenominator(UNIT_U1), "22天");
   assert.equal(primaryDenominator(UNIT_U2), "应出勤天数");
   const misses = unitBenchmarkMisses([UNIT_U1, UNIT_U2]);
   assert.ok(misses.some((m) => m.startsWith("P09：同一程序内单元折算分母冲突")), JSON.stringify(misses));
 });
 
-test("DH-07：合规单元（合同÷22 为唯一分母、无备选降级）零报缺", () => {
+test("OS-07：合规单元（合同÷22 为唯一分母、无备选降级）零报缺", () => {
   const ok1 = { unitId: "P09-U1", programId: "P09", 单元内容: "取合同约定折算条款原文", 验收口径: U1_ACCEPT };
   const ok2 = { unitId: "P09-U3", programId: "P09", 单元内容: "按每月 22 天折算服务月数＝实际服务天数 ÷ 22，与台账记载逐条比对", 验收口径: "全量 150 条有重算值；不符行须逐条追溯到结算单" };
   assert.deepEqual(unitBenchmarkMisses([ok1, ok2]), []);
   assert.equal(primaryDenominator(ok2), "22天");
 });
 
-test("DH-07：非折算类单元不接线（物业域「逐笔勾稽」不套 IT 外包口径纪律）", () => {
+test("OS-07：非折算类单元不接线（物业域「逐笔勾稽」不套 IT 外包口径纪律）", () => {
   assert.equal(primaryDenominator({ unitId: "P001-U1", programId: "P001", 单元内容: "采购台账与付款凭证逐笔勾稽", 验收口径: "勾稽一致" }), null);
   assert.deepEqual(unitBenchmarkMisses([{ unitId: "P001-U1", programId: "P001", 单元内容: "采购台账与付款凭证逐笔勾稽", 验收口径: "勾稽一致" }]), []);
 });
 
-test("折算语汇识别：收 DH-07 词族，不收「月数」这类宽词（账龄月数与折算无关）", () => {
+test("折算语汇识别：收 OS-07 词族，不收「月数」这类宽词（账龄月数与折算无关）", () => {
   assert.equal(isConversionClaim("服务月数按 22 天折算"), true);
   assert.equal(isConversionClaim("人天单价＝整月费用标准 ÷ 折算基数"), true);
   assert.equal(isConversionClaim("实际服务天数 ÷ 22 天"), true);
@@ -167,7 +167,7 @@ test("基准闸：缺条款号 → REFUSE；原文摘录过短 → REFUSE", () =
   assert.match(short.reason, /原文摘录缺失或过短/);
 });
 
-test("基准闸 DH-07：折算类缺 denominator → REFUSE", () => {
+test("基准闸 OS-07：折算类缺 denominator → REFUSE", () => {
   const { denominator, ...noDen } = GOOD_BENCH;
   const r = validateBenchmarkBasis("P09/P09-C1", { ...baseCheck, benchmark: noDen });
   assert.equal(r.ok, false);
@@ -175,7 +175,7 @@ test("基准闸 DH-07：折算类缺 denominator → REFUSE", () => {
   assert.match(r.reason, /150,000 元 vs 招标 22 天分母 160,000 元/);
 });
 
-test("基准闸 DH-07：折算分母出处只给制度 → REFUSE（折算基数是合同条款事项）", () => {
+test("基准闸 OS-07：折算分母出处只给制度 → REFUSE（折算基数是合同条款事项）", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", {
     ...baseCheck,
     benchmark: { ...GOOD_BENCH, source: "《外包服务管理办法》第 12 条", quote: "服务费用按月结算并考核" },
@@ -184,7 +184,7 @@ test("基准闸 DH-07：折算分母出处只给制度 → REFUSE（折算基数
   assert.match(r.reason, /折算分母出处不是合同／招标一类约定/);
 });
 
-test("基准闸 DH-07：denominator 取台账自载应出勤天数 → REFUSE（约定优先）", () => {
+test("基准闸 OS-07：denominator 取台账自载应出勤天数 → REFUSE（约定优先）", () => {
   const r = validateBenchmarkBasis("P09/P09-C1", { ...baseCheck, benchmark: { ...GOOD_BENCH, denominator: "台账各月应出勤天数" } });
   assert.equal(r.ok, false);
   assert.match(r.reason, /折算分母取被审计单位自载天数/);
@@ -295,10 +295,10 @@ test("verifier：台账基准 → REFUSE 并给理由；招标条款基准 → �
   assert.deepEqual(good, { verdict: "通过", reasons: [] });
 });
 
-test("verifier：折算类基准只给制度出处 → REFUSE（DH-07 折算基数是合同条款事项）", () => {
+test("verifier：折算类基准只给制度出处 → REFUSE（OS-07 折算基数是合同条款事项）", () => {
   const r = reviewBenchmarkBasis({ basis: "服务月数折算", source: "《外包服务管理办法》第 12 条", ref: "第 12 条", quote: "服务费用按月结算并考核" });
   assert.equal(r.verdict, "REFUSE");
-  assert.ok(r.reasons.some((x) => /DH-07/.test(x)), JSON.stringify(r.reasons));
+  assert.ok(r.reasons.some((x) => /OS-07/.test(x)), JSON.stringify(r.reasons));
 });
 
 // ── 真实交付件回归（不是合成串：跑在出厂的 p1_dh-v3-real/deliverables/units.json 上） ──────
@@ -306,7 +306,7 @@ test("verifier：折算类基准只给制度出处 → REFUSE（DH-07 折算基�
 // 实测（2026-11-25，80 个执行单元）：答案前置命中 30 处、涉 15 个单元（P03-U3／P09-U2／P11-U3／
 // P25-U1 等，验收口径里写着「118 条不符」「净 +7.23 月」「合计 2636040 元」这类结果数值）；
 // 折算基准命中 0 处——该件的 P09 已按招标文件第五章 4.2（3）改成「每月 22 天…22 天为适用基准，
-// 优先于台账记载值」，DH-07 违规形态在出厂前已被人工修掉。两个数字都要留档：
+// 优先于台账记载值」，OS-07 违规形态在出厂前已被人工修掉。两个数字都要留档：
 // 前者说明答案前置是系统性写法而非 P09 一处，后者说明基准闸对已改正的写法是真阴性不是漏报。
 
 const REAL_UNITS = new URL("../p1_dh-v3-real/deliverables/units.json", import.meta.url);
@@ -322,7 +322,7 @@ test("真实件：时→日折算除数（每天除以 8）不被当成月折算
   assert.equal(primaryDenominator(u1), "22天", "主分母须取月折算的 22，不得取时折算的 8");
 });
 
-test("真实件：DH-07 折算基准零缺（出厂件已改成招标 22 天口径），且折算单元主分母彼此一致", async () => {
+test("真实件：OS-07 折算基准零缺（出厂件已改成招标 22 天口径），且折算单元主分母彼此一致", async () => {
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   let units;
@@ -341,7 +341,7 @@ test("真实件：答案前置命中确实指向真实单元号（命中不是�
   const misses = unitAnswerFirstMisses(units);
   const ids = new Set(units.map((u) => u.unitId));
   for (const m of misses) assert.ok(ids.has(m.split("·")[0]), `命中串须以真实 unitId 开头：${m.slice(0, 40)}`);
-  console.log(`[真实件] units=${units.length} 答案前置命中=${misses.length} 处，涉 ${new Set(misses.map((m) => m.split("·")[0])).size} 个单元；折算基准缺=0（出厂件已按 DH-07 修正）`);
+  console.log(`[真实件] units=${units.length} 答案前置命中=${misses.length} 处，涉 ${new Set(misses.map((m) => m.split("·")[0])).size} 个单元；折算基准缺=0（出厂件已按 OS-07 修正）`);
 });
 
 // ── 闸的边界（明确写清什么不进 gold 闸，避免"到处都要挂条款原文"把闸淹掉） ──────────

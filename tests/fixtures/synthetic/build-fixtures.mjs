@@ -1,6 +1,6 @@
 // C11 合成资料构建器（方案 §15.1）：把 CSV/描述源物化成真实 XLSX/PDF（真实 Python：openpyxl + PyMuPDF）。
 // 幂等：内容指纹不变则跳过重写；全部产物内嵌 TEST_ONLY 标记。
-// 用法：node tests/fixtures/cluster2-v3/build-fixtures.mjs
+// 用法：node tests/fixtures/synthetic/build-fixtures.mjs
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

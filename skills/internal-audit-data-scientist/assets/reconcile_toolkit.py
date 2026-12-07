@@ -84,7 +84,7 @@ def _cand_fns():
 def align_ids(sa, sb):
     """自动选择两表账号/编码字段的规范化策略。选优按 (唯一值交集, 行覆盖数) **双指标**：
     交集相同时取行覆盖更多者，避免平分保留先遍历策略而少覆盖行。
-    （2026-09-10 信科资金核对实测缺陷：「原样/去前导0」与「去前导0+后缀」交集同为 5，
+    （2026-09-10 资金核对实测缺陷：「原样/去前导0」与「去前导0+后缀」交集同为 5，
       旧版平分取先遍历者，少覆盖 11 行 B 侧记录。）
     返回 dict(交集数, 覆盖行数, A策略, B策略, fa, fb)；用 fa/fb 应用后再核对。
     覆盖行数 = A 侧取值落在交集内的行数 + B 侧同，衡量规范化后真正可参与核对的行量。"""
@@ -199,7 +199,7 @@ def daily_net_recon(dates_a, signed_a, dates_b, signed_b, tol=0.01, common_range
 
     common_range=True（默认）：分母裁到两表的**共同日期区间** [max(起), min(止)]，而非日期并集。
     并集口径会把大量"单侧根本没数据"的日子算进分母，对平占比失去审计意义
-    （2026-09-10 信科实测：并集口径 118/819 天 = 14.41%）。
+    （2026-09-10 实测：并集口径 118/819 天 = 14.41%）。
     传 common_range=False 可回到旧的并集口径；返回值的「口径」字段会标明用的哪种。"""
     na = pd.Series(list(signed_a), index=list(dates_a)).groupby(level=0).sum()
     nb = pd.Series(list(signed_b), index=list(dates_b)).groupby(level=0).sum()
@@ -361,7 +361,7 @@ def compliance_check(concl_text, log_lines, record_df, nb=None, journal_path=Non
       · guard_verify —— 源码匹配 / 跑了却没留下 / 凭据 / 哈希链四类检查，硬问题必须 0 条。
 
     所有诊断**先全部算完打印、再统一 assert** —— 一次看到全部问题，不用逐轮试错
-    （2026-09-10 信科第 2 段首次 compliance_check 报 34 个未溯源数字，逐轮修花了十几轮）。
+    （2026-09-10 第 2 段首次 compliance_check 报 34 个未溯源数字，逐轮修花了十几轮）。
     strict_nb=False 只打印不拦截（中途自检用；**正式交付不要用**）。"""
     bad = check_numbers(concl_text, log_lines)
     errs = check_record(record_df)
@@ -436,7 +436,7 @@ def audit_profile(df, name):
             d['带符号记账'] = _is_signed_col(df, c)
             if (s < 0).any():
                 # 带符号列的 50% 分位数落在符号边界上、无业务含义。
-                # 2026-09-10 信科实测：报 0.01，实际 abs 中位数 17,654 —— 险被误判为重大异常。
+                # 2026-09-10 历史任务实测：报 0.01，实际 abs 中位数数万级 —— 险被误判为重大异常。
                 a = s.abs()
                 d['abs中位数'] = round(float(a.median()), 2)
                 d['abs_P95'] = round(float(a.quantile(0.95)), 2)
@@ -458,7 +458,7 @@ def scan_anomalies(df, name, key_cols=None):
     返回 DataFrame(疑点, 度量, 证据)；无任何发现时返回空表。
 
     key_cols：显式指定"同键重复笔"的键列。**宽表（几十列）必须显式传** —— 自动 detect
-    在宽表上会误识（2026-09-10 信科 81 列实测：把「贷方控制范围」当 direction、
+    在宽表上会误识（2026-09-10 历史任务 81 列实测：把「贷方控制范围」当 direction、
     「金税发票号码」当 account），导致重复笔数字失真。不传时自动剔除缺失>50%的列并去重。"""
     rows = []
     n = len(df)
@@ -1568,7 +1568,7 @@ def _guard_strength(cell_src, j_src, min_len=20, fuzzy_ratio=0.90):
     强度 2 是为「零转写回填」模式准备的：agent 在内核里用 exec(compile(src)) +
     redirect_stdout 重跑某格源码并机器捕获输出，再把 src 原样写成 notebook cell。
     此时守护日志记的是**包装层代码**（内含 src 字符串字面量），cell 记的是**内层代码**，
-    两者严格相等比较必然 100% 失配 —— 2026-09-10 信科实测：旧版 40 条需解释（其中 37 条
+    两者严格相等比较必然 100% 失配 —— 2026-09-10 历史任务实测：旧版 40 条需解释（其中 37 条
     是 cell 侧假阳性），改用包含匹配后降到 4 条。
 
     强度 1 兜住剩下那类：包装层里嵌的字面量与最终 cell 有微小差异（执行后又微调过 cell），
@@ -1592,7 +1592,7 @@ def _guard_line_cov(cell_raw, j_raw, min_line_len=8):
     """cell 源码的**行覆盖率**：有多少非平凡行原样出现在某条执行记录里。
 
     比 difflib 整体相似度更适合"包装层"场景：一次执行里可能同时写 code cell 和 markdown
-    cell（cc(...) + md(...)），中间夹着大段说明文字，整体 ratio 被稀释（2026-09-10 信科
+    cell（cc(...) + md(...)），中间夹着大段说明文字，整体 ratio 被稀释（2026-09-10 历史任务
     实测 cell[24] ratio 仅 0.642、包含匹配也断），但它的每一行代码都确实在记录里。
     返回 (覆盖率, 命中行数, 参与比对行数)；只对长度 ≥ min_line_len 的行计分，避免空行
     和孤立括号白送分。"""
@@ -1613,7 +1613,7 @@ def _guard_canon(t):
     含正则（如 r'\\d'），**日志记的是原始源码文本 `\\\\d`，notebook cell 记的是求值后的
     字符串值 `\\d`** —— 纯反斜杠加倍差异，与代码内容无关。
 
-    2026-09-10 信科实测：这一条让 cell[54] 的行覆盖率停在 88.5%（阈值 90%）而被误判为
+    2026-09-10 历史任务实测：这一条让 cell[54] 的行覆盖率停在 88.5%（阈值 90%）而被误判为
     硬问题；归一后 4 个残格全部 100% 覆盖，且经子 agent 独立验证**不产生任何新的假匹配**
     （唯一新配对 cell[38]↔seq23 在归一前 ratio 已 0.945，r_raw == r_can）。
     **只在近似档用，不动包含档**，把放宽范围压到最小。"""
@@ -1800,7 +1800,7 @@ def guard_verify(nb, journal_path=None, admin_pats=None, min_contain_len=20,
 # v2.1.4（2026-09-26）：JE 凭证测试族（外部 25 个测试 + 本地 2 个 + 复合评分 + 前置完整性闸）
 #   为什么做：v2.1.3 补了"多表关联"，但"序时账内部的凭证级异常特征"仍是空白——
 #   外部调研抓到一份完整的 25 测试清单（时序/金额/科目/过账人与审批四大家族）与
-#   一套复合评分模型，而**信科 B 表本身就是序时账**，可以立刻用真数据验证，
+#   一套复合评分模型，而**历史任务 B 表（序时账）**，可以立刻用真数据验证，
 #   不像审计抽样那样缺参数空转。
 #   新增：
 #     je_map_cols(df, cols=None)      列→角色映射（18 个角色，中文/SAP 列名关键词探测）；
@@ -1935,7 +1935,7 @@ def guard_verify(nb, journal_path=None, admin_pats=None, min_contain_len=20,
 #     提交时间可查，**不足以判定 09-17 是笔误还是确为该日**。故此处不擅改历史日期，只标出。
 # v2.1.2（2026-09-17，nb-cli 三设计移植，评估记录见 SKILL.md 修订表）：
 #   ① nb_outline / nb_cell_dump：notebook 紧凑读视图——回看结构时图与长输出只报
-#      类型+大小、内容不进上下文，要看按格索取（信科那本 231 格约 1MB，全量回读
+#      类型+大小、内容不进上下文，要看按格索取（历史任务那本 231 格约 1MB，全量回读
 #      必塞爆 agent 上下文，此前每段都要手写一次性过滤脚本）；
 #   ② fig_payload 内容哈希命名：path 传目录时自动 fig_<sha8>.png（防覆盖、幂等、
 #      可追溯），sha8 一并写进 output 的 metadata.rt_fig；
@@ -1981,7 +1981,7 @@ def _kernel_id():
 
 
 def _tokens_strict(text):
-    """比 _tokens 严一档的数字抽取，消掉 2026-09-10 信科第 2 段实测到的两类假阳性。
+    """比 _tokens 严一档的数字抽取，消掉 2026-09-10 历史任务第 2 段实测到的两类假阳性。
 
     `compliance_check` 首次 assert 失败时报了 **34 个"未溯源数字"**，逐 token 定位后其中
     两类根本不是数据：
@@ -2216,7 +2216,7 @@ def save_checkpoint(path, mode=None, data_sources=None, notebook_path=None,
     入档：模式、疑点账本全表、attention 历史、轮次、覆盖矩阵(seen)、数据源指纹、
     notebook 路径、kernel_id、下一段计划、守护链头、工具箱版本。
     **不入档：DataFrame**（太大）—— 靠 `data_sources[].口径` + 指纹在新内核里重读重建。
-    信科那两张表（21,082×13 与 17,347×81）实测重读约 40 秒，比整段重跑便宜两个数量级。
+    历史任务那两张表（21,082×13 与 17,347×81）实测重读约 40 秒，比整段重跑便宜两个数量级。
 
     data_sources: [{'name','path','df'(可选),'口径'(可选)}] 或裸路径列表。
     dfs: {'name': df}，可选，仅为把行列数写进指纹。
@@ -2269,7 +2269,7 @@ def save_checkpoint(path, mode=None, data_sources=None, notebook_path=None,
     print(f'  守护链头={str((ck["guard"] or {}).get("chain_head"))[:16]}  '
           f'notebook={ck["notebook_path"]}')
     print('  接续方式：任何新会话/新内核读此文件即可，**不依赖 pi-subagents resume**')
-    # 状态空转告警（2026-09-10 信科第 1+2 段的实测缺口）：整段分析做完了、
+    # 状态空转告警（2026-09-10 历史任务第 1+2 段的实测缺口）：整段分析做完了、
     # guard_journal 涨到 362KB、record/rec2 在手，但账本与轮次一条没喂 ——
     # 疑点只活在 DataFrame 和 markdown 里。后果是 coverage_check / convergence_report
     # 永远不可能通过，agent 也报不出"差哪几条"。当场说破，不等到收尾才发现。
@@ -2413,7 +2413,7 @@ def guard_chain_verify(journal_path=None):
     stat = {'总记录': len(recs), '可验证': len(recs) - legacy,
             '旧格式不可验证': legacy, '链头': prev, '异常条数': len(bad)}
     verifiable = len(recs) - legacy
-    # 空转假绿灯防护（2026-09-10 实测）：信科第 1+2 段的 119 条记录全产生于哈希链机制
+    # 空转假绿灯防护（2026-09-10 实测）：历史任务第 1+2 段的 119 条记录全产生于哈希链机制
     # 上线前，「可验证=0、异常=0」时若仍报 ok=True 打「完整 ✓」，就是把"什么都没验"
     # 当成"验过了"—— 与 coverage_check 在空账本上恒过是同一类缺陷。本函数 docstring
     # 早已声明"一段无法验证的日志本身就是需要解释的事，不能静默当成通过"，这里让实现与声明一致。

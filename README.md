@@ -54,7 +54,7 @@ Run a stage against a project workspace (each project is a directory with `proje
 node scripts/flow2-s1.mjs --project-root <path> --run-dir <path> --caller pi-main
 ```
 
-See `docs/onboarding.md` and `docs/阶段编排.md` for the full stage/gate map, and `scripts/cli.mjs` for single-dispatch debugging.
+See `docs/onboarding.md` and `docs/普通Pi会话编排_详细解决方案.md` for the full stage/gate map, and `scripts/cli.mjs` for single-dispatch debugging.
 
 ## Configuration (environment)
 
@@ -86,7 +86,7 @@ pipeline/   document extraction engine (text-layer → VL dispatch, quality self
 industry/   industry parameter layer (example benchmarks, thresholds, report structure)
 docs/sop/   audit playbook & specs (methodology authority)
 gates/      gate evidence protocol & prompt templates
-tests/      self-contained test scripts + synthetic fixtures (tests/fixtures/cluster2-v3 is TEST_ONLY; engagement-real fixture narratives are NOT shipped — removed before publication, along with the ~2 tests that consumed them)
+tests/      self-contained test scripts + synthetic fixtures (tests/fixtures/synthetic is TEST_ONLY)
 skills/     bundled skill contracts (xlsx, de-AI-writing, internal-audit-data-scientist, financial-report-analysis)
 patches/    audited vendor patches for pi-durable/chord 1.3.0 (+ byte-exact originals)
 ```

@@ -1,6 +1,6 @@
 // C11 全链验收验证器（方案 §15.3）：读实际账本/Office/hash/关系集合/覆盖/审批/数值，不硬编码 PASS。
 // 空输入（无 case-index/无案例）/缺成果/未验证检查 → 退出非零。
-// 用法：node scripts/verify-cluster2-v3.mjs --mode synthetic --output tests/_artifacts/pilot-v3/acceptance（文件名历史遗留）
+// 用法：node scripts/verify-synthetic.mjs --mode synthetic --output tests/_artifacts/pilot-v3/acceptance（文件名历史遗留）
 import { execFileSync, spawnSync } from "node:child_process";
 import { PY } from "../src/py-cmd.mjs";
 import { createHash } from "node:crypto";
@@ -14,8 +14,8 @@ import { readTelemetryLog, summarizeTelemetry } from "../src/flow2-telemetry.mjs
 import { docxText, inspectReportOffice } from "../src/report-review-contract.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const E2E = join(REPO, "tests", "_artifacts", "cluster2-v3", "e2e");
-const FIXTURES = join(REPO, "tests", "fixtures", "cluster2-v3");
+const E2E = join(REPO, "tests", "_artifacts", "synthetic", "e2e");
+const FIXTURES = join(REPO, "tests", "fixtures", "synthetic");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 function parseArgs(argv) {
@@ -29,10 +29,10 @@ function parseArgs(argv) {
 }
 const args = parseArgs(process.argv);
 if (args.mode !== "synthetic") {
-  console.error(`[verify-pilot-v3] --mode ${args.mode ?? "(缺)"} 不受支持：真实项目验收须经授权（方案 §16.1），当前只跑 synthetic`);
+  console.error(`[verify-synthetic] --mode ${args.mode ?? "(缺)"} 不受支持：真实项目验收须经授权（方案 §16.1），当前只跑 synthetic`);
   process.exit(3);
 }
-const OUT = resolve(REPO, args.output ?? join("tests", "_artifacts", "cluster2-v3", "acceptance"));
+const OUT = resolve(REPO, args.output ?? join("tests", "_artifacts", "synthetic", "acceptance"));
 mkdirSync(OUT, { recursive: true });
 
 const results = [];
@@ -62,12 +62,12 @@ function xlsxText(file) {
 const E2E_DIR = args.e2eDir ? resolve(REPO, args.e2eDir) : E2E;
 const indexPath = join(E2E_DIR, "case-index.json");
 if (!existsSync(indexPath)) {
-  console.error(`[verify-pilot-v3] 空输入：缺 ${indexPath}（先跑 node --test tests/flow2-e2e-v3.test.mjs）`);
+  console.error(`[verify-synthetic] 空输入：缺 ${indexPath}（先跑 node --test tests/flow2-e2e-v3.test.mjs）`);
   process.exit(2);
 }
 const index = readJson(indexPath);
 if (!Array.isArray(index.cases) || index.cases.length === 0) {
-  console.error("[verify-pilot-v3] 空输入：case-index.json 无案例");
+  console.error("[verify-synthetic] 空输入：case-index.json 无案例");
   process.exit(2);
 }
 console.log(`验收案例 ${index.cases.length} 件（${index.cases.map((c) => c.name).join("、")}）`);
@@ -251,7 +251,7 @@ for (const c of index.cases) {
 }
 
 // ══ 4. 汇总落盘 ══
-writeFileSync(join(OUT, "test-results.json"), JSON.stringify({ tool: "verify-pilot-v3", at: new Date().toISOString(), total: results.length, pass: results.filter((r) => r.ok).length, fail: results.filter((r) => !r.ok).length, results }, null, 2), "utf-8");
+writeFileSync(join(OUT, "test-results.json"), JSON.stringify({ tool: "verify-synthetic", at: new Date().toISOString(), total: results.length, pass: results.filter((r) => r.ok).length, fail: results.filter((r) => !r.ok).length, results }, null, 2), "utf-8");
 writeFileSync(join(OUT, "case-events.jsonl"), caseEventsAll.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf-8");
 writeFileSync(join(OUT, "coverage.json"), JSON.stringify(coverage, null, 2), "utf-8");
 writeFileSync(join(OUT, "findings-comparison.json"), JSON.stringify(findingsComparison, null, 2), "utf-8");
@@ -291,7 +291,7 @@ if (existsSync(oiPath)) copyFileSync(oiPath, join(OUT, "open-items.json"));
 else writeFileSync(join(OUT, "open-items.json"), JSON.stringify({ note: "缺 analysis/implementation-v3/C11/open-items.json——受阻项未登记不算完成", items: [] }, null, 2), "utf-8");
 
 const failed = results.filter((r) => !r.ok);
-console.log(`\nverify-cluster2-v3：${results.length - failed.length} 通过，${failed.length} 失败 → ${OUT}`);
+console.log(`\nverify-synthetic：${results.length - failed.length} 通过，${failed.length} 失败 → ${OUT}`);
 if (!existsSync(oiPath)) { console.error("缺 open-items 登记（analysis/implementation-v3/C11/open-items.json）"); process.exit(2); }
 if (reviewReceipts.length === 0) { console.error("未读到任何 S5 schema-3 复核回执（未验证检查不算过）"); process.exit(2); }
 process.exit(failed.length ? 1 : 0);

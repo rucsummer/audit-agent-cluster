@@ -19,7 +19,7 @@
 
 const registry = new Map(); // sessionId -> entry
 const MAX_ENTRIES = 4096; // 长 run 防无界增长：超限时淘汰最旧的非在飞条目
-const WRAPPED = Symbol.for("cluster2.modelActivity.wrapped");
+const WRAPPED = Symbol.for("audit.modelActivity.wrapped");
 
 // 有意义进展事件（pi-ai 流事件类型）：思考/正文/工具调用的开始与增量。start=连接建立（活动但非进展），done/error=终局。
 const MEANINGFUL = new Set([

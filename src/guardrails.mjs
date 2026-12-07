@@ -20,7 +20,7 @@ export function makeGuardrails({ runDir, offloadThreshold = 20000, repeatCap = 3
   };
 
   const guardrails = defineExtension({
-    name: "cluster2-guardrails",
+    name: "audit-guardrails",
     hooks: [
       // ①工具响应超限落盘
       hook(ToolTask, {

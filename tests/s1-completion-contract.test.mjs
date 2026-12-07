@@ -11,7 +11,7 @@ import { listJobs } from "../src/job-ledger.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c-s1-contract");
+const BASE = join(HERE, "_artifacts", "synthetic", "c-s1-contract");
 const BRIEF = "- 被审计单位：某某商贸有限公司。\n- 审计范围：2023 年度采购业务全流程。\n- 审计期间：2023-01-01 至 2023-12-31。\n";
 const goodReceipt = JSON.stringify({ segment: "flow2-s1", notice: "deliverables/审计通知书.docx", items: [{ name: "ERP 导出的采购订单数据", note: "覆盖全期", existing: false }], done: true });
 let n = 0;

@@ -11,8 +11,8 @@ import { writePaper } from "./xlsx-paper-fixture.mjs";
 import { lightSummaryViaDispatch } from "./s2-light-summary-fixture.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const FIXTURES = join(HERE, "fixtures", "cluster2-v3");
-export const E2E_OUT = join(HERE, "_artifacts", "cluster2-v3", "e2e");
+export const FIXTURES = join(HERE, "fixtures", "synthetic");
+export const E2E_OUT = join(HERE, "_artifacts", "synthetic", "e2e");
 export const MANIFEST = JSON.parse(readFileSync(join(FIXTURES, "fixtures.manifest.json"), "utf-8"));
 export const TRUTH = MANIFEST.fixedTruth;
 export const sha = (b) => createHash("sha256").update(b).digest("hex");

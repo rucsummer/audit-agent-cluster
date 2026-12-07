@@ -1,7 +1,7 @@
 // C07 跨段返工闭环（方案 §11 + §9 硬验收整案形态）：S5 复核出跨段缺陷 → submitJob 登记 →
 // runFlow2Case resume 经 C05 consumeReadyJobs 实际执行返工任务（假 dispatch 内做上游再生）→
 // 结果消费（markConsumed）→ 重跑报缺段按新获准版本重出报告 → 人工销项决定 → closeDefect 销项证明。
-// 零模型：全部派发走假 host（pilot 同形夹具）；夹具自建自清于 tests/_artifacts/cluster2-v3/c07/cross/。
+// 零模型：全部派发走假 host（pilot 同形夹具）；夹具自建自清于 tests/_artifacts/synthetic/c07/cross/。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -25,7 +25,7 @@ import { batchTag } from "../scripts/flow2-s4.mjs";
 import { computeInputSetHash } from "../src/report-review-contract.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const BASE = join(HERE, "_artifacts", "cluster2-v3", "c07", "cross");
+const BASE = join(HERE, "_artifacts", "synthetic", "c07", "cross");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BUDGET = { maxMs: 600_000 };

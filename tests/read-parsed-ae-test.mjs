@@ -140,7 +140,7 @@ console.log("read_parsed：定位与各层读取");
   ok("缺 doc 报错", noDoc.ok === false && /缺 doc/.test(noDoc.reason ?? ""));
   const escape = await readParsed(run, { doc: "../outside/x.pdf" });
   ok("越出项目根拒绝", escape.ok === false && /越出项目根/.test(escape.reason ?? ""));
-  const forbidden = await readParsed(run, { doc: "dh_blind1/x.pdf" });
+  const forbidden = await readParsed(run, { doc: "/benchmark/x.pdf" });
   ok("禁区路径过禁读闸（guard 语义一致）", forbidden.ok === false && /禁读/.test(forbidden.reason ?? ""));
   const tr = await readParsed(run, { doc: "M-001", maxChars: 100 });
   ok("l1 截断有界＋注明另有 N 字符", tr.truncated === true && tr.returned === 100 && tr.chars === L1_BODY.length && /另有 \d+ 字符/.test(tr.note ?? ""), JSON.stringify(tr.note));
@@ -191,7 +191,7 @@ console.log("ae_query：只读白名单/LIMIT/报错可行动");
   ok("WITH…INSERT 物理层只读拒绝（fail-closed）", wInsert.ok === false, JSON.stringify(wInsert).slice(0, 300));
   const noTable = await aeQuery(run, { sql: "select * from 不存在的表" });
   ok("表不存在→附现有表清单（可行动）", noTable.ok === false && /现有表/.test(noTable.reason ?? "") && /t1/.test(noTable.reason ?? ""), JSON.stringify(noTable).slice(0, 400));
-  const forbidden = await aeQuery(run, { sql: "select * from read_csv('dh_blind1/x.csv')" });
+  const forbidden = await aeQuery(run, { sql: "select * from read_csv('/benchmark/x.csv')" });
   ok("SQL 串含禁区路径过闸", forbidden.ok === false && /禁读/.test(forbidden.reason ?? ""));
 }
 {
@@ -221,7 +221,7 @@ console.log("read 告警软引导（非提取岗读原始 PDF）");
   ok("提取岗豁免（读原件是本职）", de.warns.length === 0 && de.r === undefined);
   const md = await capture("[agent: business-analyst | dispatch: r3]\n正文", "extracted/jiesuan/l1_text/测试结算单.pdf.md");
   ok("读解析文本（.md）不告警", md.warns.length === 0);
-  const blocked = await capture("[agent: business-analyst | dispatch: r4]\n正文", "dh_blind1/secret.pdf");
+  const blocked = await capture("[agent: business-analyst | dispatch: r4]\n正文", "/benchmark/secret.pdf");
   ok("禁区路径仍硬拦且不引导", blocked.r?.block !== undefined && blocked.warns.length === 0, JSON.stringify(blocked));
 }
 

@@ -8,7 +8,7 @@ const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); }
 
 // ── 1. guard.mjs 三层口径（H5/M9/红线）
 const g = await import("../src/guard.mjs");
-ok("FORBIDDEN 拦写 pilot_it23", !!g.guardReason("C:/x/pilot_it23/结算单.xlsx"));
+ok("FORBIDDEN 拦写答案键区", !!g.guardReason("C:/x/benchmark/评分卡.xlsx"));
 ok("FORBIDDEN 拦读 eval", !!g.guardReason("/repo/eval/report.md"));
 ok("extracted/ 全员写保护", !!g.protectedWriteReason("p1/extracted/结算单_记录.jsonl"));
 ok("project_profile/ 全员写保护", !!g.protectedWriteReason("p1/project_profile/brief.md"));
@@ -49,7 +49,7 @@ ok(`同轮 SUS 不重号（${m3}→${m4}）`, m3 === "SUS-001" && m4 === "SUS-00
 // ── 4. agents.mjs 装载 WARN + orchestrator 退役（M6/M7）
 const a = await import("../src/agents.mjs");
 const agents = a.loadAgents();
-ok("orchestrator 不在装载清单（13 个 = 原 14 件 − orchestrator，含复盘官）", !("audit-orchestrator" in agents) && Object.keys(agents).length === 13);
+ok("orchestrator 不在装载清单（15 个现役，含复盘官与两个 write-only 写手）", !("audit-orchestrator" in agents) && Object.keys(agents).length === 15);
 ok("verifier 契约工具经映射存活", agents["verifier"].tools.length > 0);
 
 // ── 5. verify-chain.mjs 接口

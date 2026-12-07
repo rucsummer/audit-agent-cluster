@@ -1,6 +1,6 @@
 // 轻量定位摘要（终版方案 §5 第二波）：摘要＝轻量模型直调，不是完整 agent 会话。
 // 为什么：实读链的重头是"每份资料一个完整 doc-extractor 会话"的会话开销（旧 51 件 75min）；
-// 一号快的本质是解析后紧接一次文本模型调用（pipeline call_l2_text，内网 qwen2.5-32b-instruct）。本模块同构：
+// 该通道快的本质是解析后紧接一次文本模型调用（pipeline call_l2_text，内网 qwen2.5-32b-instruct）。本模块同构：
 // 读解析文本 → 直 API 写定位摘要，无会话、无工具、无 defaultReads。
 // 隔离是结构性的：host 只读语料白名单（extracted/ 解析文本＋资料/ 原件文本与表格），模型只能收到
 // inline 附文，前轮结论（analysis/issues/deliverables/…）在输入构造上就不可达；定位选择须 ⊆ 白名单索引。
@@ -12,7 +12,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { providerConnection } from "./models.mjs";
 import { spawnPyCapture } from "./py-spawn.mjs";
 
-// 一号 L2 同款内网轻量模型（pipeline/config.py DEFAULT_L2_PRIVATE_MODEL，实测 26.9 tok/s、L2 样例零错误）
+// L2 同款内网轻量模型（pipeline/config.py DEFAULT_L2_PRIVATE_MODEL，实测 26.9 tok/s、L2 样例零错误）
 export const LIGHT_SUMMARY_MODEL = "qwen2.5-32b-instruct";
 
 // 语料白名单：extracted/ 的解析文本＋资料/ 的原件文本与表格。pdf/docx 原件不入索引——
@@ -61,7 +61,7 @@ export function buildCorpusIndex(projectRoot) {
 export function directResolve(item, byRel) {
   const name = String(item?.name ?? "").replace(/\\/g, "/").replace(/^\.\//, "");
   if (byRel.has(name)) return [name];
-  // 原件路径 → 对应解析文本（extracted/<域>/l1_text/<原名>.md 命名约定，一号 pipeline 产物形态）
+  // 原件路径 → 对应解析文本（extracted/<域>/l1_text/<原名>.md 命名约定，pipeline 产物形态）
   const base = name.split("/").pop();
   if (base && /\.[A-Za-z0-9]+$/.test(base)) {
     const hits = [...byRel.keys()].filter((rel) => rel.startsWith("extracted/") && rel.endsWith(`/${base}.md`));
@@ -129,7 +129,7 @@ export function validateSummary(text, item) {
   return { ok: true, answer: ans };
 }
 
-/** OpenAI 兼容 /chat/completions 纯文本直调（与一号 call_private_text 同构）：指数退避重试，耗尽抛错。 */
+/** OpenAI 兼容 /chat/completions 纯文本直调（与 pipeline call_l2_text 同构）：指数退避重试，耗尽抛错。 */
 export async function callTextModel(prompt, { model = LIGHT_SUMMARY_MODEL, connection, fetchImpl = fetch, timeoutMs = 180_000, retries = 2, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const conn = connection ?? providerConnection();
   const url = conn.baseUrl.replace(/\/+$/, "") + "/chat/completions";

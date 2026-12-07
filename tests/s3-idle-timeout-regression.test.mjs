@@ -79,7 +79,7 @@ if (!process.execArgv.includes("--experimental-test-module-mocks")) {
     const ctx = { TEST_ONLY: true, mode };
     const run = {
       runDir, cwd: projectRoot, ctx,
-      programTask: { name: "cluster2.program", TEST_ONLY: true },
+      programTask: { name: "audit.program", TEST_ONLY: true },
       root: {
         id: `TEST_ONLY-root-${mode}`,
         commit: async (fn, context) => {
@@ -89,7 +89,7 @@ if (!process.execArgv.includes("--experimental-test-module-mocks")) {
             scanTasks: async (query, size, cursor) => {
               commit.operations.push("scanTasks");
               state.scans.push({ query, size, cursor, context });
-              assert.deepEqual(query, { kind: "cluster2.program" });
+              assert.deepEqual(query, { kind: "audit.program" });
               assert.equal(size, 100);
               assert.equal(cursor, undefined);
               return { items: state.tasks.filter((task) => task.kind === query.kind), next: undefined };
@@ -98,7 +98,7 @@ if (!process.execArgv.includes("--experimental-test-module-mocks")) {
               commit.operations.push("createTask");
               state.creates.push({ task, input: structuredClone(input), options: structuredClone(options), context });
               const id = "TEST_ONLY-new-tid";
-              state.tasks.push({ id, kind: "cluster2.program", conversationId: run.root.id, input: structuredClone(input), state: { status: "running" } });
+              state.tasks.push({ id, kind: "audit.program", conversationId: run.root.id, input: structuredClone(input), state: { status: "running" } });
               return id;
             },
             doc: async (doc, conversationId) => {
@@ -224,7 +224,7 @@ if (!process.execArgv.includes("--experimental-test-module-mocks")) {
     assert.equal(accepted.reused, false);
     assert.equal(transitionJob(fx.runDir, spec.jobId, "running").ok, true);
     fx.state.tasks.push({
-      id: "TEST_ONLY-old-tid", kind: "cluster2.program", conversationId: fx.run.root.id,
+      id: "TEST_ONLY-old-tid", kind: "audit.program", conversationId: fx.run.root.id,
       input: { jobId: spec.jobId, agent: spec.agent, prompt: spec.input },
       state: { status: "running", checkpoint: { phase: "poll", requestId: spec.jobId, conversationId: "TEST_ONLY-old-lane" } },
     });

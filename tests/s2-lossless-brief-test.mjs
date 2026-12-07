@@ -74,10 +74,10 @@ test("闸判据数据：从 gate 模块同一常量派生（答案前置命中�
 
 // ── ③ 规则 inline 机制通用 ──
 test("规则 inline：引用编号∩册内编号→yaml 全文块；换项目夹具照加载；零命中显式声明", () => {
-  // 真实规则层：DH-07 被基准纪律引用 → 全文块进 brief（写手无需读 yaml）
-  const dh = inlineRulesFor({ rulesDir: RULES, texts: ["折算口径见规则层 DH-07，合同÷22 优先"] });
-  assert.ok(dh.ids.includes("DH-07"), "DH-07 被引用即加载");
-  assert.ok(dh.lines.join("\n").includes("编号: DH-07"), "DH-07 全文块在件");
+  // 真实规则层：OS-07 被基准纪律引用 → 全文块进 brief（写手无需读 yaml）
+  const dh = inlineRulesFor({ rulesDir: RULES, texts: ["折算口径见规则层 OS-07，合同÷22 优先"] });
+  assert.ok(dh.ids.includes("OS-07"), "OS-07 被引用即加载");
+  assert.ok(dh.lines.join("\n").includes("编号: OS-07"), "OS-07 全文块在件");
   assert.ok(dh.lines.join("\n").includes("IT外包结算.yaml"), "标注规则册来源");
   // 换项目夹具（商业物业/经责不同规则册）：机制不变，内容随项目
   const dir = mkdtempSync(join(tmpdir(), "s2-rules-"));
@@ -184,7 +184,7 @@ test("通用性：writer-brief 模块/写手契约零项目特化词（机制通
   const files = [join(REPO, "src", "writer-brief.mjs"), join(REPO, "agents", "unit-writer.md"), join(REPO, "agents", "section-writer.md")];
   for (const f of files) {
     const text = readFileSync(f, "utf-8");
-    assert.ok(!/历史项目|IT外包|保证金|集团|集团|历史项目|DH-\d|WY-\d|JZ-\d/.test(text), `${f} 零项目特化词/硬编码规则号`);
+    assert.ok(!/历史项目|IT外包|保证金|集团|集团|历史项目|OS-\d|WY-\d|JZ-\d/.test(text), `${f} 零项目特化词/硬编码规则号`);
   }
 });
 
@@ -200,11 +200,11 @@ test("派单 A/B：夹具 f75eb23 旧 unitExpand/t13 派单缺闸判据数据/�
     const newUnit = unitExpandPrompt({ projectRoot: "/p", facts: {}, items: [{ program, sources, benchNotes: [] }], fileAbs: "/p/P01.json" });
     // 旧缺：闸判据作为数据节、规则全文 inline、停止受阻指令、json_write 落点
     assert.ok(!oldUnit.includes("闸判据（机器验收标准"), "旧派单无闸判据数据节");
-    assert.ok(!oldUnit.includes("编号: DH-07"), "旧派单无规则全文 inline（写手被迫读 yaml）");
+    assert.ok(!oldUnit.includes("编号: OS-07"), "旧派单无规则全文 inline（写手被迫读 yaml）");
     assert.ok(!oldUnit.includes("停止与受阻"), "旧派单无 stop/blocked 指令");
     // 新给全
     assert.ok(newUnit.includes("闸判据（机器验收标准"), "新派单闸判据作为数据");
-    assert.ok(newUnit.includes("编号: DH-07"), "新派单规则全文 inline");
+    assert.ok(newUnit.includes("编号: OS-07"), "新派单规则全文 inline");
     assert.ok(newUnit.includes("停止与受阻"), "新派单 stop/blocked");
     assert.ok(newUnit.includes("产物文件：/p/P01.json"), "新派单绝对落点");
     assert.ok(newUnit.includes(CONVERSION_RE.source), "新派单折算触发判据数据");
@@ -212,7 +212,7 @@ test("派单 A/B：夹具 f75eb23 旧 unitExpand/t13 派单缺闸判据数据/�
     const oldT13 = old.t13SectionPrompt({ projectRoot: "/p", runDir: "/r", facts: {}, program, units: [], sources });
     const newT13 = t13SectionPrompt({ projectRoot: "/p", runDir: "/r", facts: {}, items: [{ program, units: [], sources }] });
     assert.ok(!oldT13.includes("闸判据（机器验收标准") && !oldT13.includes("停止与受阻"), "旧 T13 派单缺项");
-    assert.ok(newT13.includes("闸判据（机器验收标准") && newT13.includes("停止与受阻") && newT13.includes("编号: DH-07"), "新 T13 派单给全");
+    assert.ok(newT13.includes("闸判据（机器验收标准") && newT13.includes("停止与受阻") && newT13.includes("编号: OS-07"), "新 T13 派单给全");
   } finally { rmSync(oldPath, { force: true }); }
 });
 
