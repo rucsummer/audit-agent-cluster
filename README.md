@@ -1,10 +1,10 @@
-# audit-agent-cluster
+# audit-agent-cluster（审计 agent 集群）
 
-**A durable multi-agent team for internal audit.** One engagement is split into a five-stage pipeline; every stage exits through a fail-closed machine gate, and the decisions that matter stop for a human. If the process dies, re-run the same command and it picks up where it stopped. Orchestration runs on [`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable).
+**一支可恢复的多 agent 内审团队**：把专项审计拆成五段流水线，每段出口过 fail-closed 机器闸，关键节点停给人批；进程崩了重跑同一条命令就接着跑。编排底座是 [`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable)。
 
-> 中文文档：[README.zh-CN.md](README.zh-CN.md)（methodology, playbook and rule books are in Chinese）
-> Architecture: [interactive](docs/architecture/pipeline.html) · source `docs/architecture/pipeline.arch.json`
-> Directory guide: [docs/repo-map.md](docs/repo-map.md)
+> English: [README.en.md](README.en.md)
+> 架构图：[在线可交互版](docs/architecture/pipeline.html)｜源文件 `docs/architecture/pipeline.arch.json`
+> 目录说明：[docs/repo-map.md](docs/repo-map.md)
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT">
@@ -16,323 +16,322 @@
 </p>
 
 <p align="center">
-  <img src="docs/architecture/pipeline.png" alt="Architecture: evidence corpus and parsing → five-stage pipeline on pi-durable → human gates → human-readable deliverables" width="880">
+  <img src="docs/architecture/pipeline.png" alt="总体架构：资料与解析 → 五段流水线（pi-durable 底座）→ 人工门禁 → 人读交付件" width="880">
 </p>
 
-## Contents
+## 目录
 
-- [What one real engagement produced](#what-one-real-engagement-produced)
-- [The audit method, as executable stages](#the-audit-method-as-executable-stages)
-- [Why a durable multi-agent cluster](#why-a-durable-multi-agent-cluster)
-- [Which work is worth delegating](#which-work-is-worth-delegating)
-- [Quickstart](#quickstart)
-- [What a run produces](#what-a-run-produces)
-- [Configuration](#configuration-environment)
-- [Repository map](#repository-map)
-- [FAQ](#faq)
-- [Requirements](#requirements)
-- [Safety & scope](#safety--scope)
-- [License](#license)
+- [先说结果：一个真实项目跑出了什么](#先说结果一个真实项目跑出了什么)
+- [业务思路：把审计作业拆成可编排的段](#业务思路把审计作业拆成可编排的段)
+- [技术思路：流水线、闸和可恢复的底座](#技术思路流水线闸和可恢复的底座)
+- [适合什么活](#适合什么活)
+- [快速开始](#快速开始)
+- [跑完长什么样](#跑完长什么样)
+- [配置（环境变量）](#配置环境变量)
+- [仓库地图](#仓库地图)
+- [常见问题](#常见问题)
+- [安全与边界](#安全与边界)
+- [环境要求](#环境要求)
+- [许可证](#许可证)
 
 ---
 
-## What one real engagement produced
+## 先说结果：一个真实项目跑出了什么
 
-A single, deliberately narrow engagement: it service-outsourcing billing compliance at one group company, spanning 16 months. The evidence set was close to 1,500 pages — ninety percent of it image-only scans that only a vision model can read — plus a handful of Excel ledgers and native PDFs.
+一个**单点专项**：某集团的 IT 服务外包结算合规审计（跨 16 个月）。资料近 1,500 页，九成是只能靠视觉模型读的扫描影像，另有几份 Excel 台账与原生 PDF。
 
-| | Result |
+| 维度 | 实际结果 |
 |---|---|
-| Evidence | close to 1,500 pages, ninety percent image-only scans |
-| Runtime | 60+ hours, across several rounds — each crash resumed in place, nothing restarted from scratch |
-| Checks | 270 checks: 143 confirmed, 16 disproved, 19 pending verification, 92 held open for missing evidence |
-| Findings | **17 audit problems** across five areas (hours evidence, staffing vs. commitments, employment & social insurance, period completeness, pricing) |
-| Deliverables | notification, material request list, nine-chapter audit plan, procedure detail, plan annexes, suspicion register, check register, issue register, three-section working papers, findings |
-| Human review | All 17 held up — zero false positives. The seven or eight problems the team expected were all covered; the rest were additions the team had not raised. |
+| 资料规模 | 近 1,500 页，九成是纯影像扫描件 |
+| 运行时长 | 60 余小时（跨多轮，崩溃后原地接续，没有重头再来） |
+| 核查量 | 270 项核查：证实 143 项、证伪 16 项、待核实 19 项、证据不足挂账 92 项 |
+| 审计问题 | **17 条**，覆盖五个方面（工时佐证、人员与投标承诺、劳动关系与社保、期间完整性、计价核算） |
+| 交付件 | 通知书、资料清单、九章审计方案、程序明细、方案附表、疑点清单、核查清单、问题清单、三段式底稿、审计发现 |
+| 人工复核 | 17 条全部成立，无一误报；人能想到的七八个问题全部覆盖，其余为 AI 追加发现 |
 
-**The example that makes the point.** The scanned bid package contained a 170-plus-row compliance/deviation table that transcribed the contract's staged-settlement and written-confirmation obligations. Those rows are invisible inside a thousand pages of imagery; a human pass takes days and misses things. The cluster extracted them into a structured obligation list, reconciled it against the settlement periods, and found **the client's confirmation block blank on every one** — the obligation existed, the confirmation never happened. That became the "settlement confirmation control failed" finding.
+扫描版投标文件里有一份 170 余行的响应/偏离表，逐条照录了合同的分期结算与书面确认义务。这些行在近千页影像里毫不起眼，人翻一遍要好几天且极易漏；系统把它们抽成结构化义务清单，再与结算单逐期对账，发现**甲方确认栏全部空白**——义务写了、确认没做，落成"结算确认控制失效"的发现。
 
-That is the criterion for this class of work: **not who writes a nicer report, but who does not miss that one clause among thousands of pages.** On "find the small clause in a huge corpus" and "recompute every line" work, single-point AI capability is already past what a person can do.
+这类活的胜负点在漏检率，不在表达能力。在"海量资料里找小条款、全量逐行重算"的活上，AI 的单点能力已经超过人。
 
-The same engagement also marks the boundary: characterization, severity grading, communication with the audited entity and sign-off all stayed with humans. The system puts facts, evidence and *suggested* characterizations in front of them.
+同一个项目里，定性、定级、沟通、签章仍然是人在做；系统只把事实、证据和定性建议摆到面前。
 
-> This case keeps scale and method only: no entity names, no exact period, no personnel, no contract clause text, no amounts. Every fixture and rule-book example figure in this repository is synthetic.
+> 案例只保留规模与做法，不含单位名、期间起止、人员、合同条款原文与金额。仓库里的夹具与规则册示例数字全部是合成的。
 
 ---
 
-## The audit method, as executable stages
+## 业务思路：把审计作业拆成可编排的段
 
-### 1. Auditing already is a pipeline
+### 1. 人做审计，本来就是一条流水线
 
 ```
-understand context / audit type / period → issue the material request list → receive materials
-  → read and analyse → produce the audit plan and detailed procedures → execute procedures
-  → raise suspicions → suspicion register → verify each suspicion → check register
-  → issue register → merge, distil, find root causes → audit findings
-  → discuss with the audited entity → report
+了解背景/审计类型/审计期间 → 出资料清单 → 拿到资料 → 读资料做分析
+   → 出审计方案与细化程序 → 执行程序 → 发现疑点 → 疑点清单
+   → 针对疑点逐条核查 → 核查清单 → 问题清单 → 归并提炼成审计发现
+   → 与被审计单位沟通 → 报告
 ```
 
-Three things practitioners know and outsiders miss:
+- **疑点不是问题。** 疑点只是"这里对不上"，核查后才分三种结果：证实（进问题清单）、证伪（不列入）、证据不足（补资料/访谈/盘点，继续核查）。
+- **问题清单还很表面。** 要归并、提炼、找根因，才成为审计发现——控制执行缺陷、控制设计缺陷、管理问题、合同履约问题，性质完全不同。
+- **整条链必须能回溯。** 从一条审计发现，要能倒着走到问题、核查底稿、核查清单、疑点、以及是哪条审计程序在哪份资料上发现的。回溯链是跑的时候长出来的，事后补不了。
 
-- **A suspicion is not a problem.** A suspicion only means "this does not add up". Verification resolves it three ways: confirmed (enters the issue register), disproved (dropped), or insufficient evidence (request more, interview, count inventory, keep verifying).
-- **An issue register is still shallow.** Problems must be merged, distilled and traced to a root cause before they become findings — control execution deficiency, control design deficiency, management issue, contract performance issue are different animals.
-- **The chain must be walkable backwards.** From a finding you must be able to walk back to the problem, the working paper, the check register, the suspicion, and the procedure and document that raised it. That traceability is not added afterwards; it grows with the iteration.
+### 2. 集群怎么对应
 
-### 2. How the cluster maps onto it
-
-| What a human does | Stage | Output |
+| 人的动作 | 集群里的段 | 出什么 |
 |---|---|---|
-| Receive and read materials | Parsing (`pipeline/`) + data execution (Jupyter kernel) | Full-text corpus, structured tables, cleaned datasets |
-| Issue notification and material list; draft plan and procedures | **S1 Plan** → **S2 Domain split** | Notification, material list, nine-chapter plan, procedure detail, plan annexes |
-| Execute procedures, raise suspicions, verify them | **S3 Execution** | Suspicion register (four states), check register (per-procedure conclusions) |
-| Merge, distil, build working papers | **S4 Evidence & working papers** | Issue register, three-section workpapers (raw/process/conclusion), frozen evidence packs |
-| Write findings, produce the report | **S5 Reporting** | Findings, human-readable summaries and reports |
+| 拿资料、读资料 | 资料提取（`pipeline/`）+ 数据执行（Jupyter 内核） | 全文语料、结构化表格、清洗库 |
+| 出通知书与资料清单、出方案与程序 | **S1 方案** → **S2 分域** | 审计通知书、资料清单、九章方案、程序明细、方案附表 |
+| 执行程序、发现疑点、逐条核查 | **S3 执行** | 疑点清单（四态）、核查清单（逐程序结论） |
+| 归并提炼、做底稿 | **S4 证据与底稿** | 问题清单、三段式底稿（原始/过程/结论）、冻结证据包 |
+| 写发现、成报告 | **S5 报告** | 审计发现、人读小结与报告 |
 
-**"AI-native" here does not mean "automatic". It means injected judgement.** The agents do what an auditor does — read a file, judge, read the next, judge again. The difference is that they carry audit knowledge and risk judgement while reading: some of it in role contracts and the playbook (sampling rules, what must be examined in full, how to anchor obligations), some retrieved live from a policy library and MCP tools.
+**AI 原生不是人点一步、AI 做一步**：agent 自己判断着往下走，判断依据带着审计专业知识和风险判断——一部分写在角色契约与 playbook 里（怎么抽样、什么必须全查、义务怎么锚定），一部分靠知识库与 MCP 工具现查（制度库检索、条款分类、行业参数）。
 
-### 3. Humans stand in exactly two places
+### 3. 人只站两个位置
 
-1. **Plan and procedures** — confirm scope, objects, focus and procedures; edit them if needed; the agents then dispatch work along the approved procedures.
-2. **Audit findings** — once facts and evidence are complete, decide what stands, what is dropped, and how it is worded and characterised.
+1. **方案与程序**：确认审计范围、对象、重点和程序，可以改；改完 agent 按程序分派任务。
+2. **审计发现**：事实与证据齐了以后，人确认哪些成立、哪些剔除、措辞与定性怎么定。
 
-Everything in between is not unsupervised: it is covered by machine gates (next section). Those two points map to gates **G1/G2** and **G4**; report review **G5** and result communication **G6** bring the total to five, all human-only.
+中间环节不是没人管——机器闸在管；人只在两处拍板，对应门禁 **G1/G2** 和 **G4**，加上报告送审 **G5**、结果沟通 **G6**，一共五道，全部只归人。
 
-> Reporting is currently the thinnest link. Drafting is fine; routing the post-discussion conclusions (keep / drop / amend) back into the register, and signing off, are still human steps to be strengthened.
+> 报告环节是当前最薄的一段：AI 出报告初稿没问题，但"与被审计单位沟通后哪些保留/剔除/修改"的结论回流、以及签章出具，还在人工侧，后续会补强。
 
 ---
 
-## Why a durable multi-agent cluster
+## 技术思路：流水线、闸和可恢复的底座
 
-A 60-hour, multi-thousand-page, tens-of-thousands-of-calls engagement cannot be a single prompt or a single script. Four things actually have to be solved: **long tasks must not lose progress, concurrency must not corrupt the ledger, conclusions must be sourced, deliverables must be readable.**
+一条 60 小时、几千页、几万次模型调用的作业，"一个大 prompt"或"一条脚本"都跑不下来：跑 60 小时不能丢进度，并发不能乱账，结论得出有据，出件得能读。
 
-### 1. Fifteen agents, with scoped authority
+### 1. 15 个 agent，按岗分权
 
-`agents/` holds 15 contracts. Model, thinking level, timeout, tools and default reads live in frontmatter, and the loader accepts a **whitelist of 9 fields** — writing a field does not make it effective.
+`agents/` 下 15 份契约，每个 agent 的模型、思考档位、超时、可用工具、默认读什么，都在 frontmatter 里写死并受装载层白名单约束（写进去不等于生效，`src/agents.mjs` 只接 9 个字段）。
 
-- **Execution**: `doc-extractor` (extraction & element capture), `audit-scientist` (analysis and anomaly detection inside a real Jupyter kernel), `business-analyst` (ledger/meter/area substance checks), `contract-analyst` (clause-level structuring and obligation review)
-- **Writing**: `plan-writer`, `section-writer` / `unit-writer` (domain writers), `report-writer`, `working-paper-writer`
-- **Review**: `verifier` (independent recomputation and sourcing; never sees the producer's reasoning), `qa-gatekeeper` (exit checks: was the required work actually done), `复盘官` (retrospective)
-- **Record & characterization**: `project-scribe` (project fact base), `synthesis-analyst` (cross-domain evidence chains), `policy-checker` (policy comparison, characterization *suggestions*)
+- **执行类**：`doc-extractor`（提取与要素抽取）、`audit-scientist`（Jupyter 内核里的数据分析与异常检测）、`business-analyst`（台账/抄表/面积等业务实质核对）、`contract-analyst`（条款级结构化与义务审查）
+- **写作类**：`plan-writer`（方案）、`section-writer` / `unit-writer`（分域写手）、`report-writer`（报告与阅读件）、`working-paper-writer`（底稿）
+- **复核类**：`verifier`（独立重算与溯源，不看生产者的推理过程）、`qa-gatekeeper`（出口检查：该做的做了没）、`复盘官`
+- **档案与定性**：`project-scribe`（项目事实库）、`synthesis-analyst`（跨域证据链合成）、`policy-checker`（制度比对与定性建议）
 
-Review roles are write-restricted by `src/guard.mjs`: `verifier` may only write `verification/`, `qa-gatekeeper` only `qa/`, and bash writes are intercepted too. **A reviewer cannot quietly edit the thing it reviews.** That is enforced, not agreed.
+只读岗的写范围在 `src/guard.mjs` 收敛成白名单：`verifier` 只能写 `verification/`，`qa-gatekeeper` 只能写 `qa/`，连 bash 写文件都拦。复核岗写不了别人的产物——代码拦的，不是纪律要求。
 
-### 2. Five stages, two kinds of gates
+### 2. 五段流水线 + 两道闸
 
-| Stage | What happens | Exit |
+| 段 | 干什么 | 出口 |
 |---|---|---|
-| **S1 Plan** | Notification + initial material list go to **G2** first; intake analysis merges into the plan version sent to **G1** | human gate |
-| **S2 Domain split** | Procedures split into business domains and writing units; writers run in parallel with contract checks | rides the approved G1 plan |
-| **S3 Execution** | Full-population checks; every finding binds to real source rows/clauses | no separate stop (confirmed issues feed S4 immediately) |
-| **S4 Evidence & working papers** | Evidence packs, three-section workpapers, stably numbered issue ledger | **G4 characterization approval** |
-| **S5 Reporting** | Human-readable deliverables rendered from the approved ledger | **G5 review / G6 communication** |
+| **S1 方案** | 通知书＋初始资料清单先送 G2；已到位资料实读并入方案同版送 G1 | 人工门禁 |
+| **S2 分域** | 程序拆业务域与写作单元，写手并行出件，契约校验 | 随 G1 同版 |
+| **S3 执行** | 全量核查，每条发现绑定真实源行/条款 | 无独立停点（证实问题即时成套进 S4） |
+| **S4 证据与底稿** | 证据包、三段式底稿、稳定编号的问题账 | **G4 定性批准** |
+| **S5 报告** | 从批准后的问题账渲染人读件 | **G5 送审 / G6 沟通确认** |
 
-- **Human gates** (G2→G1→G4→G5→G6) are human-only. Agents produce facts, evidence and *suggested* characterizations — never final conclusions.
-- **Machine gates** are fail-closed: completeness checks, evidence-binding validation, human-readability scans (`tools/human_readable_check.py`), hallucination probes, obligation-coverage reconciliation, contract/version hygiene. Failure blocks delivery — **no silent degradation**, no package that looks complete but is not.
+两道闸分工明确：
 
-### 3. Engine: a crash costs nothing
+- **人工门禁**（G2→G1→G4→G5→G6）只归人。agent 出事实、证据与定性*建议*，不出审计结论。
+- **机器闸** fail-closed：完整性三查、证据绑定校验、人读机扫（`tools/human_readable_check.py`）、灰错探针、义务闭环对账、契约与版本卫生。不过即阻断交付，**没有闸就不出件**——不出一份看着齐、实际缺的包。
 
-| pi-durable mechanism | Where it lands |
+### 3. 底座：崩了不用从头来
+
+`pi-durable` 提供四件载体能力，集群把它们落到具体位置：
+
+| 底座机制 | 集群里的落点 |
 |---|---|
-| SQLite persistence + commit-before-show | every dispatch is persisted before returning; a dead process reopens and recovers |
-| `requestId` idempotency + `resume()` | re-run the same command to continue; replay never double-books |
-| Per-dispatch conversation | one agent crashing does not contaminate another; no shared context bleed |
-| Native usage accounting | token/cost per run in `budget-telemetry.jsonl` |
+| SQLite 持久化 + commit-before-show | 每次派发先落库再返回；进程死掉重开可取回 |
+| `requestId` 幂等 + `resume()` | 同一条命令重跑即接续；重放不会重复记账 |
+| 每次派发独立 conversation | 一个 agent 崩溃不污染别的；上下文互不串味 |
+| usage 原生计量 | 每 run 的 token/费用落 `budget-telemetry.jsonl` |
 
-Two measured upstream defects (`pi.live` lazy-materialisation path, duplicated replay entries) are mitigated by audited patches; `patches/` keeps byte-exact originals, and `npm install` applies them. Read `patches/README.md` before bumping the engine.
+上游库栈有两个实测缺陷（`pi.live` 懒物化路径、重放重复 entry），仓库以审计补丁形式缓解，`patches/` 里同时保留逐字节原版，`npm install` 时自动施加。升级底座版本前必须先读 `patches/README.md`。
 
-### 4. Evidence first, readable on exit
+### 4. 结论必须有据，出件必须能读
 
-- **Nothing uncited.** Every finding must cite a real source row or clause; fabricated clause numbers or numbers that do not reconcile are rejected by the gates and by the independent `verifier`.
-- **File contracts are the source of truth; Documents is a write-through cache.** Issue ledgers, gate decisions and the fact base are diffable JSON/xlsx; Word/Excel deliverables are *rendered from the ledger* — agents do not hand-write "a report".
-- **Human-readability is a hard gate.** Deliverables pass a scan for jargon, dangling references, missing units and missing denominators. Style advice would not survive a 6 a.m. reader; a gate does.
+- **证据先行**：每条发现必须引用真实源行或条款；编造条款号、金额对不上，会被机器闸和独立 `verifier` 打回。
+- **文件契约是事实源，Documents 作写透缓存**：问题账、门禁决议、事实库落成可 diff 的 JSON/xlsx，人读件（Word/Excel）由渲染器从账上生成，agent 不直接写报告。
+- **人读机扫**：交付件要过一遍"机器读不懂的不许交付"的扫描（术语、空引用、单位、分母）。
 
-### 5. Document parsing is the necessary dirty work
+### 5. 文件解析是必要的脏活
 
-Scans do not turn themselves into analysable text. `pipeline/` probes the text layer first; if absent, it dispatches to a vision model (optionally MinerU for complex tables), then self-checks, re-extracts failures, and **abstains rather than inventing** when it is unsure. Tables go into a Jupyter kernel for full recomputation with pandas/DuckDB. Skip this and everything downstream is hallucination.
+扫描件不会自己变成可分析的文字。`pipeline/` 先探文本层：有文本层直接抽；没有就分派给视觉模型（可选接 MinerU 做复杂表格）；抽出后自校验、不合格重提、拿不准就 abstain 而不是硬编。表格数据进 Jupyter 内核用 pandas/DuckDB 做全量重算。第一步提取错了，后面判得再准也是错的。
 
-### 6. No vendor lock-in on models or parsers
+### 6. 模型与解析器都不绑定厂商
 
-- **Models**: any OpenAI-compatible chat/completions endpoint. The shipped default is `qwen-max` for worker agents and `glm-4.6` for the host/root task (`config/models.example.json` also lists `deepseek-chat`); switching vendors is a config change, not a code change.
-- **Vision**: scans are read by a vision model (the Qwen-VL / GLM-4V class), and its quality determines whether anything downstream can be checked at all.
-- **Parsing**: complex tables can go through MinerU (`parse_engine=mineru`, needs `MINERU_API_BASE`); without it, the vision model emits structured text directly.
+- **模型**：任意 OpenAI 兼容 chat/completions 端点。仓库默认干活 agent 用 `qwen-max`，host/root 任务由 `AUDIT_ROOT_MODEL` 单独指定（`config/models.example.json` 另含 `deepseek-chat`），换厂商只改配置，不动代码。
+- **视觉模型**：扫描件靠视觉模型读（Qwen-VL、GLM-4V 这一类多模态模型），质量决定后面能不能查。
+- **解析器**：复杂表格可接 MinerU（`parse_engine=mineru`，需 `MINERU_API_BASE`），不接则直接由视觉模型出结构化文本。
 
 ---
 
-## Which work is worth delegating
+## 适合什么活
 
-One criterion: **does a human know what to look for but cannot read it all?**
+判断标准：人知道该看什么，但看不完。
 
-| Work | Human | AI | Verdict |
+| 任务类型 | 人 | AI | 结论 |
 |---|---|---|---|
-| Find one clause or one odd signature among thousands of pages | doable, exhausting, easy to miss | reads everything, misses nothing | **best fit** |
-| Recompute ledgers / settlements / attendance line by line; cross-table tie-outs | sampling by necessity | full population; catches the last cent | **best fit** |
-| Compare every commitment (bid / contract / policy) against execution | too many clauses across too many documents | extract obligations, attach evidence per clause | **best fit** |
-| Long, multi-round follow-ups with repeated material requests | context decays | the ledger persists | good fit |
-| Interviews, physical inventory, reading the room | only humans | cannot | **not a fit** |
-| Characterization, severity, whether to escalate, how to communicate | professional judgement | suggestions only | **human** |
-
-In one line: **it reads what you cannot finish reading; it does not make the judgement you are accountable for.**
+| 几千页资料里找某条小条款、某个反常签字 | 翻得完但极易漏，累 | 全量读，不漏 | **首选** |
+| 台账/结算/考勤逐行重算、跨表对平 | 抽样的命，全量做不完 | 全量重算，差一分都能揪出来 | **首选** |
+| 承诺（投标/合同/制度）逐条对实际执行 | 条款多、跨文档，做不彻底 | 抽成义务清单，逐条挂证据 | **首选** |
+| 长周期多轮盯办、反复补资料 | 人容易断线、忘上下文 | 账在库里，接续不丢 | 适合 |
+| 需要访谈、现场盘点、看人表情 | 只有人能 | 不能 | **不适合** |
+| 定性、定级、要不要报、怎么沟通 | 职业判断 | 只给建议 | **人定** |
 
 ---
 
-## Quickstart
+## 快速开始
 
-### 1. See it run — zero config, no API key, no Jupyter
+### 1. 先跑起来——零配置、无需 API key、无需 Jupyter
 
-The engine ships a synthetic end-to-end test that runs the whole S1→S5 pipeline with a faux model on fabricated data.
+引擎自带合成全链测试：用假模型在虚构数据上跑完整 S1→S5。
 
 ```bash
-npm install                          # postinstall applies two vendor patches (see patches/README.md)
-npm test                             # version / contract / comment hygiene suites
-node tests/flow2-e2e-v3.test.mjs     # synthetic full pipeline, no real data, no API calls
+npm install                          # postinstall 自动施加两个 vendor 补丁（见 patches/README.md）
+npm test                             # 版本/契约/注释卫生三套件
+node tests/flow2-e2e-v3.test.mjs     # 合成全链自测（不触真实数据、不调 API）
 ```
 
-No `config/` files needed. The broader suite (`node tests/<name>.mjs`) additionally needs Python 3.12 with `pip install -r requirements.txt`; set `AUDIT_PYTHON` if your launcher is not `py -3.12` (Windows) / `python3` (POSIX).
+以上不需要任何 `config/` 文件。更全的测试（`node tests/<名称>.mjs`）另需 Python 3.12 与 `pip install -r requirements.txt`；启动器不是 `py -3.12`（Windows）/ `python3`（POSIX）时设 `AUDIT_PYTHON`。
 
-### 2. Run a real engagement — bring your own endpoint
+### 2. 跑真实项目——自带模型端点
 
-Real stage runs need **your own** OpenAI-compatible endpoint and a Jupyter channel. The cluster opens the Jupyter MCP channel at run start and is **fail-closed**, so these are hard prerequisites for *every* stage, not just analysis.
+真实跑段需要**你自己的** OpenAI 兼容端点＋Jupyter 通道。集群在 run 启动时即打开 Jupyter MCP 通道且 **fail-closed**，所以这是**每一段**的硬前置，不只是分析段。
 
 ```bash
 pip install -r requirements.txt
-cp config/models.example.json config/models.json   # fill baseUrl / apiKey / model catalog
-cp config/mcp.example.json    config/mcp.json      # fill JUPYTER_URL / JUPYTER_TOKEN
+cp config/models.example.json config/models.json   # 填 baseUrl / apiKey / 模型目录
+cp config/mcp.example.json    config/mcp.json      # 填 JUPYTER_URL / JUPYTER_TOKEN
 
-# a project workspace: project_profile/project_brief.md is the minimum intake
+# 项目工作区：project_profile/project_brief.md 是最小收件
 mkdir -p my_proj/project_profile my_proj/materials my_run
-printf -- "- Audited entity: Example Trading Co.\n- Period: FY2024\n- Scope: procurement-to-payment compliance\n" \
+printf -- "- 被审计单位：示例商贸有限公司。\n- 审计期间：2024 年度。\n- 审计范围：采购付款合规核查。\n" \
   > my_proj/project_profile/project_brief.md
 
-# acquire the scheduling lease, then run a stage
+# 先取调度租约，再跑段
 node scripts/pi-ctl.mjs bind --run-dir ./my_run --caller pi-main --flow-version flow-v2 --project-root ./my_proj
 node scripts/flow2-s1.mjs --project-root ./my_proj --run-dir ./my_run --caller pi-main
 ```
 
-Each stage stops at its human gate; approval and the next stage are explicit human actions. See `docs/onboarding.md` and `docs/普通Pi会话编排_详细解决方案.md` for the full stage/gate map; `scripts/cli.mjs` does single dispatches.
+每段跑完即停于人工门禁；批准与下一段都是显式的人工动作。段/门禁全图见 `docs/onboarding.md` 与 `docs/普通Pi会话编排_详细解决方案.md`；单发调试用 `scripts/cli.mjs`。
 
-### 3. Stuck? Check these three first
+### 3. 卡住了先看这三处
 
-| Symptom | Look at |
+| 症状 | 先看 |
 |---|---|
-| Stage exits immediately | `config/models.json` / `config/mcp.json` present? Jupyter channel reachable? (fail-closed refuses to degrade) |
-| Mojibake or Python not found | set `AUDIT_PYTHON`; Python child stdout must be UTF-8 (`PYTHONIOENCODING` is pinned by the engine) |
-| A batch died mid-run | just re-run the same command (resume + idempotency); run `python tools/repair_memory.py <project>` to inspect the crash site first |
+| 段启动即报错退出 | `config/models.json` / `config/mcp.json` 是否存在、Jupyter 通道是否通（fail-closed 会直接拒绝降级） |
+| 中文乱码 / Python 找不到 | 设 `AUDIT_PYTHON`；Python 子进程 stdout 必须 UTF-8（`PYTHONIOENCODING` 引擎已钉） |
+| 跑批中途死亡 | 直接重跑同一条命令（resume + 幂等）；先跑 `python tools/repair_memory.py <项目>` 看现场再决定是否续跑 |
 
-More in `docs/onboarding.md` → "常见坑".
+更多坑见 `docs/onboarding.md`「常见坑」。
 
 ---
 
-## What a run produces
+## 跑完长什么样
 
-A project is a directory. After the stages run (and you approve each gate) it looks like this (figures are **synthetic** — see `examples/`):
+一个项目就是一个目录。各段跑完（并逐道门禁批准后）长这样（下列数字均为**合成示例**，见 `examples/`）：
 
 ```
 my_proj/
-├── project_profile/project_brief.md   # intake: entity / period / scope
-├── materials/                         # source documents you provide
-├── deliverables/                      # human-facing Word + Excel only
-│   ├── 审计通知书.docx                 # notification
-│   ├── 资料清单.xlsx                   # material request list
-│   ├── 审计方案.docx                   # nine-chapter audit plan
-│   ├── 审计程序明细.xlsx               # procedure detail
-│   ├── 方案附表.xlsx                   # plan annexes
-│   ├── 疑点清单.xlsx                   # suspicion register (four states)
-│   ├── 核查清单.xlsx                   # check register (per procedure)
-│   ├── 问题清单.xlsx                   # issue register, one row per issue
-│   └── 审计发现.docx                   # narrative findings
+├── project_profile/project_brief.md   # 收件：被审计单位/期间/范围
+├── materials/                         # 你提供的源资料
+├── deliverables/                      # 只出 Word 与 Excel（人读交付件）
+│   ├── 审计通知书.docx
+│   ├── 资料清单.xlsx
+│   ├── 审计方案.docx                   # 九章
+│   ├── 审计程序明细.xlsx
+│   ├── 方案附表.xlsx
+│   ├── 疑点清单.xlsx                   # 四态全量
+│   ├── 核查清单.xlsx                   # 逐程序结论
+│   ├── 问题清单.xlsx                   # 证实问题，一行一条
+│   └── 审计发现.docx                   # 叙述式发现
 ├── analysis/
-│   ├── 底稿/底稿_ISS-1_*.xlsx          # three-section workpapers (raw/process/conclusion)
-│   ├── issues.json                    # machine-readable issue ledger (stable IDs)
-│   └── evidence/                      # frozen source evidence bound to each finding
-└── my_run/                            # run ledger, intermediate drafts, receipts
+│   ├── 底稿/底稿_ISS-1_*.xlsx          # 三段式底稿（原始/过程/结论）
+│   ├── issues.json                    # 机读问题账（稳定编号）
+│   └── evidence/                      # 冻结源证据，逐条绑定发现
+└── my_run/                            # 运行账、中间稿、回执
 ```
 
-Every finding traces back to a workpaper and a frozen evidence file, and upward to the check entry, the suspicion and the procedure that raised it. Amounts are recorded amounts, not loss conclusions — characterization and sign-off stay with you.
+每一条发现都能回溯到一份底稿和一个冻结证据件，再往上回到核查单、疑点和触发它的审计程序。金额是记录额而非损失认定——定性与签章出具始终归你。
 
 ---
 
-## Configuration (environment)
+## 配置（环境变量）
 
-| Variable | Purpose | Default |
+| 变量 | 用途 | 默认 |
 |---|---|---|
-| `AUDIT_MODELS_CONFIG` | models.json path (provider catalog + key) | `config/models.json` |
-| `AUDIT_PROVIDER` | provider id inside models.json | `default` |
-| `AUDIT_DEFAULT_MODEL` | default worker model ref | `default/qwen-max` |
-| `AUDIT_ROOT_MODEL` | host/root task model ref | `default/glm-4.6` |
-| `AUDIT_MCP_CONFIG` | MCP config with `jupyter-mcp` entry | `config/mcp.json` |
-| `AUDIT_POLICY_KB_DIR` | policy-library root for compliance comparison | unset → prompts degrade honestly |
-| `AUDIT_EXPERIENCE_VAULT` | experience-library root (optional) | unset |
-| `AUDIT_PYTHON` | Python launcher | `py -3.12` (win) / `python3` |
-| `AUDIT_API_KEY` / `AUDIT_BASE_URL` | credentials for Python tools (pipeline, identify_materials, contract_linker) | from models.json |
-| `MINERU_API_BASE` | MinerU parsing endpoint (optional) | unset → parse layer off |
-| `CONSOLE_DIR` | external dashboard sync (optional) | unset → skipped |
+| `AUDIT_MODELS_CONFIG` | models.json 路径（provider 目录＋key） | `config/models.json` |
+| `AUDIT_PROVIDER` | models.json 里的 provider id | `default` |
+| `AUDIT_DEFAULT_MODEL` | 干活 agent 默认模型 | `default/qwen-max` |
+| `AUDIT_ROOT_MODEL` | host/root 任务模型 | 未设置时取 `src/host.mjs` 内置默认 |
+| `AUDIT_MCP_CONFIG` | 含 `jupyter-mcp` 条目的 MCP 配置 | `config/mcp.json` |
+| `AUDIT_POLICY_KB_DIR` | 制度库根目录（合规比对检索源） | 未配置→提示词如实降级 |
+| `AUDIT_EXPERIENCE_VAULT` | 经验库根目录（可选） | 未配置 |
+| `AUDIT_PYTHON` | Python 启动器 | `py -3.12`（win）/ `python3` |
+| `AUDIT_API_KEY` / `AUDIT_BASE_URL` | Python 工具链凭据（pipeline/identify_materials/contract_linker） | 从 models.json 读 |
+| `MINERU_API_BASE` | MinerU 解析端点（可选） | 未配置→解析层关闭 |
+| `CONSOLE_DIR` | 外部驾驶舱同步（可选） | 未配置→跳过 |
 
-Keys are read at runtime into memory only; never commit `config/models.json`, `config/mcp.json`, or `config.json`.
+key 运行时只进内存；`config/models.json`、`config/mcp.json`、`config.json` 永不入库（已 gitignore）。
 
 ---
 
-## Repository map
+## 仓库地图
 
 ```
-src/                engine: host/dispatch, gates, issue register, evidence binding, deliverables, materialisation
-scripts/            stage entry points (flow2-s1…s5), renderers, CLI, data engine (ae.py)
-agents/             15 agent role contracts (frontmatter + instructions)
-docs/sop/           methodology authority: playbook, gate list, workpaper & report specs, review protocol
-docs/architecture/  diagrams and architecture decisions (pi-durable mapping, shared state, crash recovery)
-规则层/              audit rule books (YAML, domain-specific check logic)
-industry/           industry parameter layer (example benchmarks, thresholds, report structure)
-pipeline/           document extraction engine (text-layer probe → VL/MinerU → quality self-check)
-tools/              Python toolchain (readability scan, hallucination probe, obligation coverage, workpapers, renderers)
-gates/              gate evidence protocol & prompt templates
-tests/              self-contained test scripts + synthetic fixtures (TEST_ONLY)
-patches/            audited vendor patches for pi-durable/chord 1.3.0 (+ byte-exact originals)
-examples/           synthetic demo project (procurement reconciliation) + zero-config guide
+src/                引擎：host/dispatch、闸、问题账、证据绑定、交付物、物化层
+scripts/            段入口（flow2-s1…s5）、渲染器、CLI、数据执行引擎（ae.py）
+agents/             15 个 agent 的角色契约（frontmatter + 指令）
+docs/sop/           审计方法论权威：playbook、门禁清单、底稿与报告规格、复核协议
+docs/architecture/  架构图与架构决策（pi-durable 映射、共享状态、崩溃恢复）
+规则层/             审计规则册（YAML，分域核查逻辑）
+industry/           行业参数层（示例基准、阈值、报告结构）
+pipeline/           文档提取引擎（文本层检测 → VL/MinerU → 质量自校验自纠）
+tools/              Python 工具链（人读机扫、灰错探针、义务闭环、底稿工厂、渲染器）
+gates/              门禁证据协议与提示词模板
+tests/              自包含测试脚本 ＋ 合成夹具（TEST_ONLY）
+patches/            pi-durable/chord 1.3.0 审计补丁（附逐字节原版）
+examples/           合成 demo 项目（采购对账）＋零配置试玩指引
 ```
 
-What each directory is for, when to open it, and which file is the single source of truth: **[docs/repo-map.md](docs/repo-map.md)**.
+每个目录"干什么、什么时候进去看、哪份文件是单源"，见 **[docs/repo-map.md](docs/repo-map.md)**。
 
 ---
 
-## FAQ
+## 常见问题
 
-**Do I need Jupyter just to try it?** No. The zero-config path (`npm test` + the synthetic end-to-end test) needs neither Jupyter nor an API key. Jupyter is only required for *real* stage runs, because the cluster opens the Jupyter MCP channel at run start and is fail-closed.
+**只想试玩，要装 Jupyter 吗？** 不用。零配置路径（`npm test` + 合成全链测试）既不需要 Jupyter 也不需要 API key。Jupyter 只是**真实跑段**的前置——集群在 run 启动时打开 Jupyter MCP 通道且 fail-closed。
 
-**Do I need MinerU?** No. MinerU is an optional enhanced parse layer for complex tables (`parse_engine=mineru`, needs `MINERU_API_BASE`). The default `parse_engine=none` extracts scans/images directly with your vision model. `paddle-vl` is a local offline fallback.
+**要装 MinerU 吗？** 不用。MinerU 是可选的增强解析层（复杂表格，`parse_engine=mineru`，需 `MINERU_API_BASE`）。默认 `parse_engine=none` 时扫描件/图片直接由你的视觉模型提取；`paddle-vl` 是本地断网兜底。
 
-**Which model do I need?** Any OpenAI-compatible chat/completions endpoint (a vision-capable model for scanned documents). Put it in `config/models.json`; nothing is hard-coded to a vendor.
+**需要什么模型？** 任意 OpenAI 兼容 chat/completions 端点（扫描件需视觉模型）。填进 `config/models.json` 即可，不绑定任何厂商。
 
-**Is it pip-installable / is there a CLI scaffold?** It is a git-clone-and-run cluster, not a PyPI package. Stages run via `node scripts/flow2-sN.mjs`; `scripts/cli.mjs` does single dispatches. There is no `create project` scaffolder — a project is just a directory with `project_profile/project_brief.md`.
+**能 pip install 吗？有脚手架命令吗？** 这是 git-clone-即跑的集群，不是 PyPI 包。段用 `node scripts/flow2-sN.mjs` 跑，`scripts/cli.mjs` 做单发。没有 `create project` 脚手架——项目就是一个带 `project_profile/project_brief.md` 的目录。
 
-**Windows or Linux?** Windows is the primary tested platform (`py -3.12`). Linux/macOS work via `AUDIT_PYTHON=python3` (less tested). Node ≥ 20 and Python 3.12 with `requirements.txt`.
+**Windows 还是 Linux？** Windows 是主测平台（`py -3.12`）；Linux/macOS 经 `AUDIT_PYTHON=python3` 可用（测试较少）。需 Node≥20＋Python 3.12＋`requirements.txt`。
 
-**Does any real audit data ship with the repo?** No. Fixtures are synthetic (`TEST_ONLY`), rule-book case figures are synthetic examples, and the case study above keeps only aggregate statistics and method. Bring your own policy library and project data.
+**仓里有真实审计数据吗？** 没有。夹具全合成（`TEST_ONLY`），规则册案例数字是合成示例，README 里那个案例只保留了统计口径与做法。制度库与项目数据请自备。
 
-**Can it issue a formal report?** It produces the draft, the full evidence set and the workpapers. It cannot sign. Of the five gates, the last ones are human sign-off and sending the report to the audited entity for comment.
+**它能不能直接出正式报告？** 能出初稿与全套底稿，不能替你签发。五道门禁里最后由人签章、送被审计单位征求意见。
 
 ---
 
-## Requirements
+## 环境要求
 
 - Node.js ≥ 20
-- Python 3.12 (`pip install -r requirements.txt`)
-- An OpenAI-compatible chat/completions endpoint
-- Optional: a Jupyter server + `jupyter-mcp-server` for the `audit-scientist` agent
-- Optional: a MinerU-compatible parsing endpoint for scanned documents (`MINERU_API_BASE`)
+- Python 3.12（`pip install -r requirements.txt`）
+- 任一 OpenAI 兼容 chat/completions 端点
+- 可选：Jupyter server + `jupyter-mcp-server`（audit-scientist 的内核通道）
+- 可选：MinerU 兼容解析端点（扫描件解析层，`MINERU_API_BASE`）
 
-**Status**: 1.0.0, extracted from production internal-audit practice. Runnable, but expect rough edges. Documentation is primarily Chinese; code comments are Chinese.
-
----
-
-## Safety & scope
-
-- This software assists **internal audit professionals**; it is not a substitute for professional judgment, and outputs are drafts until a human approves them.
-- No real engagement data ships with the repo. Fixtures are synthetic or anonymized; rule-book case figures are synthetic examples.
-- You are responsible for the confidentiality of any data you feed into your configured model endpoint.
-- Machine gates check *whether the required work was done*, never *what the conclusion is*: characterization, severity and escalation belong to humans.
+**状态**：1.0.0 首发，从真实内审生产实践提炼。可以跑，但请预期粗糙边缘。文档以中文为主，代码注释中文。
 
 ---
 
-## License
+## 安全与边界
 
-MIT — see [LICENSE](LICENSE).
+- 本软件辅助**内审专业人员**，不替代职业判断；产出在人工批准前一律是草稿。
+- 仓内不含任何真实项目数据：夹具为合成或匿名化，规则册案例数字为合成示例。
+- 喂给你所配置模型端点的数据，其保密责任由使用者承担。
+- 机器闸只判"该做的做了没"，不判定性：定性、定级、是否上报，归人。
 
-Third-party: `@earendil-works/pi-durable`, `pi-ai`, `chord` (MIT). Vendor patch originals in `patches/*.orig-1.3.0` are byte-exact copies of the MIT-licensed npm artifacts, kept for patch auditability.
+---
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
+
+第三方：`@earendil-works/pi-durable`、`pi-ai`、`chord`（MIT）。`patches/*.orig-1.3.0` 为 MIT npm 产物的逐字节备份，供补丁审计。
