@@ -1,4 +1,4 @@
-// 引用完整性机检（docs/索引设计.md 3.5 落地）：runner 收口前调用，违规即停线 exit 2。
+// 引用完整性机检（docs/索引与编号规范.md 3.5 落地）：runner 收口前调用，违规即停线 exit 2。
 // assertIntegrity({ root, 疑点清单?, 核查清单?, 问题清单?, 资料清单?, 索引表?, 访谈提纲? })
 //   —— 各参数 = 行对象数组（deliverables.readSheetRows 的产物）或 xlsx 绝对/相对路径；
 //      缺省项跳过对应检查（如实记录 skipped），但四清单+索引表全缺视为机检空转 → 违规。
@@ -6,7 +6,7 @@
 //   1. 每行上游引用必须存在于对应注册表（断链 FAIL）；
 //   2. 编号全局唯一、流水无重用——作废保留原号（应作废保留）；同族流水缺号即 FAIL（缺号=重用嫌疑）；
 //   3. 主索引表与各清单对账一致（FAIL）；
-//   4. 状态值越出封闭枚举（FAIL，索引设计 3.3）。
+//   4. 状态值越出封闭枚举（FAIL，索引与编号规范 3.3）。
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { readSheetRows, STATUS_ENUMS } from "./deliverables.mjs";

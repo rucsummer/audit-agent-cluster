@@ -69,9 +69,9 @@ export async function reviewDeliverable(run, { stage, g, label = stage, delivera
   };
 
   // 停点清账查询：该 stage 已有"通过"落账（D-xx 账）即视为已清（跨重跑幂等）
-  // v0.8.25 P1 F03/F04：flow-v2（控制权租约登记）走 strict——只认人工通道确认；
+  // 1.0.0 P1 F03/F04：flow-v2（控制权租约登记）走 strict——只认人工通道确认；
   // 模型/默认通道落账不算批准，无反馈不默认通过。
-  // opts.matterTag（v0.8.25 P3 flow-v2）：人工确认的 matter 须含本批对账标签——
+  // opts.matterTag（1.0.0 P3 flow-v2）：人工确认的 matter 须含本批对账标签——
   // 批次成员/版本变化后旧确认不命中，防止"旧批准放行新包"（E05/J11；不传 = 不限定，行为不变）。
   // 可为函数：返工换批发生在审改回路内部，静态标签会在回路中途过期——每次清账判定现取。
   const flowVersion = detectFlow(runDir);
@@ -121,7 +121,7 @@ export async function reviewDeliverable(run, { stage, g, label = stage, delivera
   }
 
   // a. 反馈箱不存在（非停点模式，或停点已清账）：默认通过，落 D-xx（盲测口径；flow-v1 专属——
-  //    v0.8.25 P1 F04：flow-v2 无反馈不默认通过，必须人工通道确认）
+  //    1.0.0 P1 F04：flow-v2 无反馈不默认通过，必须人工通道确认）
   if (!existsSync(box)) {
     if (strict && !cleared()) {
       const tg = tagNow();
@@ -161,7 +161,7 @@ export async function reviewDeliverable(run, { stage, g, label = stage, delivera
     n++;
     const text = readFileSync(box, "utf-8");
     // 停点清账②：首行"无意见" = 人确认通过（不返工；归档 -rN + 落"通过"账，重跑幂等）
-    // v0.8.25 P1 F03：flow-v2 下"无意见"文本本身不构成批准（反馈箱是普通文件、agent 也可写），
+    // 1.0.0 P1 F03：flow-v2 下"无意见"文本本身不构成批准（反馈箱是普通文件、agent 也可写），
     // 归档后仍须人工通道确认账命中；flow-v1 维持原语义。
     if (/^\s*无意见/.test(text)) {
       let target = join(archiveDir, `${stage}-r${n}.md`);
@@ -219,9 +219,9 @@ export async function reviewDeliverable(run, { stage, g, label = stage, delivera
 }
 
 /** 停点清账查询（run-all 与 reviewDeliverable 共用）：该 stage 在 D-xx 账已有"通过"落账即视为已清（幂等）。
- *  v0.8.25 P1 F03/F04：strict=true（flow-v2）只认人工通道（channel:"human"）+ flow-v2 的通过账，
+ *  1.0.0 P1 F03/F04：strict=true（flow-v2）只认人工通道（channel:"human"）+ flow-v2 的通过账，
  *  或覆盖该 gate 的未过期 blanket 人工授权；模型/默认通道的落账一律不算批准。
- *  matterTag（v0.8.25 P3 flow-v2）：限定人工确认 matter/text 含批次标签——换批后旧确认自动失效（E05/J11）。 */
+ *  matterTag（1.0.0 P3 flow-v2）：限定人工确认 matter/text 含批次标签——换批后旧确认自动失效（E05/J11）。 */
 export function checkpointCleared(runDir, projectRoot, stage, { strict = false, g, matterTag, now = Date.now() } = {}) {
   const hit = listDecisions(runDir, { alsoCheck: [projectRoot] })
     .some((d) => d.stage === stage && /通过/.test(d.text ?? "") &&

@@ -88,7 +88,7 @@ const MANIFEST = [
   // ── 完成契约（C1–C5）与 B3/B9＋闸序裁定回归（2026-11-28 补登记，原先只单跑不入聚合门禁）──
   { name: "completion-contract", mode: "tap", file: "tests/completion-contract.test.mjs", origin: "CONTRACT-B3B9" },
   { name: "s3-artifact-missing-recovery", mode: "tap", file: "tests/s3-artifact-missing-recovery.test.mjs", origin: "CONTRACT-B3B9" },
-  // ── 完成契约根治第二批（C6 实读登记面 / C7 大 JSON 分块截断根因）──
+  // ── 完成契约（C6 实读登记面 / C7 大 JSON 分块截断根因）──
   { name: "read-registration", mode: "tap", file: "tests/read-registration-test.mjs", origin: "CONTRACT-C6C7" },
   { name: "s3-read-registration", mode: "tap", file: "tests/s3-read-registration.test.mjs", origin: "CONTRACT-C6C7" },
   { name: "s2-light-summary", mode: "tap", file: "tests/s2-light-summary-test.mjs", origin: "CONTRACT-C6C7" },

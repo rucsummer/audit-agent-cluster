@@ -4,7 +4,7 @@
 
 ## 清单（15 个 agent）
 
-audit-scientist / business-analyst / **contract-analyst（目录形式，含 references/clause-taxonomy.md 与 review-checklist.md）** / doc-extractor / plan-writer / policy-checker / project-scribe / qa-gatekeeper / 复盘官 / report-writer / section-writer / synthesis-analyst / unit-writer / verifier / working-paper-writer。（section-writer/unit-writer 为 write-only brief 驱动写手，2026-12-07 补登）
+audit-scientist / business-analyst / **contract-analyst（目录形式，含 references/clause-taxonomy.md 与 review-checklist.md）** / doc-extractor / plan-writer / policy-checker / project-scribe / qa-gatekeeper / 复盘官 / report-writer / section-writer / synthesis-analyst / unit-writer / verifier / working-paper-writer。（section-writer/unit-writer 为 write-only brief 驱动写手，2026-12-09 补登）
 
 `_retired/` 不装载（audit-orchestrator 已退役：段编排 = host 代码，orchestrator agent 从未被派发）。
 

@@ -1,4 +1,4 @@
-// v0.8.2 修复件冒烟测试（只读盘外语义，临时目录走 os.tmpdir；不动盲测运行目录）
+// 1.0.0 修复件冒烟测试（只读盘外语义，临时目录走 os.tmpdir；不动盲测运行目录）
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

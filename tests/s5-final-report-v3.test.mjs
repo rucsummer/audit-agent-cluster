@@ -205,7 +205,7 @@ test("零问题受控分支：零问题说明包经批准后可出报告（覆�
   }
 });
 
-// ── 完成契约接入 S5 派单器（2026-11-28，docs/sop/完成契约根治_实施方案_20261125.md C1）──
+// ── 完成契约接入 S5 派单器（2026-11-28，docs/普通Pi会话编排_详细解决方案.md C1）──
 // 会话正常结束 ≠ 任务完成：PPT 件回执 done:false（文件没落盘）→ 不得记 done → 换号重派；-r1 写完 → 审计发现照常出具。
 test("完成契约：PPT 件 done:false → 不记 done、换号 -r1 重写；审计发现照常送审", async () => {
   const c = mkCase({ pptScript: [JSON.stringify({ ppt: "analysis/PPT汇报内容.md", done: false, reason: "只写了个开头" })] });

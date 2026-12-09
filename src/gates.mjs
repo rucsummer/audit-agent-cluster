@@ -6,8 +6,8 @@ import { readFileSync, existsSync, appendFileSync, writeFileSync, mkdirSync } fr
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { RunLedger } from "./host.mjs";
-import { readLease } from "./control.mjs"; // v0.8.25 P1 flow-v2：流程版本从控制权租约身份读取（F03/F04 判定依据）
-import { listJobs } from "./job-ledger.mjs"; // v0.8.25 P1：发布检查读执行态任务账（F05），不读业务台账
+import { readLease } from "./control.mjs"; // 1.0.0 P1 flow-v2：流程版本从控制权租约身份读取（F03/F04 判定依据）
+import { listJobs } from "./job-ledger.mjs"; // 1.0.0 P1：发布检查读执行态任务账（F05），不读业务台账
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
@@ -91,7 +91,7 @@ export async function humanGate(run, { g, stage, materialsVersion, approveText, 
   if (!approveText && !auto) throw new Error(`${g} 无审批原文，不放行（继续≠批准）`);
   let text = approveText;
   if (auto) {
-    // v0.8.25 P1 F04：flow-v2 禁用盲测默认自裁——自裁授权只在 flow-v1 有效；
+    // 1.0.0 P1 F04：flow-v2 禁用盲测默认自裁——自裁授权只在 flow-v1 有效；
     // flow-v2 的测试运行须先经人工通道落 blanket 授权（pi-ctl authorize，人显式输入）。
     const runDir = runDirOf(run);
     if (detectFlow(runDir) === "flow-v2") {
@@ -198,7 +198,7 @@ export async function checkHandoffs(run, { stage, manual = false } = {}) {
 
 const runDirOf = (run) => run.runDir;
 
-// ── v0.8.25 P1 flow-v2 人工确认边界（F03/F04/F05）────────────────────────────
+// ── 1.0.0 P1 flow-v2 人工确认边界（F03/F04/F05）────────────────────────────
 /** 运行流程版本：以控制权租约登记为准（pi-ctl bind 时写入），无租约/旧轮次 = flow-v1。
  *  flow-v1 保留既有盲测默认口径（用户常驻指令）；flow-v2 启用人工通道确认（F04）。 */
 export function detectFlow(runDir) {

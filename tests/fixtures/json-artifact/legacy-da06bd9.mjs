@@ -1,4 +1,4 @@
-// C7 截断根因（完成契约根治第二批，docs/sop/完成契约根治_实施方案_20261125.md）：
+// C7 截断根因（完成契约，docs/普通Pi会话编排_详细解决方案.md）：
 // merge 类大 JSON 产物（programs.json/units.json）改工具侧分块 append＋原子 compose——
 // agent 每次只 write 一个小块（单次输出不超窗），工具把块合成整件，从源头消除"单次大 write 被截断"
 // （M-08 merge -r1 实案：单次输出过长被截断，两件均未落盘）。照 xlsx_workpaper 的 spec 代写模式：

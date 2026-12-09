@@ -1,4 +1,4 @@
-// pi-ctl：普通 Pi 主会话的薄接口 CLI（v0.8.25 P1 flow-v2；方案 §6.2 操作语义的落地）
+// pi-ctl：普通 Pi 主会话的薄接口 CLI（1.0.0 P1 flow-v2；方案 §6.2 操作语义的落地）
 // 形态：shell 即传输（将来换 MCP 只换这层封装，任务权威不重建——方案 §6.1"只换接口封装"）；
 // 权威 = control.json 租约 + jobs.jsonl 任务账（本仓单源），本文件不含任何第二任务状态。
 // 纪律：全部路径锚定显式 --project-root/--run-dir，不读 process.cwd()（A01 绑定不随 cwd 改变）；
@@ -10,7 +10,7 @@
 import { openRun } from "../src/host.mjs";
 import { dispatch } from "../src/host.mjs";
 import { acquire, release, stop as leaseStop, resumeOps, heartbeat, assertCanDispatch, readLease } from "../src/control.mjs";
-import { humanConfirm, assertPublishable } from "../src/gates.mjs"; // v0.8.25 P1：人工确认入口（F03/F04）+ 发布检查（F05）
+import { humanConfirm, assertPublishable } from "../src/gates.mjs"; // 1.0.0 P1：人工确认入口（F03/F04）+ 发布检查（F05）
 import { submitJob, transitionJob, resultOf, appendEvent, readEvents, listJobs, getJob } from "../src/job-ledger.mjs";
 import { demoteJob } from "../src/completion-contract.mjs"; // 完成契约 C5：done 的人工受控降级
 import { createControlContext } from "../src/control-context.mjs"; // C04/C05：控制上下文+队列消费

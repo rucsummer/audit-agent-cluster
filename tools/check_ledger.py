@@ -1,4 +1,4 @@
-"""疑点黑板推理账本校验（设计_疑点黑板与推理账本.md §3 的落地工具）。
+"""疑点黑板推理账本校验（疑点黑板协议.md §3 的落地工具）。
 
 用法：python tools/check_ledger.py [hypothesis_ledger.jsonl 路径]
 检查：①每行 JSON 合法；②msg_id 序号在每个 suspicion_id 内连续（H-012-001…H-012-NNN，

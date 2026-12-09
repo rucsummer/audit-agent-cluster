@@ -13,7 +13,7 @@
 //   ③ WRITE_ALLOWLIST per-agent 写白名单：verifier→verification/、qa-gatekeeper→qa/、复盘官→复盘/——
 //     复核角色不得改写被审件（loader 会丢弃 acceptanceRole: read-only，收敛须靠代码层机制）。
 // 已知边界（如实记录）：②只对 write/edit 工具生效；①的 read 拦截靠路径字符串命中，改名目录不兜底。
-// ⑤审批面（v0.8.25 P1）：write/edit 全员禁写批准/清账/反馈箱/待办；bash 按路径段字符串命中拦截
+// ⑤审批面（1.0.0 P1）：write/edit 全员禁写批准/清账/反馈箱/待办；bash 按路径段字符串命中拦截
 // （改名绕行不兜底）。残余面（B05 披露）：同机用户自有通用 shell 不在 PathGuard 作用域——
 // 提示词与过程闸不是沙箱，审批面的硬约束最终靠"人工确认账 channel=human + 材料版本对账"兜底。
 // ④ 复核角色（WRITE_ALLOWLIST 成员）bash 写出拦截：只读承诺的残余面收权（复评 #2 P1）。
@@ -183,7 +183,7 @@ export const FORBIDDEN_WRITE_ONLY = ["extracted_archives/"];
 // ② 全员写保护前缀（项目根相对 或 绝对路径中的目录段；审计资料只读红线）
 export const WRITE_PROTECTED_PREFIXES = ["extracted/", "project_profile/"];
 
-// ⑤ 审批面写保护（v0.8.25 P1 flow-v2 B05/F03）：批准/清账/反馈箱/待办只走受控入口
+// ⑤ 审批面写保护（1.0.0 P1 flow-v2 B05/F03）：批准/清账/反馈箱/待办只走受控入口
 // （runner 代码与人），agent 工具三通道一律禁写——否则"无意见"首行、裁决账、
 // handoff 清账都可被业务 agent 伪造出自签批准。匹配用 norm 后小写段。
 export const APPROVAL_PROTECTED = [

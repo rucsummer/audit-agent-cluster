@@ -1,4 +1,4 @@
-// C01/V3：S2 最终 Word/Excel 与人审批准绑定（二号集群方案 §5）
+// C01/V3：S2 最终 Word/Excel 与人审批准绑定（审计 agent 集群方案 §5）
 // 三条行为主线：
 //   ① 生产顺序：源稿返工（对齐/人读机扫）完成 → renderPair → 真实 Office 读取/机检 → snapshot → 送审；
 //      最后一步绝不允许"改了 MD 不重渲染"。调度层用事件序列与"渲染瞬间的源稿内容"断言，不靠函数名猜测。
@@ -317,7 +317,7 @@ test("全链真渲染冒烟：假派发+真渲染+真机扫+真机检 → 快照
   assert.equal(r2.review?.clearedBy, "human");
 });
 
-// ── 完成契约接入 S2 派单器（2026-11-28，docs/sop/完成契约根治_实施方案_20261125.md C1/C4）──
+// ── 完成契约接入 S2 派单器（2026-11-28，docs/普通Pi会话编排_详细解决方案.md C1/C4）──
 // 会话正常结束 ≠ 任务完成：merge 回执 done:false、或回执 done:true 但声明的 programs.json 没落盘 → 不得记 done。
 test("完成契约：merge 回执 done:false → 不记 done、换号重派；-r1 做完 → 流程照常走到送审", async (t) => {
   const f = fixture(t, { mergeAnswers: [JSON.stringify({ segment: "flow2-s2-merge", done: false, reason: "只合并了一部分" })] });

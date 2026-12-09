@@ -1,4 +1,4 @@
-// 任务权威 job ledger + 事件 outbox（v0.8.25 P1 flow-v2；C02/C03/C04/C05、G01/G02/G06/G07）
+// 任务权威 job ledger + 事件 outbox（1.0.0 P1 flow-v2；C02/C03/C04/C05、G01/G02/G06/G07）
 // 为什么需要它：flow-v2 要求"受理先持久登记再派发、同号同参复用、同号异参拒绝、输入版本过期拒旧、
 // 拒绝/排队须给原因"（方案 §6.2），且运行库权威记执行状态、业务台账权威记事实（§8 两权威分离）。
 // 形态：runDir 下 append-only JSONL（jobs.jsonl / events.jsonl），状态=全量重放（单 run 量级小，

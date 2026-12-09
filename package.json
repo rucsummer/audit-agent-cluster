@@ -1,10 +1,20 @@
 {
 	"name": "audit-agent-cluster",
-	"version": "0.9.23",
+	"version": "1.0.0",
 	"description": "Durable multi-agent internal-audit cluster on pi-durable: staged pipeline (plan → domain split → execution → evidence → report), human approval gates, fail-closed machine gates, crash recovery.",
 	"license": "MIT",
-	"keywords": ["audit", "internal-audit", "multi-agent", "agent-orchestration", "pi-durable", "llm", "durable-execution"],
-	"engines": { "node": ">=20" },
+	"keywords": [
+		"audit",
+		"internal-audit",
+		"multi-agent",
+		"agent-orchestration",
+		"pi-durable",
+		"llm",
+		"durable-execution"
+	],
+	"engines": {
+		"node": ">=20"
+	},
 	"scripts": {
 		"test": "node tests/version-hygiene.mjs && node tests/contract-hygiene.mjs && node tests/selftest-host-comments.mjs",
 		"postinstall": "node scripts/apply-vendor-patches.mjs"

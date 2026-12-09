@@ -1,10 +1,10 @@
-// 交付物读写层：把 docs/输出物格式契约.md + docs/索引设计.md 落成代码。
-// 列集权威：契约 §②④⑤⑥ + 索引设计 3.3（登记时间/登记方、金额类型标签、来源引用列）。
+// 交付物读写层：把 docs/输出物格式契约.md + docs/索引与编号规范.md 落成代码。
+// 列集权威：契约 §②④⑤⑥ + 索引与编号规范 3.3（登记时间/登记方、金额类型标签、来源引用列）。
 // 统一经 python openpyxl spawn（显式 utf-8，照 src/gates.mjs 先例）：
 //   写出 = scripts/xlsx_write.py → scripts/xlsx_polish.py（实用档润色）→
 //          excel-beautify skill 的 verify_xlsx.py（exit 非零即抛——出件链自带机闸）。
 // 数据 sheet 铁律（契约总则2）：禁合并、冻结+筛选、斑马纹>20行（polish 侧落地）。
-// host 单写者发证（索引设计 3.1 规则1）：mintId 从 索引表.xlsx 读当前流水+1，作废行保留流水不重用。
+// host 单写者发证（索引与编号规范 3.1 规则1）：mintId 从 索引表.xlsx 读当前流水+1，作废行保留流水不重用。
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,13 +19,13 @@ const VERIFY_PY = join(REPO, "tools", "verify_xlsx.py");
 const INDEX_REL = "analysis/索引表.xlsx";
 
 // ── 列集（封闭枚举列的值域见 STATUS_ENUMS / CONCLUSION_ENUM / ANALYZED_ENUM / ARRIVAL_ENUM）──
-// ② 资料清单（契约 §② + 索引设计 3.1 M-xx 落点 + 3.3 登记列）
+// ② 资料清单（契约 §② + 索引与编号规范 3.1 M-xx 落点 + 3.3 登记列）
 export const ASSET_COLUMNS = [
   "资料编号(M-xx)", "资料名称(原始文件)", "类型", "期间/口径",
   "到位状态(已提供/部分提供/已索取-待返回)", "摘要(每份必开卷必写)",
   "已分析(是/否/部分)", "关联程序/疑点", "备注", "登记时间", "登记方(agent/host)",
 ];
-// ④ 疑点清单（契约 §④ 原文列序 + 金额类型标签与分列 = 索引设计 3.3）
+// ④ 疑点清单（契约 §④ 原文列序 + 金额类型标签与分列 = 索引与编号规范 3.3）
 export const SUSPICION_COLUMNS = [
   "疑点编号(SUS-xxx)", "标题(事项+异常点)", "疑点怎么来的", "疑点差异(双方+差异值)",
   "详细描述(事实/标准/影响/原因)", "来源程序(P-xx)", "差异类型(数据/合理性/违规违法)",
@@ -50,10 +50,10 @@ export const ISSUE_COLUMNS = [
   "差异类型(数据/合理性/违规违法)",
   "来源核查单(CHA号)", "证据定位", "登记时间", "登记方(agent/host)",
 ];
-// 主索引表（索引设计 3.2）
+// 主索引表（索引与编号规范 3.2）
 export const INDEX_COLUMNS = ["编号", "类型", "标题(截断)", "状态", "上游号", "下游计数", "所在文件"];
 
-// 封闭枚举（索引设计 3.3：状态字段禁自由文本）
+// 封闭枚举（索引与编号规范 3.3：状态字段禁自由文本）
 export const STATUS_ENUMS = {
   // 2026-11-30 结论模型统一：人读状态收敛 3 终态（证实/证伪/信息不足）＋过程态（待核/核查中）。
   // 旧值（信息缺失-待资料/信息缺失-待访谈/合理性存疑/证否/资料不足）保留为回放兼容超集——旧冻结产物读侧仍过枚举闸，
@@ -134,7 +134,7 @@ export const write问题清单 = (rows, { root = "." } = {}) =>
 export const write索引表 = (rows, { root = "." } = {}) =>
   writeAndGate(join(root, INDEX_REL), "索引表", INDEX_COLUMNS, rowsOf(rows, INDEX_COLUMNS), { append: false });
 
-// ── host 单写者发证（索引设计 3.1）：读 索引表.xlsx（+目标清单现物）当前流水，+1 顺发；
+// ── host 单写者发证（索引与编号规范 3.1）：读 索引表.xlsx（+目标清单现物）当前流水，+1 顺发；
 //    作废行保留原号不重用（取 max+1 天然满足）。CHA=SUS 同号，不发新号。
 const SERIAL = { SUS: /SUS-(\d+)/, ISS: /ISS-(\d+)/, M: /M-(\d+)/, INT: /INT-.+-(\d+)$/ };
 // H2（评审）：同进程内连续发证（run-s5 循环 mint 后集中落盘）会读不到在途编号→重号；
@@ -175,7 +175,7 @@ export function nextInterviewSeq(dept, { root = "." } = {}) {
   return n + 1;
 }
 
-// ── 索引表同步（索引设计 3.2）：按各清单当前内容整体刷新主索引表
+// ── 索引表同步（索引与编号规范 3.2）：按各清单当前内容整体刷新主索引表
 // entries: [{ 编号, 类型, 标题, 状态, 上游号, 下游计数, 所在文件 }]
 export function syncIndexTable(entries, { root = "." } = {}) {
   const rows = entries.map((e) => ({

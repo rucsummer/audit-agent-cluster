@@ -1,4 +1,4 @@
-// C7 大 JSON 分块 append＋原子 compose 单测（完成契约根治第二批）：
+// C7 大 JSON 分块 append＋原子 compose 单测（完成契约）：
 // 工具侧分块落盘治"模型单次大 write 被截断"（M-08 merge -r1 实案）。
 // 覆盖：合并顺序/去重/坏块/空储/顶层键冲突/原子性（失败旧件逐字节不动）/stdout 有界（5 件 vs 500 件）。
 // 用法：node --test tests/json-artifact-test.mjs

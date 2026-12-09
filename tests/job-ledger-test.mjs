@@ -1,4 +1,4 @@
-// job ledger + events selftest（v0.8.25 P1 flow-v2；C02/C03/C04/C05、G01/G02、D04 同口径）
+// job ledger + events selftest（1.0.0 P1 flow-v2；C02/C03/C04/C05、G01/G02、D04 同口径）
 // 全 mock（tmp 文件夹具，零模型）：受理/复用/异参拒/版本过期/依赖/占用/并发/迁移单调/事件去重补收。
 import { mkdtempSync, rmSync, appendFileSync, writeFileSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";

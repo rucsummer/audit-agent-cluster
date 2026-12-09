@@ -1,17 +1,17 @@
 // 复核结论 → 反馈箱自动回流：verifier/qa 出具的结构化 fail 项自动进箱走审改回路返工
-// @since v0.8.24 —— 历史项目 历史轮实案：verifier P0×2 与 qa 15 项 fail 从未进箱，人读件带病过闸
+// @since 1.0.0 —— 历史项目 历史轮实案：verifier P0×2 与 qa 15 项 fail 从未进箱，人读件带病过闸
 // 边界与失效模式：
 //   只回流 level∈{P0,P1} 或 veto 的项——P2/P3 多为措辞级噪声，回流会稀释返工焦点；
 //   消费指纹按（源+id）而非文本——出具方改述不制造新项，同 id 未修完不静默消失；
 //   指纹在审改「通过」后才标记——中途崩溃重跑不丢项（箱内容去重兜重追加）；
 //   只追加不覆盖——人工已写的箱内容永远优先；
 //   出具方标 targets="cross" 的项由调用方 revise 登记跨段清单，不改本段件（防底稿层问题卡死返工）。
-//   v0.8.25 P3 flow-v2 起 collectAutoFeedback 可选接 defect-registry（传 registry 参数）：
+//   1.0.0 P3 flow-v2 起 collectAutoFeedback 可选接 defect-registry（传 registry 参数）：
 //   全级别 fail 登记缺陷账、坏回执阻断补签、消费按对象版本二维屏蔽——不传则 flow-v1 行为不变。
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
-import { registerFromReceipt, isConsumed as defectConsumed } from "./defect-registry.mjs"; // v0.8.25 P3 flow-v2：可选登记缺陷账（不传 = 旧行为逐字节不变）
+import { registerFromReceipt, isConsumed as defectConsumed } from "./defect-registry.mjs"; // 1.0.0 P3 flow-v2：可选登记缺陷账（不传 = 旧行为逐字节不变）
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const fpOf = (source, item) => sha(`${source}|${String(item.id ?? "")}`).slice(0, 16);
@@ -45,7 +45,7 @@ export function parseVerifierIssues(verificationDir) {
 
 /** 合并两源、按阈值过滤、按消费指纹去重。
  *  阈值：level P0/P1 或 veto=true；未标 level 且非 veto 的项不回流（出具方定级责任在契约）。
- *  opts.registry（可选，v0.8.25 P3 flow-v2）：缺陷账 runDir——全部 fail 项（不论级别）登记
+ *  opts.registry（可选，1.0.0 P3 flow-v2）：缺陷账 runDir——全部 fail 项（不论级别）登记
  *  defect-registry（D01 全量登记；身份归一/复发另立后继/达上限待裁在账内自动发生），
  *  坏回执进 opts.blockedSink 要求补签（D06），且消费判定叠加「同指纹+同对象版本」二维屏蔽（D03/D05）。
  *  不传 registry：行为与旧版逐字节一致（flow-v1 调用方零影响）。 */

@@ -1,6 +1,6 @@
 # json-artifact P0-A 夹具（并发安全：多储隔离＋compose 多储）
 
-来源与用途（2026-11-28，feat/jsonartifact-concurrency）：
+来源与用途（2026-12-09，feat/jsonartifact-concurrency）：
 
 | 件 | 来源 | 用途 |
 |---|---|---|

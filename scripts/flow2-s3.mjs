@@ -1,4 +1,4 @@
-// flow-v2 S3 核查执行段（v0.8.25 P4 后补建，方案 §3.1"S3 核查执行"行 + §5.1 三类对象）
+// flow-v2 S3 核查执行段（1.0.0 P4 后补建，方案 §3.1"S3 核查执行"行 + §5.1 三类对象）
 // 为什么需要它：P2/P4 建了 S1/S2/S4/S5，试点从头跑时 S4 没有"已证实问题"可喂——S3 是按已批准
 // 程序产出三态结论（疑点/证实/证否/资料不足）并把证实问题即时成套（J08）的执行段。
 // 语义对照方案：按实际输入依赖推进、S3 与 S4 可交错（证实一个登记一个，不等全程序跑完）；
@@ -1079,7 +1079,7 @@ export function writeHumanFiles(projectRoot, all, { xlsx = true } = {}) {
   saveSusMap(projectRoot, susMap);
   if (!xlsx) return; // 逐条登记路径只出 md＋发 SUS 号：Excel 两件各走 写→润色→机闸 三个同步 python 进程，
   // 每登记一条就阻塞主循环约 15~30s（且 spawnSync 卡住事件循环，并发核查一起陪等）；整表在 S3 收尾统一重写。
-  // 契约封闭枚举映射（deliverables.STATUS_ENUMS / 索引设计 3.3）——2026-11-30 结论模型统一（用户批 3 态模型）：
+  // 契约封闭枚举映射（deliverables.STATUS_ENUMS / 索引与编号规范 3.3）——2026-11-30 结论模型统一（用户批 3 态模型）：
   // 人读状态列收敛 3 终态 证实/证伪/信息不足（＋待核/核查中过程态）。finding（合理性差异）过闸＝证实档，状态列「证实」，
   // 合理性身份走独立「差异类型」列（数据/合理性/违规违法）——11-19 裁定「finding 身份可见」意图保，字面「第 4 状态」按最新 3 态裁定改。
   // suspect 只属未核查初始态：疑点清单「待核」、核查清单「核查中」（过程态，收口闸不许终局）。
@@ -1677,7 +1677,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
     writeHumanFiles(projectRoot, [...seen.values()]);
     // 汇总按全量台账（含既往重放）派生：重跑同命令返回同一全貌，不只见增量
     const allRecs = [...seen.values()];
-    const totals = { confirmed: 0, refuted: 0, insufficient: 0, suspect: 0, finding: 0 }; // finding 键补登记（2026-11-18 A2：v0.9.8 新增 finding 后统计口径没跟上，totals["finding"]++ 出 NaN）
+    const totals = { confirmed: 0, refuted: 0, insufficient: 0, suspect: 0, finding: 0 }; // finding 键补登记（2026-11-18 A2：1.0.0 新增 finding 后统计口径没跟上，totals["finding"]++ 出 NaN）
     for (const r of allRecs) totals[r.conclusion === "suspect" ? "suspect" : r.conclusion]++;
     // finding 与 confirmed 同入问题通道（registerConfirmed 分支一致），issues 列表不得只取 confirmed
     const issues = allRecs.filter((r) => r.conclusion === "confirmed" || r.conclusion === "finding").map((r) => ({ issueId: r.issueId, packageId: r.packageId, programId: r.programId, checkId: r.checkId }));

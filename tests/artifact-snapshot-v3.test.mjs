@@ -1,4 +1,4 @@
-// C01/V3：出厂件快照与上游输入绑定（二号集群方案 §3.4/§3.5/§5）
+// C01/V3：出厂件快照与上游输入绑定（审计 agent 集群方案 §3.4/§3.5/§5）
 // 绑定语义：人审批准的对象 = 出厂件字节（artifacts）+ 上游输入集合（inputSetHash）+ 源稿版本（sourceRevision），
 // 三者任一变化，旧批准即失效——assertSnapshotCurrent 复核文件与上游两侧，fail-closed。
 import test from "node:test";

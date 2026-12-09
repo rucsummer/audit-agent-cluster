@@ -1,4 +1,4 @@
-// flow-v2 S2 分析与方案段（v0.9.4 重构 2026-11-05 用户裁定：定程序拆分 + Word/Excel 出厂 + 机扫闸修复）
+// flow-v2 S2 分析与方案段（1.0.0 重构 2026-11-05 用户裁定：定程序拆分 + Word/Excel 出厂 + 机扫闸修复）
 // 流水线：实读链（轻量模型直调 8 路并发，终版方案 §5）→ AI 分域研判（plan-writer，审计范围显式链条时跳过）→ 分域分析+程序候选
 // （并发，business-analyst）→ 统稿定 programs.json
 // （plan-writer，只做合并/去重/编号/依赖）→ 双路并行投影（方案.md=plan-writer ∥ 附表.md=audit-scientist）

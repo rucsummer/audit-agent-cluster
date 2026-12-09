@@ -1,4 +1,4 @@
-// 资料清单 Excel 渲染器（v0.8.25 P2 补 flow-v2；用户裁定：资料清单是给人的交付物，必须是 Excel，
+// 资料清单 Excel 渲染器（1.0.0 P2 补 flow-v2；用户裁定：资料清单是给人的交付物，必须是 Excel，
 // 且与实际资料主清单严格一致——一致性靠"派生"保证：本文件是 资料清单/主清单.json → xlsx 的唯一通道，禁手工维护）。
 // 选型说明（先探后定）：工具链无纯 xlsx 写出脚本（build_asset_inventory.py
 // 是专用 jsonl→xlsx，带禁重复开卷契约，不可复用）；本仓 scripts/xlsx_write.py 单次只写单 sheet 且

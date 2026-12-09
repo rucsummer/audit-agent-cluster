@@ -21,7 +21,7 @@ import { makeAuditTools, makeVerifierGateTool, makeContactSupervisorTool, makeJu
 import { connectJupyterMcp } from "./mcp-client.mjs"; // audit-scientist 的 Jupyter 执行通道：走真 MCP，桥接 pi mcp.json 里配置的 jupyter-mcp server（早期 py 子进程方案已废弃移除）。
 import { recordTelemetry } from "./flow2-telemetry.mjs"; // C10 §14：六维事件账登记口，见 openRun return 前挂接
 import { classifyFault } from "./fault-taxonomy.mjs"; // 把 dispatch 失败原因归类（rate-limit / model-error / abort / timeout / …），供 RunLedger 统计本轮故障分布。
-import { assertCanDispatch } from "./control.mjs"; // v0.8.25 P1 flow-v2：调度权前置断言（run.control 挂起时生效；flow-v1 旧 runner 不挂，行为不变）
+import { assertCanDispatch } from "./control.mjs"; // 1.0.0 P1 flow-v2：调度权前置断言（run.control 挂起时生效；flow-v1 旧 runner 不挂，行为不变）
 import { RECEIPT_ASK_RE } from "./completion-contract.mjs"; // 回执登记口径与完成契约同源（缺尾行时护栏先强制续一次）
 import { assertWriterIdentity, makeRunPathPolicy } from "./final-path-policy.mjs"; // C04：最终路径策略 + 写者身份（代次复用 control 验证）
 import { createControlContext } from "./control-context.mjs"; // C04：控制上下文（§3.3，C07 消费的接线点）
@@ -359,7 +359,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
   registry.install(defineExtension({ name: "audit-program-task", tasks: [programTask, DispatchTask] })); // DispatchTask 一并注册：锚任务的 anchor 相位才真正可跑（缺定义会被调度器标 blocked）
   // jupyter-mcp server 随 run 生命周期启停（openRun 启动 / 句柄 close 回收 / 进程 exit 兜底 SIGKILL）。
   // 连接失败（server exe 缺失、mcp.json 缺条目）直接 throw——Jupyter 通道 fail-closed，不允许静默降级成假可用。
-  // 例外：readOnly（纯查询入口，v0.8.25 P1 flow-v2 C01——查询不得拉起执行面：不启 jupyter、
+  // 例外：readOnly（纯查询入口，1.0.0 P1 flow-v2 C01——查询不得拉起执行面：不启 jupyter、
   // 不 resume 续跑、不补挂超时；jupyter 工具不装配，因为 readOnly 模式下根本不发生 dispatch）。
   // mcp:false 仅供自测（真 harness + faux 模型，不起 jupyter 子进程）。
   const mcpJupyter = (readOnly || mcp === false) ? { close: async () => {} } : await connectJupyterMcp();
@@ -409,7 +409,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
     onReport: (e) => console.error(`[host] pi-durable report: ${String(e?.message ?? e).slice(0, 300)}`),
     }, ctx);
   } catch (e) {
-    // storage 自愈（v0.8.25 试点两轮实跑踩坑）：进程被强杀后 WAL 半重放，重开报
+    // storage 自愈（1.0.0 试点两轮实跑踩坑）：进程被强杀后 WAL 半重放，重开报
     // "ID … already belongs"/"storage error"——checkpoint TRUNCATE 即恢复且数据零丢失。
     // 收掉本进程已拉的 mcp 子进程后递归重开一次；非 storage 错或已重试过则原样上抛。
     if (_storageRetried || !/already belongs|storage error/i.test(String(e?.message ?? e))) { await storage.closeDatabase?.().catch(() => {}); await fail(e); }
@@ -429,7 +429,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
   // 早期 run 目录里的 index.json 是历史遗物：本文件早就不读也不写它，权威状态只在 session.sqlite。
   // resume 孤儿任务补超时：dispatch-wait 路径的超时定时器随父进程一同死掉，harness.resume() 续跑起来的
   // 在飞子任务因此失去任何终止保护（挂死的子任务能无限跑）。openRun 后逐条补挂熔断（见 armResumeTimeouts）。
-  // 控制权租约 control（v0.8.25 P1 flow-v2）：pi-ctl bind 成功后挂上 {holder, generation}，
+  // 控制权租约 control（1.0.0 P1 flow-v2）：pi-ctl bind 成功后挂上 {holder, generation}，
   // dispatch 前置断言唯一调度权（B01/G05）；旧 runner（flow-v1）不挂 → 断言不生效，行为不变。
   const run = Object.assign(runRef.current, {
     root, readOnly, programTask,
@@ -1221,7 +1221,7 @@ export async function fanout(run, agentNames, prompt) {
     for (const s of settled) {
       const rec = { agent: s.agent, requestId: s.requestId, status: s.status };
       if (s.reason !== undefined) rec.reason = s.reason;
-      if (run.control) rec.generation = run.control.generation; // v0.8.25 P1：代次戳供 B02 迟到结果待核判定
+      if (run.control) rec.generation = run.control.generation; // 1.0.0 P1：代次戳供 B02 迟到结果待核判定
       if (s.controlStale) { rec.controlStale = true; rec.controlStaleReason = s.controlStaleReason; } // C04：迟到结果标污染回执（消费侧拒消费）
       ledger.receipts.push(rec);
     }

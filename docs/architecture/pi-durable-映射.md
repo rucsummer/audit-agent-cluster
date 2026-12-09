@@ -1,4 +1,4 @@
-# Pi Durable 机制 → 二号集群落点
+# Pi Durable 机制 → 审计 agent 集群落点
 
 > 底座版本：`@earendil-works/pi-durable@1.3.0`（固定版本，包存档于 `~/.pi/vendor/pi-durable/`）。
 > 本文件只写映射关系。
@@ -57,7 +57,7 @@ v0.8.x 修复：从“每 agent 常驻 conversation 复用”改为**每次派�
 
 ### 2.4 Documents 共享状态
 
-当前状态（v0.8.2 注）：`issues` 台账 / 疑点状态机为设计意图，生产 runner 实际走 JSON/xlsx 文件契约 + `index-check` 机检；`src/state.mjs` 仅存自测引用。接线前按“文件契约为主、Documents 为辅”执行。
+当前状态（1.0.0 注）：`issues` 台账 / 疑点状态机为设计意图，生产 runner 实际走 JSON/xlsx 文件契约 + `index-check` 机检；`src/state.mjs` 仅存自测引用。接线前按“文件契约为主、Documents 为辅”执行。
 
 目标状态：
 

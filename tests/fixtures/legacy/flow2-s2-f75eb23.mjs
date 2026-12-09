@@ -1,4 +1,4 @@
-// flow-v2 S2 分析与方案段（v0.9.4 重构 2026-11-05 用户裁定：定程序拆分 + Word/Excel 出厂 + 机扫闸修复）
+// flow-v2 S2 分析与方案段（1.0.0 重构 2026-11-05 用户裁定：定程序拆分 + Word/Excel 出厂 + 机扫闸修复）
 // 流水线：实读链（轻量模型直调 8 路并发，终版方案 §5）→ AI 分域研判（plan-writer，审计范围显式链条时跳过）→ 分域分析+程序候选
 // （并发，business-analyst）→ 统稿拆两段（P1-a O1，2026-11-28）：programs 骨架串行（合并/去重/编号/依赖＝全局操作）
 // → 逐程序并行拆执行单元（SoT：每写手只喂本程序证据切片＋基准纪律，独立块储，runner 多储 compose 定稿 units.json）
@@ -74,7 +74,7 @@ const APP_BASE_NAME = "附表-base.md"; // O2：T1–T12 基底（单会话）�
 const T13_DIR_NAME = "附表-T13"; // O2：逐程序节文件目录（runDir/中间稿/附表-T13/Pnn.md）
 const appBaseAbs = (runDir) => join(runDir, MID_DIR, APP_BASE_NAME);
 const t13SectionAbs = (runDir, pid) => join(runDir, MID_DIR, T13_DIR_NAME, `${pid}.md`);
-// 会话并发甜点 4（docs/二号集群提速重设计方案_2026-10-24.md：超 429 排队反更慢）。
+// 会话并发甜点 4（docs/审计 agent 集群提速重设计方案_2026-10-24.md：超 429 排队反更慢）。
 // 单元展开段独占 4 路；投影段 plan(1)＋base(1)＋T13 池(4) 共享 4 槽信号量，峰值会话恰 4。
 const WRITE_CONCURRENCY = 4;
 const DOM_DIR_REL = join("analysis", "s2-domains");

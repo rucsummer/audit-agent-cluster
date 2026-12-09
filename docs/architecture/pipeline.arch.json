@@ -1,0 +1,276 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "audit-agent-cluster · 总体架构",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1120,
+      520
+    ]
+  },
+  "components": [
+    {
+      "id": "intake",
+      "type": "external",
+      "label": "项目背景与资料",
+      "sublabel": "扫描件 · Excel · 原生 PDF",
+      "pos": [
+        40,
+        120
+      ],
+      "size": [
+        210,
+        62
+      ]
+    },
+    {
+      "id": "extract",
+      "type": "backend",
+      "label": "文档提取 pipeline",
+      "sublabel": "文本层 → VL/MinerU → 自校验",
+      "pos": [
+        40,
+        230
+      ],
+      "size": [
+        210,
+        62
+      ]
+    },
+    {
+      "id": "jupyter",
+      "type": "backend",
+      "label": "数据执行引擎",
+      "sublabel": "Jupyter 内核 · 全量重算",
+      "pos": [
+        40,
+        340
+      ],
+      "size": [
+        210,
+        62
+      ]
+    },
+    {
+      "id": "s1",
+      "type": "backend",
+      "label": "S1 方案",
+      "sublabel": "通知书 · 资料清单 · 九章方案",
+      "pos": [
+        330,
+        70
+      ],
+      "size": [
+        270,
+        58
+      ]
+    },
+    {
+      "id": "s2",
+      "type": "backend",
+      "label": "S2 分域",
+      "sublabel": "程序明细 · 方案附表",
+      "pos": [
+        330,
+        154
+      ],
+      "size": [
+        270,
+        58
+      ]
+    },
+    {
+      "id": "s3",
+      "type": "backend",
+      "label": "S3 执行",
+      "sublabel": "疑点清单 · 核查清单",
+      "pos": [
+        330,
+        238
+      ],
+      "size": [
+        270,
+        58
+      ]
+    },
+    {
+      "id": "s4",
+      "type": "backend",
+      "label": "S4 证据与底稿",
+      "sublabel": "问题清单 · 三段式底稿",
+      "pos": [
+        330,
+        322
+      ],
+      "size": [
+        270,
+        58
+      ]
+    },
+    {
+      "id": "s5",
+      "type": "backend",
+      "label": "S5 报告",
+      "sublabel": "审计发现 · 阅读件",
+      "pos": [
+        330,
+        406
+      ],
+      "size": [
+        270,
+        58
+      ]
+    },
+    {
+      "id": "human",
+      "type": "external",
+      "label": "审计人员",
+      "sublabel": "五道门禁 G2→G1→G4→G5→G6",
+      "pos": [
+        720,
+        60
+      ],
+      "size": [
+        300,
+        120
+      ]
+    },
+    {
+      "id": "deliver",
+      "type": "backend",
+      "label": "人读交付件",
+      "sublabel": "Word · Excel · 逐问题底稿",
+      "pos": [
+        720,
+        380
+      ],
+      "size": [
+        300,
+        92
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "证据语料层",
+      "wraps": [
+        "intake",
+        "extract",
+        "jupyter"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "执行底座 · pi-durable（幂等续跑 · 段末机器闸）",
+      "wraps": [
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-intake-plan",
+      "from": "intake",
+      "to": "s1",
+      "label": "背景·资料",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "c-extract-exec",
+      "from": "extract",
+      "to": "s3",
+      "label": "全文语料",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "c-jupyter-exec",
+      "from": "jupyter",
+      "to": "s3",
+      "label": "全量重算",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "c-s1-s2",
+      "from": "s1",
+      "to": "s2",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-s2-s3",
+      "from": "s2",
+      "to": "s3",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-s3-s4",
+      "from": "s3",
+      "to": "s4",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-s4-s5",
+      "from": "s4",
+      "to": "s5",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-g1",
+      "from": "s1",
+      "to": "human",
+      "label": "G1 方案批准",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelAt": [
+        660,
+        95
+      ]
+    },
+    {
+      "id": "c-g4",
+      "from": "s4",
+      "to": "human",
+      "label": "G4",
+      "fromSide": "right",
+      "toSide": "left",
+      "via": [
+        [
+          660,
+          351
+        ],
+        [
+          660,
+          120
+        ]
+      ],
+      "labelAt": [
+        688,
+        150
+      ]
+    },
+    {
+      "id": "c-s5-deliver",
+      "from": "s5",
+      "to": "deliver",
+      "label": "从批准问题账渲染",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelAt": [
+        660,
+        440
+      ]
+    }
+  ]
+}

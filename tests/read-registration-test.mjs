@@ -1,4 +1,4 @@
-// C6 实读登记面单测（完成契约根治第二批，docs/sop/完成契约根治_实施方案_20261125.md）：
+// C6 实读登记面单测（完成契约，docs/普通Pi会话编排_详细解决方案.md）：
 // markRead/markAnalyzed 前的单点核验——回执 done:true ∧ 摘要非空 ∧（声明指针时）解析产物在盘非空；
 // parser_version/confidence 与 P1 sidecar 合流（有才带，不编造）。
 // 用法：node --test tests/read-registration-test.mjs

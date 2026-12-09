@@ -468,7 +468,7 @@ if (!NO_PY) {
   const abDir = join(WORK, "ae_ab");
   mkdirSync(abDir, { recursive: true });
   const oldAe = join(abDir, "ae_old.py");
-  const oldAeSrc = readFileSync(join(REPO, "tests/fixtures/legacy/ae-v0.9.16.py"), "utf-8"); // pinned pre-P2 基线（收编夹具，原 v0.9.16:scripts/ae.py），A/B 永久有意义
+  const oldAeSrc = readFileSync(join(REPO, "tests/fixtures/legacy/ae-1.0.0.py"), "utf-8"); // pinned pre-P2 基线（收编夹具，原 1.0.0:scripts/ae.py），A/B 永久有意义
   writeFileSync(oldAe, oldAeSrc, "utf-8");
   const csv = join(abDir, "t.csv");
   writeFileSync(csv, "姓名,金额\n张三,100\n李四,200\n", "utf-8");

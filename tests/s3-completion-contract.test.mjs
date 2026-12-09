@@ -1,4 +1,4 @@
-// 完成契约接入 S3 派单器（C1/C4，docs/sop/完成契约根治_实施方案_20261125.md）：
+// 完成契约接入 S3 派单器（C1/C4，docs/普通Pi会话编排_详细解决方案.md）：
 // 会话正常结束 ≠ 任务完成。S3 exec 派发词要回执（done:true），agent 回 done:false 时：
 //   不得记 done → 违约落 failed（无 dispatch-done 回执）→ 换号重派（预算内）；第二次做完 → -r1 记 done、结论入账；
 //   同因连败两次 → 停线升级人工（CONTRACT_VIOLATION，不烧第三次）；尾行无 JSON（软违约）→ 每轮都不记 done，

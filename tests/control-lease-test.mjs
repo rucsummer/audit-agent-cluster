@@ -1,4 +1,4 @@
-// 控制权租约 selftest（v0.8.25 P1 flow-v2；B01/B02/G05 + C05 拒绝语义）
+// 控制权租约 selftest（1.0.0 P1 flow-v2；B01/B02/G05 + C05 拒绝语义）
 // 全 mock（纯文件夹具，零模型）：tmp 租约目录上驱动 acquire/heartbeat/stop/resumeOps/assertCanDispatch。
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

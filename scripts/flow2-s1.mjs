@@ -1,4 +1,4 @@
-// flow-v2 S1 通知与资料清单段（v0.8.25 P2 flow-v2 引入，方案 §4.1"通知与资料清单先行"）
+// flow-v2 S1 通知与资料清单段（1.0.0 P2 flow-v2 引入，方案 §4.1"通知与资料清单先行"）
 // 与旧 run-s2 的差异在输入依赖而不在文书格式：不要求 programs/已批准方案（J01），用户简短描述可选（J04）；
 // 资料需求自通知阶段逐条进唯一主清单（src/materials-registry.mjs），G2 审改通过≠已发送、≠资料已到位
 // （通知审改/实际发送/实际收到是三种记录——本段只产发送留痕占位与待到位清单）。
@@ -23,7 +23,7 @@ import * as reg from "../src/materials-registry.mjs";
 import { renderMaterialsXlsx } from "./render-materials-xlsx.mjs";
 import { HUMAN_GATE_CODE, formatGateIssues } from "../src/materials-human-view.mjs"; // S1 资料清单人读出口闸（2026-11-28）
 import { profileProjectMaterials } from "../src/project-intake-profile.mjs"; // C08：资料画像（方案 §12）
-import { autoArchiveScribe } from "../src/scribe-auto.mjs"; // 门禁后归档自动化（2026-11-08） // v0.8.25 P2 补：资料清单 xlsx 唯一派生通道（机读闸 fail-closed）
+import { autoArchiveScribe } from "../src/scribe-auto.mjs"; // 门禁后归档自动化（2026-11-08） // 1.0.0 P2 补：资料清单 xlsx 唯一派生通道（机读闸 fail-closed）
 // 通知书格式权威（2026-11-21 用户裁定：通知书按模板来）：仓根 模板/通知书模板.md（某商场商业物业已签发件口径）。
 // S1 只替换模板尖括号要素，不动版式与措辞；签发要素（文号/日期/盖章/组长组员）留占位待人填实。
 // agent 读写限项目根内，仓模板须内联；模板无效即停线，不能绕过格式权威改用自由格式。
@@ -309,7 +309,7 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
     // S1 资料清单人读出口闸（2026-11-28 用户裁定，闸序路径 B 扩面批准）：不过闸＝业务闸——
     // 具体诊断＋预算内重派（≤2 轮，只改被点项），不合格件出不了厂；预算用尽仍不过 → 停线交人工。
     try {
-      await renderXlsx(projectRoot); // v0.8.25 P2 补：给人的资料清单 Excel 随主清单状态重派生
+      await renderXlsx(projectRoot); // 1.0.0 P2 补：给人的资料清单 Excel 随主清单状态重派生
     } catch (e) {
       if (e.code !== HUMAN_GATE_CODE) throw e; // 机读漂移/渲染故障照旧停线，不走业务闸
       let last = e;

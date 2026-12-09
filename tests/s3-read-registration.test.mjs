@@ -1,4 +1,4 @@
-// C6 实读登记面接入 S3 补读链（完成契约根治第二批，docs/sop/完成契约根治_实施方案_20261125.md）：
+// C6 实读登记面接入 S3 补读链（完成契约，docs/普通Pi会话编排_详细解决方案.md）：
 // 会话 done ≠ 实读完成。补读回执 done:true 但摘要为空/回执 itemId 失配 → 不得 markRead/markAnalyzed，
 // 按既有补读失败口径停线（不拿空摘要进派发词）；合格回执照常登记。
 // 用法：node --test tests/s3-read-registration.test.mjs

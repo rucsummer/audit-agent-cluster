@@ -1,4 +1,4 @@
-// C2 存量死角解锁测试（docs/sop/完成契约根治_实施方案_20261125.md C2；M-08 merge -r1 实案）：
+// C2 存量死角解锁测试（docs/普通Pi会话编排_详细解决方案.md C2；M-08 merge -r1 实案）：
 // acceptExecWithRecovery 的 done＋sameSpec 复用分支在 return 前核验 outputClaim 产物存在性——
 //   产物在盘 → 照旧复用快照；缺失 → 不复用，supersede 留痕换 -rN 重派（回执注 artifact-missing-after-done）。
 // 边界：相对 outputClaim 以租约 identity.projectRoot 为基；无从解析（无租约/未登记 projectRoot）跳过核验保旧语义；

@@ -1,6 +1,6 @@
 // M3 证据目录 pending 判定 selftest（RED 先行：src/evidence-dir.mjs 尚不存在，本件应先失败）
 // 契约：补缺模式下证据目录不再恒重派——目录有配对底稿回执且签发后未被改动 → 不 pending；
-// 回执缺失 / 目录在回执后被改动 / 无配对 → pending。（v0.8.6 省配额对策只做了一半的补全）
+// 回执缺失 / 目录在回执后被改动 / 无配对 → pending。（1.0.0 省配额对策只做了一半的补全）
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

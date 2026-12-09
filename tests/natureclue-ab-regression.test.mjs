@@ -1,5 +1,5 @@
 // 定性线索 natureClue A/B 实证回归（2026-12-04 用户审准，feat/nature-clue）：
-// 基线＝21fe013（v0.9.22，改动前 main）vs 工作区新代码，同一夹具两侧真管道对碰——
+// 基线＝21fe013（1.0.0，改动前 main）vs 工作区新代码，同一夹具两侧真管道对碰——
 //   ① 旧式核查（无 natureClue）：frag-ISS-1.json / s3-checks.jsonl / 素材包 manifest 逐字节一致
 //      （条件展开不写缺省键 → factsFp 不漂移，旧片段兼容）；
 //   ② 新式核查（带 natureClue）：新代码片段/rec 三侧线索流转；旧代码同输入丢字段（改前无此通道）；
@@ -21,7 +21,7 @@ import * as newFM from "../src/findings-merge.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = resolve(HERE, "..");
-const BASELINE = "21fe013"; // v0.9.22（natureClue 改动前 main）
+const BASELINE = "21fe013"; // 1.0.0（natureClue 改动前 main）
 const NOW = Date.UTC(2026, 11, 4, 12, 0, 0); // 固定时钟：rec.at / manifest.updatedAt 两侧一致
 
 const EV = "evidence/核对明细.xlsx";
