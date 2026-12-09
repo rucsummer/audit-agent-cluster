@@ -389,7 +389,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
       stream: { timeoutMs: 300_000 },
       retry: { maxRetries: 3 },
       // 压缩策略上调（注意：pi-durable 只有 harness 级统一策略，无法按会话单独覆盖）。
-      // 取值对齐主力模型 qwen-max 档——干活 agent 默认 default/qwen-max（root 的 glm-4.6 只跑 host 任务）：
+      // 取值对齐主力模型 qwen-max 档——干活 agent 与 host/root 任务默认都是 default/qwen-max：
       // 阻塞线 = 256k - 64k = 192k；后台压缩从 160k 起跑（显式设 backgroundTokens=32768，数值同框架默认）；
       // 最近 32k 原文保留。
       // 为什么 reserve 从旧值 16384 翻倍到 64000：旧值下摘要输出上限只有约 0.8×16384≈13k，长会话根本写不完
@@ -425,7 +425,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
   // runRef 先就位再 resume：续跑回来的 program 任务相位随时可能开火，闭包不能拿到空 run
   runRef.current = { harness, runDir, cwd: resolve(cwd), ctx, mcpJupyter, readOnly, control: undefined, _compactionWatches: new Map(), _deadlineScopes: new Set(), _guardrails: gr };
   // root/资源登记先齐，再检查遗留期限及 resume，任务相位不能见到半装配的 run。
-  const root = await harness.root(ctx, { agent: { model: parseModelRef(process.env.AUDIT_ROOT_MODEL ?? "default/glm-4.6") } }).catch(fail);
+  const root = await harness.root(ctx, { agent: { model: parseModelRef(process.env.AUDIT_ROOT_MODEL ?? "default/qwen-max") } }).catch(fail);
   // 早期 run 目录里的 index.json 是历史遗物：本文件早就不读也不写它，权威状态只在 session.sqlite。
   // resume 孤儿任务补超时：dispatch-wait 路径的超时定时器随父进程一同死掉，harness.resume() 续跑起来的
   // 在飞子任务因此失去任何终止保护（挂死的子任务能无限跑）。openRun 后逐条补挂熔断（见 armResumeTimeouts）。

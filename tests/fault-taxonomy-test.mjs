@@ -12,7 +12,7 @@ const { classifyFault } = await import("../src/fault-taxonomy.mjs"); // RED：�
 
 ok("429/RateLimit 字样 → rate-limit", classifyFault("429 Too Many Requests") === "rate-limit");
 ok("rate limit 英文短语 → rate-limit", classifyFault("generation faulted: rate limit exceeded, retry after 30s") === "rate-limit");
-ok("quota 超限 → rate-limit", classifyFault("quota exceeded for model glm-4.6") === "rate-limit");
+ok("quota 超限 → rate-limit", classifyFault("quota exceeded for model deepseek-reasoner") === "rate-limit");
 ok("限流中文 → rate-limit", classifyFault("触发限流，请稍后重试") === "rate-limit");
 ok("abort 字样 → abort", classifyFault("aborted by timeout") === "abort");
 ok("unanswered 无因 → unanswered", classifyFault("unanswered") === "unanswered");

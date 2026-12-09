@@ -25,7 +25,7 @@ const answer = () => fauxAssistantMessage([fauxText("完成")]);
 const modelsFor = (responses) => {
   const faux = fauxProvider({ provider: "default", tokensPerSecond: 100000, models: [
     { id: "qwen-max", contextWindow: 256000, maxTokens: 32768, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-    { id: "glm-4.6", contextWindow: 128000, maxTokens: 32768, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+    { id: "deepseek-reasoner", contextWindow: 128000, maxTokens: 32768, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
   ] });
   faux.setResponses(responses);
   const models = createModels(); models.setProvider(faux.provider); return models;
@@ -488,7 +488,7 @@ test("进程直接退出后两条过期请求必须先全标取消，再允许�
     let calls = 0;
     const faux = fauxProvider({ provider:'default', models:[
       {id:'qwen-max',contextWindow:256000,maxTokens:32768,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}},
-      {id:'glm-4.6',contextWindow:128000,maxTokens:32768,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}
+      {id:'deepseek-reasoner',contextWindow:128000,maxTokens:32768,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}
     ] });
     const hang = (_ctx, opts) => new Promise((_resolve, reject) => { calls++; opts.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true}); });
     faux.setResponses([hang,hang]); const models=createModels(); models.setProvider(faux.provider);
@@ -594,7 +594,7 @@ function crashBudgetFixture(t, { child = false, hard = 10000, idle = 100000, que
     let calls=0;
     const faux=fauxProvider({provider:'default',models:[
       {id:'qwen-max',contextWindow:256000,maxTokens:32768,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}},
-      {id:'glm-4.6',contextWindow:128000,maxTokens:32768,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}
+      {id:'deepseek-reasoner',contextWindow:128000,maxTokens:32768,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}
     ]});
     const hang=(_ctx,opts)=>new Promise((_resolve,reject)=>{calls++;opts.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});});
     faux.setResponses([hang,hang]); const models=createModels();models.setProvider(faux.provider);

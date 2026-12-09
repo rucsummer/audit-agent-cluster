@@ -80,7 +80,7 @@ function controlledProvider({ reasoning = false } = {}) {
     auth: { apiKey: { name: "k", resolve: async () => ({ auth: { apiKey: "test" }, source: "test" }) } },
     models: [
       { id: "qwen-max", name: "qwen-max", api: "ctrl", provider: "default", baseUrl: "http://localhost:0", input: ["text"], cost, reasoning, contextWindow: 256000, maxTokens: 32768 },
-      { id: "glm-4.6", name: "glm-4.6", api: "ctrl", provider: "default", baseUrl: "http://localhost:0", input: ["text"], cost, reasoning: false, contextWindow: 128000, maxTokens: 32768 },
+      { id: "deepseek-reasoner", name: "deepseek-reasoner", api: "ctrl", provider: "default", baseUrl: "http://localhost:0", input: ["text"], cost, reasoning: false, contextWindow: 128000, maxTokens: 32768 },
     ],
     api: { ctrl: { stream: makeStream, streamSimple: makeStream } },
   });

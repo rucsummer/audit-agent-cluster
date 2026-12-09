@@ -247,7 +247,7 @@ console.log("装配与端到端（真 Harness＋faux 模型）");
       provider: "default", tokensPerSecond: 100000,
       models: [
         { id: "qwen-max", contextWindow: 256000, maxTokens: 32768, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
-        { id: "glm-4.6", contextWindow: 128000, maxTokens: 32768, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+        { id: "deepseek-reasoner", contextWindow: 128000, maxTokens: 32768, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
       ],
     });
     const log = [];
