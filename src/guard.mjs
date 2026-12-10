@@ -121,9 +121,31 @@ function bashWriteHit(cmd) {
  *  疑点账本 hypothesis_ledger.jsonl（lane 黑板工序）、open_questions.md（缺口登记）的精确文件名，以及 suspicions/ 的真实子路径。
  *  边界：bash 命令串读写不可静态分离，写模式与路径同现即按写审查——「读档案再重定向到他处」会误拦，
  *  绕行=read 工具读档案 + write 工具写他处；py 脚本内部 open(...,'w') 仍是既有残余面，本条同样只是提高门槛。 */
+// R3：受控追加入口核对——必须是 node 对 scripts/ledger-append.mjs 的真实调用，且命令内不得另有
+// 对账本文件的直接重定向（"echo ledger-append >> 账本"这类含字样冒充一律拦）。
+// 边界如实登记：这是应用层守卫（提高门槛），不是 OS 级隔离——py 脚本内部 open(...,'w')、
+// 同机同用户任意代码执行仍是残余面，根治需执行隔离（C04 open-items 同族）。
+const LEDGER_APPEND_CALL = /node(?:\.exe)?\s+(?:"[^"]*scripts\/ledger-append\.mjs"|'[^']*scripts\/ledger-append\.mjs'|(?:[^\s"';|&]*[\/\\])?scripts\/ledger-append\.mjs)(?:\s|$)/; // 复核重要项修：scripts/ 前须路径边界（xscripts/ 冒充不匹配）＋尾锚
+const LEDGER_DIRECT_REDIRECT = />>?\s*["']?[^\s"';|&]*hypothesis_ledger\.jsonl/;
+const LEDGER_WRITE_VERB = /\b(?:cp|mv|tee|dd|install|rsync|ln)\b[^\n]*?hypothesis_ledger\.jsonl/; // 复核重要项修：写动词 targeting 账本（组合命令里 cp/mv/tee 覆盖账本）一律拦，与是否含合法调用脱钩
+function ledgerAppendOnlyCall(cmd) {
+  const n = norm(cmd);
+  if (LEDGER_DIRECT_REDIRECT.test(n) || LEDGER_WRITE_VERB.test(n)) return false; // 直追/写动词到账本＝不算合法入口（组合旁路封死）
+  return LEDGER_APPEND_CALL.test(n);
+}
+/** R3：profile 内相对尾路径的词法解析（. 跳过、.. 回退）——scribe 绕路形态也能核出最终落点是否账本 */
+function resolveProfileTail(tail) {
+  const out = [];
+  for (const p of String(tail).split("/")) {
+    if (!p || p === ".") continue;
+    if (p === "..") out.pop();
+    else out.push(p);
+  }
+  return out.join("/");
+}
 const PROFILE_WRITE_ALLOW = ["hypothesis_ledger.jsonl", "open_questions.md"];
 export function bashProjectProfileReason(agentName, cmd) {
-  if (!cmd || agentName === "project-scribe") return undefined;
+  if (!cmd) return undefined; // R3：scribe 不再全放行——账本 append-only 纪律全员适用（档案维护仍放行，见下）
   const n = norm(cmd);
   if (!n.includes("project_profile")) return undefined;
   const why = bashWriteHit(cmd);
@@ -141,13 +163,20 @@ export function bashProjectProfileReason(agentName, cmd) {
   });
   const bad = targets.find(({ path, tail }) => {
     // 根目录自身不能写；完整路径中的 .. 一律拒绝，不先归一以免掩盖穿越。
+    if (agentName === "project-scribe") {
+      // R3：scribe 档案原权保留（既有路径形态不收紧）；但账本 append-only 纪律全员适用——
+      // 任何路径形态（含 .. 绕路）解析到 hypothesis_ledger.jsonl 都必须经受控追加入口。
+      return resolveProfileTail(tail) === "hypothesis_ledger.jsonl" && !ledgerAppendOnlyCall(cmd);
+    }
+    // 根目录自身不能写；完整路径中的 .. 一律拒绝，不先归一以免掩盖穿越。
     if (path.split("/").includes("..")) return true;
+    if (tail === "hypothesis_ledger.jsonl" && !ledgerAppendOnlyCall(cmd)) return true; // R3：账本只经受控追加入口（真实 node 调用核对，不是命令串含字样就放行；>> 直追拦）
     if (PROFILE_WRITE_ALLOW.includes(tail)) return false;
     const child = tail.split("/").filter((p) => p && p !== ".");
     return child[0] !== "suspicions" || child.length < 2;
   });
   return bad
-    ? `拦截：project_profile/ 档案事实归 project-scribe 维护（评审 M4），${agentName ?? "无抬头调用方"} 经 bash 只允许写 疑点账本/open_questions.md/suspicions/真实子路径（${why}）；指路：账本 append-only 用 bash 追加（>>），疑点卡 write/bash 均可 → ${bad.path}`
+    ? `拦截：project_profile/ 档案事实归 project-scribe 维护（评审 M4），${agentName ?? "无抬头调用方"} 经 bash 只允许写 疑点账本/open_questions.md/suspicions/真实子路径（${why}）；指路：账本一律经受控追加入口 scripts/ledger-append.mjs（schema 闸＋msg_id 幂等＋临界区互斥），疑点卡 write/bash 均可 → ${bad.path}`
     : undefined;
 }
 
@@ -195,6 +224,7 @@ export const APPROVAL_PROTECTED = [
   "control.json",        // C04：调度权租约（宿主权威记录，agent 工具面禁写）
   "control.stop-mutex",  // C04：可信停止短锁（伪造/偷锁会击穿停止栅栏原子性）
   "human-authorizations.jsonl", // C04：可信人工授权账（human-authorization.mjs，伪造=自签批准）
+  ".synthetic-run",      // R1：合成 run 标记（testOnly 决定的边界声明，agent 伪造=把生产 run 伪装成合成环境）
 ];
 
 // ⑥（2026-11-15 熔断补刀·案族5例根治）：materials/manifest.json 禁写——manifest 只准 runner 的
@@ -260,7 +290,7 @@ export function profileWriteToolReason(target) {
   const child = tail.split("/").filter((p) => p && p !== ".");
   if (child[0] === "suspicions" && child.length >= 2) return undefined;
   if (PROFILE_WRITE_ALLOW.includes(tail))
-    return `拦截：${tail} 为 append-only 账本，write/edit 整文件覆盖会破坏只增不改纪律 → 请用 bash 追加（>>，守卫已放行该通道）→ ${target}`;
+    return `拦截：${tail} 为 append-only 账本，write/edit 整文件覆盖会破坏只增不改纪律 → 请经受控追加入口 scripts/ledger-append.mjs（bash 直追与整文件覆盖均已拦，A5）→ ${target}`;
   return `拦截：project_profile/ 档案事实归 project-scribe 维护（评审 M4/M9）→ 指路：账本/open_questions 用 bash 追加（>>）；疑点卡写 suspicions/<疑点id>/（write/bash 均可）→ ${target}`;
 }
 

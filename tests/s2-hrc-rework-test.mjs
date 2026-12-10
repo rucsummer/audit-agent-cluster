@@ -1,3 +1,5 @@
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -82,7 +84,7 @@ function fixture(t, { first = DIRTY, fix = CLEAN, revised = CLEAN, writePlan = t
         }
         writeFileSync(appendix, fix, "utf-8");
         if (fixTouchesPrograms) writeFileSync(join(root, "deliverables", "programs.json"), JSON.stringify({ programs: [{ id: "X" }] }), "utf-8");
-      } else throw new Error(`意外派发：${requestId}`);
+      } else { const _rb = handleReviewDispatch(agent, requestId, prompt); if (_rb) return { agent, ..._rb }; throw new Error(`意外派发：${requestId}`); } // A3 复核假回执
       return { status: "done", conversationId: `c-${requestId}`, answer: JSON.stringify({ done: true, gaps: [] }) };
   };
   const wrapped = withWritingContract(handler, { root, runDir, programs: PROG_ARR, sections: () => secOf(first), writePlan });
@@ -111,18 +113,16 @@ test("附表首稿含机器词：不停线，带规则与原文派回对应写�
   assert.ok((await s2HumanReadableGate(f.root, f.runDir)).pass);
 });
 
-test("连续三轮仍不合格：不停线不派第四轮，未过项逐条写入随 G1 交人工；重跑不再派", async (t) => {
+test("连续三轮仍不合格：阻断放行（不送进 G1），未过项逐条写入留诊断；重跑不再派仍阻断", async (t) => {
+  // A3 口径：人读机扫预算耗尽 = 阻断放行（停线交人工修复），不把不合格件送进 G1
   const f = fixture(t, { fix: DIRTY });
-  const r = await f.run();
-  assert.equal(r.review?.awaitingClearance, true, "不停线，到 G1 交人工");
-  assert.equal(f.hrcCalls().length, 3);
-  assert.ok(f.reviews.at(-1).includes(FINDINGS), "未过项随 G1 交付");
+  await assert.rejects(f.run(), /人读机扫未通过/, "阻断放行（不送 G1）");
+  assert.equal(f.hrcCalls().length, 3, "不派第四轮");
   const list = readFileSync(join(f.root, FINDINGS), "utf-8");
-  assert.ok(list.includes(".jsonl") && list.includes("指纹与格式名") && list.includes("附表"));
+  assert.ok(list.includes(".jsonl") && list.includes("指纹与格式名") && list.includes("附表"), "诊断逐条留痕");
   assert.ok(!list.includes("deliverables"), "人读的未过项清单不写仓库路径");
-  await f.run();
-  assert.equal(f.hrcCalls().length, 3, "预算跨重跑不重置");
-  assert.ok(f.reviews.at(-1).includes(FINDINGS));
+  await assert.rejects(f.run(), /人读机扫未通过/, "重跑仍阻断");
+  assert.equal(f.hrcCalls().length, 3, "预算跨重跑不重置（不新派）");
 });
 
 test("G1 返工稿含机器词：当场返修复扫，合格后才回 G1", async (t) => {
@@ -138,16 +138,16 @@ test("G1 返工稿含机器词：当场返修复扫，合格后才回 G1", async
   assert.ok((await s2HumanReadableGate(f.root, f.runDir)).pass);
 });
 
-test("未过项在 G1 返工后清零：撤下未过项清单", async (t) => {
+test("人修复内容后清零：撤下未过项清单并走到 G1", async (t) => {
+  // A3 口径：首跑阻断（fix 后仍 DIRTY）；人把内容修合格（CLEAN）→ 重跑机扫通过 → 未过项撤下 → 正常到 G1 停点
   const f = fixture(t, { fix: DIRTY, revised: CLEAN });
-  await f.run();
-  assert.ok(existsSync(join(f.root, FINDINGS)));
-  mkdirSync(join(f.root, "反馈"), { recursive: true });
-  writeFileSync(join(f.root, "反馈", "S2.md"), "附表措辞按规范改写。\n", "utf-8");
-  await f.run();
-  assert.equal(f.hrcCalls().length, 3, "返工稿已合格不再派");
-  assert.ok(!existsSync(join(f.root, FINDINGS)));
-  assert.ok(!f.reviews.at(-1).includes(FINDINGS));
+  await assert.rejects(f.run(), /人读机扫未通过/);
+  assert.ok(existsSync(join(f.root, FINDINGS)), "诊断保留");
+  writeFileSync(f.appendix, CLEAN, "utf-8"); // 人修复内容（阻断后由人改，不靠 G1 顺带裁定）
+  const r = await f.run();
+  assert.equal(r.review?.awaitingClearance, true, "修合格后到 G1 停点");
+  assert.ok(!existsSync(join(f.root, FINDINGS)), "未过项清单撤下");
+  assert.ok(f.reviews.at(-1) == null || !f.reviews.at(-1).includes(FINDINGS), "送审件不带未过项");
 });
 
 test("空附表即拦：只有标题不算合格", async (t) => {
@@ -171,7 +171,7 @@ test("G1 人工确认后重跑：不再扫不再改人已确认的稿", async (t
   const r1 = await f.run();
   assert.equal(r1.review?.awaitingClearance, true);
   // C01：人工确认须携带批次标签（业务版本+出厂件快照摘要），旧式无标签确认不再命中
-  humanConfirm(f.runDir, { stage: "S2", g: "G1", matter: `审计方案与程序确认｜批次 ${r1.review.matterTag}`, approver: "op" });
+  syntheticConfirm(f.runDir, { stage: "S2", g: "G1", matter: `审计方案与程序确认｜批次 ${r1.review.matterTag}`, approver: "op" });
   writeFileSync(f.appendix, DIRTY, "utf-8"); // 出厂件不变（假渲染字节恒定）= 批准对象未变
   const r = await f.run();
   assert.equal(r.review?.approved, true);
@@ -187,14 +187,13 @@ test("人读返工动了程序清单：恢复原件", async (t) => {
   assert.ok(restored.includes("P001") && restored.includes("采购订单与入库核对") && !restored.includes('"id":"X"'), "返工改动须被恢复为骨架原件");
 });
 
-test("机扫本身未执行：不派返工，直接列入未过项交人工", async (t) => {
+test("机扫本身未执行：不派返工、阻断放行（机扫未执行不等于 ERROR=0），诊断列入未过项", async (t) => {
+  // A3 口径：机扫未执行 ≠ ERROR=0——阻断放行停线交人工，诊断保留
   const gate = async () => ({ pass: false, exitCode: 1, output: "机扫未执行", findings: [{ file: "方案附表", where: "全文", category: "机扫未执行", match: "", context: "找不到解释器" }] });
   const f = fixture(t, { gate });
-  const r = await f.run();
-  assert.equal(r.review?.awaitingClearance, true);
-  assert.equal(f.hrcCalls().length, 0);
-  assert.ok(f.reviews.at(-1).includes(FINDINGS));
-  assert.ok(readFileSync(join(f.root, FINDINGS), "utf-8").includes("机扫未执行"));
+  await assert.rejects(f.run(), /人读机扫未通过/, "机扫未执行即阻断");
+  assert.equal(f.hrcCalls().length, 0, "不派返工");
+  assert.ok(readFileSync(join(f.root, FINDINGS), "utf-8").includes("机扫未执行"), "诊断列入未过项");
 });
 
 test("返工中途进程退出：重跑接着返工，不被旧任务卡住", async (t) => {
@@ -233,7 +232,7 @@ test("旧会话停不住：不作废、不派新返工", async (t) => {
 
 test("测试运行的整段授权不算人已看过：新稿照扫照改", async (t) => {
   const f = fixture(t);
-  humanConfirm(f.runDir, { type: "blanket", scope: ["G1"], approver: "op", text: "测试运行" });
+  syntheticAuthorize(f.runDir, { scope: ["G1"], approver: "op", text: "测试运行" }); // R1：合成可信 blanket
   await f.run();
   assert.equal(f.hrcCalls().length, 1);
   assert.ok((await s2HumanReadableGate(f.root, f.runDir)).pass);
@@ -250,13 +249,11 @@ test("G1 返工中途进程退出：重跑不被残留任务卡住，返工照�
   assert.ok((await s2HumanReadableGate(f.root, f.runDir)).pass);
 });
 
-test("G1 返工后又出新版方案：新版另起三轮，不沿用旧返工的轮次", async (t) => {
+test("返工轮次按内容版本独立预算：新版另起三轮，不沿用旧版轮次", async (t) => {
+  // A3 口径下逐版阻断：每版内容最多 3 轮返工后阻断；新输入（user-note）= 新方案版本 = 另起 3 轮预算
   const f = fixture(t, { fix: DIRTY, revised: DIRTY });
-  await f.run();
-  mkdirSync(join(f.root, "反馈"), { recursive: true });
-  writeFileSync(join(f.root, "反馈", "S2.md"), "请补充抽样口径。\n", "utf-8");
-  await f.run();
-  assert.equal(f.hrcCalls().length, 6);
-  await f.run(["--user-note", "补充：本期新增两份结算单"]);
-  assert.equal(f.hrcCalls().length, 9);
+  await assert.rejects(f.run(), /人读机扫未通过/);
+  assert.equal(f.hrcCalls().length, 3, "首版 3 轮预算用尽即阻断");
+  await assert.rejects(f.run(["--user-note", "补充：本期新增两份结算单"]), /人读机扫未通过/);
+  assert.equal(f.hrcCalls().length, 6, "新版另起 3 轮（不沿用旧版轮次）");
 });

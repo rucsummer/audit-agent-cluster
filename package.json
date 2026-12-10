@@ -1,6 +1,6 @@
 {
 	"name": "audit-agent-cluster",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Durable multi-agent internal-audit cluster on pi-durable: staged pipeline (plan → domain split → execution → evidence → report), human approval gates, fail-closed machine gates, crash recovery.",
 	"license": "MIT",
 	"keywords": [

@@ -13,7 +13,9 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, appendF
 import { join, dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { openRun, dispatch, answerText } from "../src/host.mjs";
+import { productionDeps, assertStageDeps } from "../src/flow2-deps.mjs"; // A1：生产依赖工厂＋入口能力核验
+import { stageReview } from "../src/stage-review.mjs"; // A3：S5 补 QA（独立完整性检查）
+import { recordDispatchTelemetry } from "../src/flow2-telemetry.mjs"; // 第 0 步计量：派发/复用命中入账
 import { readLease, assertCanDispatch } from "../src/control.mjs";
 import { readFindingsStructure, assertStructureCovers, assembleFindingsMarkdown, assembleZeroFindingsMarkdown, findingsHeader, allFindings, findingPaperFiles, FINDINGS_STRUCTURE_REL, FINDINGS_DOC_REL, FINDINGS_DRAFT_NAME, FD_PAPER_DIR } from "../src/findings-merge.mjs"; // 交付 redesign：审计发现三线
 import { readMinimalFacts } from "./flow2-s1.mjs";
@@ -24,8 +26,7 @@ import { acceptExecWithRecovery, readChecks } from "./flow2-s3.mjs"; // 违约�
 import { rulesBundleStamp } from "../src/rules-bundle.mjs";
 import { acquireProjectRunLock } from "../src/run-lock.mjs";
 import { assertHeldProjectLock } from "./flow2-s1.mjs"; // C07：stage service 锁上下文核验（与 S1 同闸）
-import { reviewDeliverable as reviewDefault } from "../src/review.mjs";
-import { humanConfirm, listDecisions } from "../src/gates.mjs";
+import { humanConfirm, listDecisions, verifyDecisionTrustedRef, detectFlow } from "../src/gates.mjs";
 import * as ip from "../src/issue-package.mjs";
 import * as dr from "../src/defect-registry.mjs";
 import * as reg from "../src/materials-registry.mjs";
@@ -79,7 +80,7 @@ const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 // C02：renderReport/inspectReport 默认连真实 Office 工具（render-report-docx.py + python-docx 机检）；
 // 测试可注假，但独立真实渲染组在 tests/s5-final-report-v3.test.mjs（假依赖不替代真实组）。
-const defaultDeps = () => ({ openRun, dispatch, answerText, reviewDeliverable: reviewDefault, now: Date.now, renderReport: renderReportOffice, inspectReport: inspectReportOffice });
+const defaultDeps = () => productionDeps(); // A1：生产装配单源（src/flow2-deps.mjs），整案与单段同一工厂
 
 const REPORT_STATE = "s5-report.json";           // 当前报告版本记录（tmp+rename 单文件态）
 const obsoletePath = (runDir) => join(runDir, "s5-report-obsolete.jsonl"); // 作废报告留痕（append-only）
@@ -103,11 +104,49 @@ function markObsolete(runDir, state, reason, now) {
   }) + "\n", "utf-8");
 }
 
-/** 获准包 = 人工已审改 且 现行批准绑定当前 packageRevision（E05：状态不够/版本不符一律拒） */
+/** 获准包 = 人工已审改 且 现行批准绑定当前 packageRevision（E05：状态不够/版本不符一律拒）
+ *  A2 补强：再按有效核查账（readChecks，supersede 优先）排除作废保留号——旧 G4 批准后降级/换号的问题
+ *  不再构成报告的有效来源；旧包与旧批准原样保留（不迁移不删除），只是不再被当作当前有效来源消费。
+ *  没有对应核查记录的跨轮策展件不擅自判废（deriveVoidedIssues 对账外件返回空，自然保留）。 */
 export function approvedPackages(runDir) {
-  return ip.listPackages(runDir)
-    .filter((p) => p.state === "人工已审改" && ip.currentApproval(runDir, p.packageId))
+  const voided = new Set(deriveVoidedIssues(runDir));
+  const excluded = [];
+  // R1：批准消费核验可信凭据——批准决定须在裁决账可查、human 通道、trustedRef 未撤销且绑定相符；
+  // 缺凭据的旧批准保留历史但不放行（flow-v1 盲测语义不变）。
+  const strict = detectFlow(runDir) === "flow-v2";
+  const decisions = strict ? listDecisions(runDir) : null;
+  const trustedApproval = (p) => {
+    const a = ip.currentApproval(runDir, p.packageId);
+    if (!a) return false;
+    if (!strict) return true;
+    const dec = decisions.find((x) => x.d === a.d);
+    return !!dec && dec.channel === "human" && verifyDecisionTrustedRef(runDir, dec);
+  };
+  const out = ip.listPackages(runDir)
+    .filter((p) => p.state === "人工已审改" && trustedApproval(p))
+    .filter((p) => {
+      if (!p.issueId || !voided.has(p.issueId)) return true; // 零问题说明包（无 issueId）与账外策展件不受影响
+      excluded.push(p.issueId);
+      return false;
+    })
     .map((p) => ({ pkg: p, approval: ip.currentApproval(runDir, p.packageId) }));
+  if (excluded.length) console.error(`[S5] 有效来源排除作废保留号（旧批准原样保留，不删除不迁移）：${excluded.join("、")}`); // 显形不静默
+  return out;
+}
+
+/** R1：G6 沟通确认判定（导出供直测）——只认人工通道、时序在 G5 之后、且结构化 bindings 精确等于
+ *  当前报告版本与确切 G5 决定号（不用文字 includes 代替精确匹配）；G5 记录本身也须是可信人工批准。
+ *  g5Decision 给了但账里查无有效记录 → g5Rec=null → 任何 G6 不命中（缺 G5 记录必须拒绝）。 */
+export function findG6Confirmation(runDir, { reportRevision, g5Decision } = {}) {
+  const g5Rec = g5Decision
+    ? listDecisions(runDir).find((d) => d.d === g5Decision && d.gate === "G5" && d.channel === "human" && d.flowVersion === "flow-v2" && verifyDecisionTrustedRef(runDir, d)) ?? null
+    : null;
+  const hit = (d) => {
+    if (d.gate !== "G6" || d.channel !== "human" || d.flowVersion !== "flow-v2") return false;
+    if (d.bindings?.reportRevision !== reportRevision || d.bindings?.g5Decision !== g5Decision) return false; // 精确绑定，缺 bindings 的旧式 G6 不认
+    return g5Rec != null && d.at > g5Rec.at && verifyDecisionTrustedRef(runDir, d);
+  };
+  return { g6: listDecisions(runDir).find(hit) ?? null, g5Rec, g5Missing: !!g5Decision && !g5Rec };
 }
 
 /** 报告版本 = 获准包修订集合的对账标签；内容返工再叠 contentRev（G5 审改后不重置批次、只翻内容版） */
@@ -171,6 +210,7 @@ export async function dispatchJob(run, runDir, baseSpec, deps, { snapshot } = {}
       const actualSnapshot = resolve(runDir, "flow2-s5-snaps", "results", `${sha(JSON.stringify([spec.jobId, job.attemptId]))}.json`);
       const binding = (resultHash) => ({ jobId: spec.jobId, inputHash: inputHash(spec.input), resultHash, snapshot: actualSnapshot, snapshotFp: resultHash });
       if (job.status === "done") { // 复用：只认输入/结果/快照绑定齐全的完成账
+        recordDispatchTelemetry(runDir, { jobId: spec.jobId, attemptId: job.attemptId ?? null, reused: true }); // cache-hit 计量
         const payload = readJobPayload(runDir, job);
         const rc = job.receipts.findLast((r) => r.gate === "dispatch" && r.status === "done");
         if (!payload.ok || inputHash(payload.input) !== job.inputHash || job.resultRef !== actualSnapshot || job.resultHash !== rc?.resultHash) {
@@ -199,6 +239,7 @@ export async function dispatchJob(run, runDir, baseSpec, deps, { snapshot } = {}
       }
       if (getJob(runDir, spec.jobId)?.status !== "running") return { ok: false, kind: "ledger-conflict", jobId: spec.jobId, reason: "任务已被别处落定，本次不落账（先落者为准）" };
       // 一条权威账行落齐 done/attempt/回执/输入与结果绑定（回执带契约版本），不能先转 done 再补字段。
+      recordDispatchTelemetry(runDir, { jobId: spec.jobId, attemptId: job.attemptId, createdAt: job.createdAt ?? null, startedAt, end: Date.now(), ok: true, status: "done" }); // 计量：S5 成功路径（不经 settleDispatch）
       const consumed = markConsumed(runDir, spec.jobId, { attemptId: job.attemptId, resultRef: actualSnapshot, resultHash, receipt: { conversationId: settled.conversationId ?? null, contract: CONTRACT_VERSION, startedAt: new Date(startedAt).toISOString() } });
       if (!consumed.ok) throw Object.assign(new Error(consumed.reason), { code: "FAILED" });
       return { ok: true, jobId: spec.jobId, reused: false, settled, text: readBoundJobResult(runDir, binding(resultHash), spec.agent) };
@@ -220,6 +261,7 @@ export async function runFlow2S5Service(argv, deps = defaultDeps(), lockContext)
   const projectRoot = resolve(need(argv, "project-root")); // B6 路径守卫：入口一律绝对化，相对根双拼误报根治（问题清单第 22 条）
   const runDir = need(argv, "run-dir");
   assertHeldProjectLock(projectRoot, lockContext);
+  assertStageDeps("S5", deps); // A1：入口核验必需能力（renderReport/inspectReport 缺了＝最终件闸静默跳过）
   const caller = arg(argv, "caller") ?? "pi-main";
   const orderText = arg(argv, "report-order");
   const gaps = argsAll(argv, "material-gap");
@@ -454,6 +496,42 @@ export async function runFlow2S5Service(argv, deps = defaultDeps(), lockContext)
       return { ...reworkReturn(), crossJobs };
     }
 
+    // ── A3/R7：S5 QA（独立完整性检查）——统一验收函数：首次与 G5 返工后都调用（不只重跑 verifier）。
+    // coverage 绑定须覆盖 QA 宣称检查的全部对象：出厂件＋问题清单 xlsx＋逐获准 ISS 底稿＋FD 问题底稿＋PPT。
+    const runS5Qa = async (verifierText) => {
+      const qaArtifactRels = [
+        join("deliverables", "问题清单.xlsx"),
+        ...approved.flatMap(({ pkg }) => pkg.workingPapers.map((w) => w.file)),
+        ...(approved.some((a) => a.pkg.zeroIssues) ? [] : findingPaperFiles(projectRoot, readFindingsStructure(projectRoot)).map((p) => p.file)),
+      ];
+      const s5Coverage = [{
+        object: "审计发现+问题清单+PPT+获准包底稿+FD问题底稿",
+        reportRevision: reportRevision(),
+        inputSetHash: computeInputSetHash(computeReportInputs()),
+        artifacts: [
+          ...artifactBindingsOf(),
+          ...qaArtifactRels.filter((rel) => existsSync(join(projectRoot, rel))).map((rel) => ({ file: rel.replace(/\\/g, "/"), sha256: sha(readFileSync(join(projectRoot, rel))) })),
+        ],
+      }];
+      const s5Qa = await stageReview({
+        run, runDir, deps, dispatchJob, stage: "S5", objectId: "s5:report:batch", owner: "report-writer", // R7：逻辑对象稳定号——历史内容版 QA 缺陷经现行版本复验闭合
+        qaPrompt: [
+          `你是 qa-gatekeeper。当前为 flow-v2 S5：审计发现包完整性机器检查（不重复 verifier 的内容复核）。`,
+          `检查：出厂件（deliverables/审计发现.docx、deliverables/问题清单.xlsx）在盘非空；逐获准问题底稿在案；FD 问题底稿逐件在盘且与结构登记一致；报告内问题号与获准包集合一一对应；PPT 素材在盘。`,
+          `验收对象版本：${JSON.stringify(s5Coverage)}`,
+          `须原样回显 coverage；不引用作者自检或 verifier 结论代验。`,
+          `回复最后一行 JSON：{"fail_items":[{"id":1,"level":"P1","text":"…"}],"coverage":${JSON.stringify(s5Coverage)},"done":true}（无 fail 给 fail_items 空数组，仍须完整 coverage 和 done）`,
+        ].join("\n"),
+        coverage: s5Coverage, verifierReceiptText: verifierText ?? "",
+      });
+      if (!s5Qa.green) {
+        dr.registerFromReceipt(runDir, { checkId: "S5-QA-BLOCK", level: "P1", veto: true, text: `S5 QA 未通过：${s5Qa.blocking.join("、") || s5Qa.qValid.reason}` }, { objectId: "s5:report:batch", objectVersion: reportRevision(), source: "qa:s5", stage: "S5", owner: "report-writer", maxRounds: 3 }); // 复核重要项修：挂 stageReview 同作用域，同版本修复重跑经现行版本复验自动闭合（原 rpt:<rev>:batch 错篮子致永不自动闭合）
+        return false;
+      }
+      return true;
+    };
+    if (!(await runS5Qa(vRes.text ?? ""))) return reworkReturn({ qaBlocked: true });
+
     // ── G5 送审：一次停点；审改只翻内容版（contentRev++），旧 G5 确认不命中新内容版 ──
     // G5 送审清单：出厂件 docx + 问题清单 xlsx（WP-C 口径写死 deliverables/问题清单.xlsx）+ PPT 素材（analysis 内部件，仍是 G5 受审内容故留清单）+ 各包底稿；
     // 报告 md 是 runDir 中间稿（渲染源），不进交付/送审清单。
@@ -499,19 +577,24 @@ export async function runFlow2S5Service(argv, deps = defaultDeps(), lockContext)
         if (rvBlock.length) {
           throw Object.assign(new Error(`G5 审改 r${n} 后重验仍有阻断 fail——缺陷保持开放，停线待返工`), { code: "REWORK" });
         }
+        // R7：G5 返工后重新验收适用 QA（不只重跑 verifier）——与首次送审同一完整验收链
+        const rvText = rv.text ?? (rv.reused && rv.snapshot ? readFileSync(rv.snapshot, "utf-8") : "");
+        if (!(await runS5Qa(rvText))) throw Object.assign(new Error(`G5 审改 r${n} 后 QA 复验未过——停线待返工`), { code: "REWORK" });
       },
     });
     if (!review.approved) return { ok: false, reportRevision: reportRevision(), review, gaps: gapRecords };
     // 门禁后归档自动化：G5 批准即自动派 scribe 归档
     await autoArchiveScribe(run, runDir, projectRoot, deps, { stage: "S5-G5", decision: review.decision, submit: (spec) => dispatchJob(run, runDir, spec, deps, {}) });
 
-    // ── G6 沟通完成确认：与批准分离——只认人工通道且时序在 G5 批准之后的确认账；runner 不自签 ──
-    const g5Rec = review.decision ? listDecisions(runDir).find((d) => d.d === review.decision) : null;
-    const g6 = listDecisions(runDir).find((d) => d.gate === "G6" && d.channel === "human" && d.flowVersion === "flow-v2"
-      && (!g5Rec || d.at > g5Rec.at));
+    // ── G6 沟通完成确认：与批准分离——只认人工通道、时序在 G5 批准之后、且 matter/text 同时绑定
+    // 当前报告版本与确切 G5 决定号的确认账（A2：不只比较时间）；runner 不自签。缺 G5 记录必须拒绝。 ──
+    const { g6, g5Rec } = findG6Confirmation(runDir, { reportRevision: reportRevision(), g5Decision: review.decision });
     if (!g6) {
+      const g5Missing = review.decision && !g5Rec;
       return { ok: false, awaitingCommunication: true, reportRevision: reportRevision(), g5: review.decision ?? null, review, gaps: gapRecords,
-        guidance: `G5 已批准但沟通完成未确认（沟通留痕≠报告批准）：人工执行报告沟通后落账 pi-ctl confirm-human --stage S5 --g G6 --matter "报告沟通完成确认｜报告版本 ${reportRevision()}" --approver <人>，再重跑本命令` };
+        guidance: g5Missing
+          ? `G5 批准决定 ${review.decision} 在裁决账中查无记录——缺 G5 记录必须拒绝：人工查明批准来源后重落 G5 确认，再做 G6 沟通确认`
+          : `G5 已批准但沟通完成未确认（沟通留痕≠报告批准）：人工执行报告沟通后落账 pi-ctl confirm-human --stage S5 --g G6 --matter "报告沟通完成确认" --report-revision ${reportRevision()} --g5-decision ${review.decision ?? "?"} --approver <人>，再重跑本命令` };
     }
     // 门禁后归档自动化：G6 沟通确认后即自动派 scribe 归档
     await autoArchiveScribe(run, runDir, projectRoot, deps, { stage: "S5-G6", decision: g6.d, submit: (spec) => dispatchJob(run, runDir, spec, deps, {}) });

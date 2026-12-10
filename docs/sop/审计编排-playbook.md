@@ -202,7 +202,7 @@ verifier 复核协议详见 [`docs/sop/verifier复核协议.md`](verifier复核�
 
 - **数据核对类事项**（如租金偏差、欠费、保证金）→ audit-scientist（finance）：按清单执行重新计算/分析性复核，输出核对底表。
 - **业务实质类事项**（抄表/计量、考勤花名册、POS/销售、招商台账）→ business-analyst：单价×用量、人头×工时、商户级比对（合同义务以 contract-analyst 的 obligation.jsonl＋computables 为输入），异常先查业务侧原因（合同/记录/流程），金额口径问题移交 finance，综合定性移交 synthesis。
-- **合同条款类事项**（条款分类定位、义务抽取、审查 checklist 判定、程序 L 三件套的条款侧数据）→ contract-analyst：消费 contract_linker 键映射＋l2_struct 语料，按 L0—L2 三层 35 类定位、双问法抽取、ContractNLI 三值＋强制 clause_ref 判定，产出 obligation.jsonl＋分级核查报告；金额重算归 verifier，定性建议归 policy-checker。
+- **合同条款类事项**（条款分类定位、义务抽取、审查 checklist 判定、程序 L 三件套的条款侧数据）→ contract-analyst：消费 contract_linker 键映射＋l2_struct 语料，按 L0—L2 三层 35 类定位、双问法抽取、ContractNLI 三值＋强制 clause_ref 判定，产出 obligation.jsonl＋分级核查报告；金额重算归 verifier，制度依据对照归 policy-checker（定性建议已随 2026-12-07 冲突清理取消——不定性不带级）。
 - **文档审阅类事项**（如减免审批、会议纪要，及合同文档级要素：文件名/主体/日期/金额直提）→ doc-extractor：文档级要素抽取，与 ERP 台账比对；合同条款级分析归 contract-analyst；policy-checker 辅助核对审批权限。
 - **盘点类事项**（如商铺经营状态、外摆、库房、广告位、电表水表）→ 人工现场执行（盘点不可由 Agent 替代），Agent 负责生成盘点核对底表（台账 vs 落位图）并录入盘点结果、勾稽差异。
 - **访谈类事项**（如运营稽查频次、经营减免额度、库房权责界面）→ 人工访谈；Agent 负责访谈提纲生成与纪要结构化。

@@ -110,6 +110,18 @@ const MANIFEST = [
   { name: "layer2-extraction-rework", mode: "tap", file: "tests/layer2-extraction-rework.test.mjs", origin: "LAYER2-B5" }, // Layer2 残余重提闭环（设计稿§4，2026-12-04）：缺陷→重提job/park/非抢占FIFO/checkpoint续跑/稳定jobId/孤儿收尸/有界/重提率/通用性
   { name: "natureclue-ab", mode: "tap", file: "tests/natureclue-ab-regression.test.mjs", origin: "NATURE-CLUE" }, // 定性线索 natureClue A/B 实证（2026-12-04 用户审准：旧片段字节不变/新片段三侧线索流转/发现层提示词条件渲染；基线 21fe013 不在仓即 skip）
   { name: "gap4-rootfix-model-activity", mode: "tap", file: "tests/gap4-rootfix-model-activity-regression.test.mjs", origin: "GAPFIX-ROOT" }, // gap④根治（判活信号增强·两时钟）补登记，只增不减
+  // ── 正确性整改批（R1-R9，只增不减）──
+  { name: "correctness-a1-telemetry", mode: "tap", file: "tests/correctness-a1-telemetry.test.mjs", origin: "CORRECTNESS-B1" }, // A1 装配单源+入口能力核验+整案零问题显式传参+py 期限收口；第 0 步计量（排队/模型/缓存/重试/人审/429/汇总报告）
+  { name: "correctness-a2-approval-binding", mode: "tap", file: "tests/correctness-a2-approval-binding.test.mjs", origin: "CORRECTNESS-B1" }, // A2 有效来源排除作废号＋G2/G4 快照绑定＋G6 绑定报告版本与确切 G5＋人工确认接可信授权
+  { name: "correctness-a3-quality-chain", mode: "tap", file: "tests/correctness-a3-quality-chain.test.mjs", origin: "CORRECTNESS-B1" }, // A3 段级双复核链（S1/S2 verifier+QA、S4 FD 复核、S5 QA）＋人读机扫预算耗尽阻断
+  { name: "correctness-a4-summary-rules", mode: "tap", file: "tests/correctness-a4-summary-rules.test.mjs", origin: "CORRECTNESS-B1" }, // A4 规则冻结（岗位快照同源）＋S2 摘要恢复（身份绑定/逐件持久化/对账/定位账本）
+  { name: "correctness-a5-blackboard", mode: "tap", file: "tests/correctness-a5-blackboard.test.mjs", origin: "CORRECTNESS-B1" }, // A5 黑板写入边界（受控追加入口/幂等/临界区/证否与证据强制/覆盖写拦截）
+  { name: "correctness-b-scheduling", mode: "tap", file: "tests/correctness-b-scheduling.test.mjs", origin: "CORRECTNESS-B1" }, // B：S4 三个局部等待点（复核槽就绪后领取/编制工位即释/FD 有界并行）调度反例与保序
+  { name: "correctness-r1-trusted", mode: "tap", file: "tests/correctness-r1-trusted.test.mjs", origin: "CORRECTNESS-R1" }, // R1：可信人工批准 fail-closed（缺凭据/错绑/撤销/错门/错版本/非可信 blanket/testOnly 边界；全部经最终消费入口）
+  { name: "correctness-r2-zero-coverage", mode: "tap", file: "tests/correctness-r2-zero-coverage.test.mjs", origin: "CORRECTNESS-R1" }, // R2：证实问题缺片段＝账实不符阻断（整案装配＋S4 自身双层）；suspect/未执行显形；合法零问题保留
+  { name: "correctness-r7-acceptance-chain", mode: "tap", file: "tests/correctness-r7-acceptance-chain.test.mjs", origin: "CORRECTNESS-R1" }, // R7：统一验收链——历史阻断缺陷现行版本复验闭合/回执无效不闭合/版本换号旧回执不冒充（QA-only 含 S5 形）
+  { name: "correctness-r8-cleanup", mode: "tap", file: "tests/correctness-r8-cleanup.test.mjs", origin: "CORRECTNESS-R1" }, // R8：py-spawn 终止确认退出（killConfirmed/killUnconfirmed 显形，不按名全局杀）＋人审计量按版本/轮次/决定身份去重
+  { name: "correctness-r9-review-fixes", mode: "tap", file: "tests/correctness-r9-review-fixes.test.mjs", origin: "CORRECTNESS-R1" }, // R9：独立聚焦复核裁出 1阻断+4重要项修复反例（stream防崩/复用resultFp/S5QA作用域闭合/BATCH_PREFIX/guard组合旁路）
 ];
 
 function parseArgs(argv) {

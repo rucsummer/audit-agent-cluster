@@ -1,5 +1,7 @@
 // C11 e2e 假模型派发剧本（方案 §15.1：测试模型只验证调度，真实 Office 件全部真渲染）。
 // 采购对账剧本固定真值：台账 100.00 / 凭证 80.00 / 差额 20.00 / 历史 30.00 不混算 / 合同 1000.00 不算损失 920.00。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { okJson, PLAN_TEXT, APPENDIX_TEXT, writeNoticeDocx, shaFile, writePaper } from "./c11-e2e-helpers.mjs";
@@ -229,7 +231,7 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
       ip.recordReceipt(runDir, pkgId, { kind: "verifier", ok: true, fp: "v2", issueRevision: rev });
       ip.recordReceipt(runDir, pkgId, { kind: "qa", ok: true, fp: "q2", issueRevision: rev });
       ip.promoteToReviewable(runDir, pkgId);
-      ip.recordHumanApproval(runDir, pkgId, { d: `H-${issueId}REAPPR`, approver: "c11-op" });
+      ip.recordHumanApproval(runDir, pkgId, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${`H-${issueId}REAPPR`}`, approver: "c11-op" }).d, approver: "c11-op" });
       return okJson(rid || "rework", agent, { segment: "flow2-s5:rework", regenerated: `${pkgId}@i${rev}`, done: true });
     }
     if (agent === "project-scribe" && rid.startsWith("flow2-s3:scribe-gap:")) {
@@ -247,7 +249,8 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
     }
     const fx = findingsAnswer({ requestId: rid, prompt, root: projectRoot }); // 交付 redesign：并归段共享夹具
     if (fx) return okJson(rid, agent, fx);
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   // P1-a/P1-c 新契约写手面（merge 骨架含合并来源＋units/appbase/t13 并行写手）走共用适配器：
   // 旧夹具整件直写 programs/units 且缺合并来源 → S2 机读闸停线（5 预存红根因①，2026-11-30 修夹具不减闸）。
@@ -355,7 +358,8 @@ export function propertyDispatch(projectRoot, runDir, opts = {}) {
     }
     const fx = findingsAnswer({ requestId: rid, prompt, root: projectRoot }); // 交付 redesign：并归段共享夹具（零问题案无并归派发，兜底）
     if (fx) return okJson(rid, agent, fx);
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   // 新契约写手面同 procurement（合并来源闸＋并行写手适配器）
   const programs = [{ id: "P101", 事项名称: "计量与期间核对", 责任角色: "business-analyst", 前置依赖: [], 风险依据: "M-101" }];

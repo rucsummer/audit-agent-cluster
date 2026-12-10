@@ -10,7 +10,9 @@
 import { openRun } from "../src/host.mjs";
 import { dispatch } from "../src/host.mjs";
 import { acquire, release, stop as leaseStop, resumeOps, heartbeat, assertCanDispatch, readLease } from "../src/control.mjs";
-import { humanConfirm, assertPublishable } from "../src/gates.mjs"; // 1.0.0 P1：人工确认入口（F03/F04）+ 发布检查（F05）
+import { humanConfirm, assertPublishable, confirmTrustedBinding, blanketTrustedBinding } from "../src/gates.mjs"; // 1.0.0 P1：人工确认入口（F03/F04）+ 发布检查（F05）；R1：可信绑定单源
+import { openTrustedHumanChannel, recordTrustedDecision } from "../src/human-authorization.mjs"; // A2：人工确认接可信授权机制
+import { createHash } from "node:crypto";
 import { submitJob, transitionJob, resultOf, appendEvent, readEvents, listJobs, getJob } from "../src/job-ledger.mjs";
 import { demoteJob } from "../src/completion-contract.mjs"; // 完成契约 C5：done 的人工受控降级
 import { createControlContext } from "../src/control-context.mjs"; // C04/C05：控制上下文+队列消费
@@ -176,22 +178,50 @@ export async function runCtl(argv, deps = defaultDeps()) {
     }
     case "confirm-human": { // F03 唯一人工通道：操作员显式确认（agent/模型路径写不出 channel:"human"）
       const lease = assertHolder(); checkProject(lease);
-      const rec = humanConfirm(runDir, {
-        stage: arg(rest, "stage"), g: arg(rest, "g"),
-        matter: arg(rest, "matter"), approver: arg(rest, "approver") ?? "operator",
-        materialVersion: arg(rest, "material-version"), text: arg(rest, "text"),
+      const stage = arg(rest, "stage"), g = arg(rest, "g");
+      const matter = arg(rest, "matter"), materialVersion = arg(rest, "material-version");
+      const approver = arg(rest, "approver") ?? "operator";
+      // A2：人工确认接可信授权机制——操作员终端须显式声明 AUDIT2_HUMAN_CHANNEL=local-cli
+      // （agent 宿主进程及其派生子进程不携带该声明，伪造 human 对象在记录侧被拒）；
+      // 可信决定绑定 动作×对象(段|门|事项)×批次指纹，decisionId 随确认账留痕供 checkpointCleared 核验。
+      // A2/R1：人工确认接可信授权机制——操作员终端须显式声明 AUDIT2_HUMAN_CHANNEL=local-cli；
+      // 绑定口径与消费侧同源（confirmTrustedBinding），G6 可携结构化 bindings（--report-revision/--g5-decision）。
+      const bindings = {};
+      if (arg(rest, "report-revision")) bindings.reportRevision = arg(rest, "report-revision");
+      if (arg(rest, "g5-decision")) bindings.g5Decision = arg(rest, "g5-decision");
+      const hasBindings = Object.keys(bindings).length > 0;
+      const channel = openTrustedHumanChannel({ mode: "local-cli", actor: approver }); // 无终端声明抛 HUMAN_CHANNEL_UNAVAILABLE，不退回默认批准
+      const binding = confirmTrustedBinding({ stage, g, matter, materialVersion, bindings: hasBindings ? bindings : undefined });
+      const trusted = recordTrustedDecision({
+        runDir, action: binding.action, target: binding.target, proposalHash: binding.proposalHash,
+        decision: "approved",
+        humanContext: channel.context({ evidence: `pi-ctl confirm-human ${stage ?? g}｜${matter ?? ""}`.slice(0, 200) }),
       });
-      appendEvent(runDir, { eventId: `human-${rec.d}`, type: "human_confirmed", jobId: null, data: { d: rec.d, stage: rec.stage } });
-      return out({ confirmed: rec.d, channel: "human" });
+      const rec = humanConfirm(runDir, {
+        stage, g, matter, approver, materialVersion, text: arg(rest, "text"), trustedRef: trusted.decisionId,
+        ...(hasBindings ? { bindings } : {}),
+      });
+      appendEvent(runDir, { eventId: `human-${rec.d}`, type: "human_confirmed", jobId: null, data: { d: rec.d, stage: rec.stage, trustedRef: trusted.decisionId } });
+      return out({ confirmed: rec.d, channel: "human", trustedRef: trusted.decisionId });
     }
     case "authorize": { // F04 测试运行面：scoped blanket 人工授权（人显式输入，带范围与过期）
       const lease = assertHolder(); checkProject(lease);
       const scope = (arg(rest, "scope") ?? "").split(",").filter(Boolean);
       if (!scope.length) throw new Error("authorize 须 --scope G4,G5,...");
+      // R1：authorize 与 confirm-human 同等可信通道——无终端声明不得落 blanket 授权（生产旁路封死）
+      const approver = arg(rest, "approver") ?? "operator";
+      const expiresAt = arg(rest, "expires");
+      const channel = openTrustedHumanChannel({ mode: "local-cli", actor: approver });
+      const binding = blanketTrustedBinding({ scope, expiresAt });
+      const trusted = recordTrustedDecision({
+        runDir, action: binding.action, target: binding.target, proposalHash: binding.proposalHash,
+        decision: "approved",
+        humanContext: channel.context({ evidence: `pi-ctl authorize scope=${scope.join(",")}`.slice(0, 200) }),
+      });
       const rec = humanConfirm(runDir, {
         stage: "authorization", g: scope[0], type: "blanket", scope,
-        approver: arg(rest, "approver") ?? "operator",
-        expiresAt: arg(rest, "expires"), text: arg(rest, "text") ?? "测试运行 scoped 授权",
+        approver, expiresAt, text: arg(rest, "text") ?? "测试运行 scoped 授权",
+        trustedRef: trusted.decisionId,
       });
       appendEvent(runDir, { eventId: `authz-${rec.d}`, type: "blanket_authorized", jobId: null, data: { d: rec.d, scope } });
       return out({ authorized: rec.d, scope, expiresAt: rec.expiresAt ?? "长期" });

@@ -10,6 +10,7 @@ import { appendCheck } from "../scripts/flow2-s3.mjs";
 import { acquire, readLease, stop } from "../src/control.mjs";
 import { assertControlContext } from "../src/control-context.mjs";
 import { captureArtifactSnapshot } from "../src/artifact-snapshot.mjs";
+import { syntheticConfirm } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { computeInputSetHash, REPORT_SECTIONS, reviewPolicyHashOf } from "../src/report-review-contract.mjs";
 import { submitJob, transitionJob, markConsumed, listJobs } from "../src/job-ledger.mjs";
 import { spawnPyCapture } from "../src/py-spawn.mjs";
@@ -61,6 +62,10 @@ async function fixture(t, { realOffice = false, nativeContract = false, evidence
   // 与 flow2-s2.s2InputBindings 同口径：分域研判文件本身也进 G1 批准绑定
   const s2Inputs = { facts: { 被审计单位: "甲公司", 审计范围: "管理链条＝采购→结算。", 审计期间: "2024-01-01 至 2024-12-31" }, materials: [{ itemId: "M-1", source: "本期资料", summary: "台账全量事实锚点" }], domains: ["采购", "结算"].map((n) => ({ file: `analysis/s2-domains/${n}.json`, sha256: sha(readFileSync(join(root, "analysis", "s2-domains", `${n}.json`))) })).sort((a, b) => a.file < b.file ? -1 : 1), domainPlan: { domains: ["采购", "结算"], sha256: sha(readFileSync(join(root, "analysis", "s2-domain-plan.json"))) }, programs: [{ id: "P01", 事项名称: "保证金核对" }], units: ["U01"] };
   const s2Snap = await captureArtifactSnapshot({ projectRoot: root, files: [...outputRels, "deliverables/programs.json"], sourceRevision: "S2方案批:12345678", inputBindings: s2Inputs });
+  // R1：夹具批准经正规合成可信入口（trustedRef 真实可核验）；决定号保留夹具稳定号供锚点断言
+  const tag = sha("PKG-ISS-1:v1/p1|PKG-ISS-2:v1/p1").slice(0, 12).toUpperCase();
+  const tg1 = syntheticConfirm(runDir, { stage: "S2", g: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snap.snapshotHash}`, approver: "仅夹具" });
+  const tg4 = syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `获准问题｜${tag}`, approver: "仅夹具" });
   const records = [], packages = [];
   for (const n of [1, 2, 999]) {
     const issueId = `ISS-${n}`;
@@ -96,10 +101,11 @@ async function fixture(t, { realOffice = false, nativeContract = false, evidence
     json(join(runDir, "issue-base-v3.json"), { schemaVersion: 1, commitSeq: 0, issues: records.filter((r) => r.issue).map((r) => r.issue), packages: records.filter((r) => r.pkg).map((r) => r.pkg), defects: [], materialBindings: packages.map((p) => ({ issueId: p.issueId, bindings: [{ issueId: p.issueId, issueRevision: 1, packVersionId: "MP-1", materialKey: "SUS-1", manifestPath, detailPath, sourceHashes: [sha(readFileSync(manifestPath)), sha(readFileSync(detailPath))] }] })) });
   }
   const reportInputs = { projectId: "项目", runId: "run", subject: "项目", periodStart: "2024-01-01", periodEnd: "2024-12-31", commitSeq: v3Material ? 0 : null, findingsFp: sha(readFileSync(join(root, "analysis", "审计发现结构.json"))), packages };
-  // 固定手工核算的批次标签，避免测试用被测 runner 生成预期身份。
-  const tag = sha("PKG-ISS-1:v1/p1|PKG-ISS-2:v1/p1").slice(0, 12).toUpperCase();
+  // 固定手工核算的批次标签（tag 已在 packages 前计算——R1 批准绑定需要先有标签）。
   const reportFiles = ["analysis/PPT汇报内容.md", "deliverables/审计发现.docx"];
   const snapshot = await captureArtifactSnapshot({ projectRoot: root, files: reportFiles, sourceRevision: tag, inputBindings: reportInputs });
+  const tg5 = syntheticConfirm(runDir, { stage: "S5", g: "G5", matter: `报告批准｜${tag}｜snap:${snapshot.snapshotHash}`, approver: "仅夹具" });
+  const tg6 = syntheticConfirm(runDir, { stage: "S5", g: "G6", matter: "报告沟通完成确认", approver: "仅夹具", bindings: { reportRevision: tag, g5Decision: "H-FIX-G5" } });
   json(join(runDir, "s5-report.json"), { reportRevision: tag, baseTag: tag, contentRev: 0, packages: { "PKG-ISS-1": 1, "PKG-ISS-2": 1 }, inputSetHash: computeInputSetHash(reportInputs), snapshotHash: snapshot.snapshotHash, layoutState: "unverified" });
   // 绑定头顺序与 S5 artifactBindingsOf 一致：渲染源稿（runDir 中间稿绝对路径，正斜杠）→ PPT 素材 → 出厂 docx
   const draftFile = join(runDir, "中间稿", "审计发现.md");
@@ -110,10 +116,10 @@ async function fixture(t, { realOffice = false, nativeContract = false, evidence
   const vSnapshot = join(runDir, "flow2-s5-snaps", `verify-${tag}.json`); put(vSnapshot, vText);
   markConsumed(runDir, vId, { attemptId: 1, resultRef: vSnapshot, resultHash: sha(vText) });
   const decisions = [
-    { d: "H-FIX-G1", stage: "S2", gate: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snap.snapshotHash}`, at: "2026-11-21T00:00:00Z" },
-    { d: "H-FIX-G4", stage: "S4", gate: "G4", matter: `获准问题｜${tag}`, at: "2026-11-22T00:00:00Z" },
-    { d: "H-FIX-G5", stage: "S5", gate: "G5", matter: `报告批准｜${tag}｜snap:${snapshot.snapshotHash}`, at: "2026-11-22T01:00:00Z" },
-    { d: "H-FIX-G6", stage: "S5", gate: "G6", matter: `报告沟通完成确认｜报告版本 ${tag}`, at: "2026-11-22T02:00:00Z" },
+    { d: "H-FIX-G1", stage: "S2", gate: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snap.snapshotHash}`, at: "2026-11-21T00:00:00Z", trustedRef: tg1.trustedRef },
+    { d: "H-FIX-G4", stage: "S4", gate: "G4", matter: `获准问题｜${tag}`, at: "2026-11-22T00:00:00Z", trustedRef: tg4.trustedRef },
+    { d: "H-FIX-G5", stage: "S5", gate: "G5", matter: `报告批准｜${tag}｜snap:${snapshot.snapshotHash}`, at: "2026-11-22T01:00:00Z", trustedRef: tg5.trustedRef },
+    { d: "H-FIX-G6", stage: "S5", gate: "G6", matter: "报告沟通完成确认", at: "2026-11-22T02:00:00Z", trustedRef: tg6.trustedRef, bindings: { reportRevision: tag, g5Decision: "H-FIX-G5" } },
   ].map((d) => ({ ...d, channel: "human", flowVersion: "flow-v2", type: "confirm", approver: "仅夹具", text: "夹具人工确认通过" }));
   const saveDecisions = () => put(join(runDir, "盲测_decisions.jsonl"), decisions.map(JSON.stringify).join("\n") + "\n"); saveDecisions();
   const calls = [], opens = [], closed = [];
@@ -149,7 +155,7 @@ test("openRun 早期失败也释放锁", async (t) => {
 
 for (const g of ["G1", "G4", "G5", "G6"]) test(`缺 ${g} 当前批准/确认 fail-closed 不派发`, async (t) => {
   const c = await fixture(t); c.decisions.splice(c.decisions.findIndex((d) => d.gate === g), 1); c.saveDecisions();
-  await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /批准|确认|G[1456]/);
+  await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /批准|确认|获准|G[1456]/); // R1：缺 G4 时批准消费核验拒（无当前获准问题包）同为 fail-closed
   assert.equal(c.calls.length, 0); assert.equal(existsSync(join(c.root, ".flow2-run.lock")), false);
 });
 
@@ -242,7 +248,7 @@ for (const [base, rel] of [["runDir", "中间稿/审计方案.md"], ["runDir", "
 });
 
 test("G6必须绑定当前报告且晚于G5，旧沟通不能收口", async (t) => {
-  const c = await fixture(t); c.decisions.at(-1).matter = "报告沟通完成确认｜报告版本 OLD"; c.saveDecisions();
+  const c = await fixture(t); c.decisions.at(-1).matter = "报告沟通完成确认｜报告版本 OLD"; c.decisions.at(-1).bindings = { reportRevision: "OLD", g5Decision: "H-FIX-G5" }; c.saveDecisions(); // R1：精确绑定口径
   await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /G6|沟通|绑定/); assert.equal(c.calls.length, 0);
 });
 
@@ -313,7 +319,7 @@ test("S5完成账缺结果hash/快照绑定拒绝，不为旧账补造证明", a
 });
 
 test("G6其他内容修订标签不能靠包含当前批次前缀通过", async (t) => {
-  const c = await fixture(t); c.decisions.at(-1).matter = `报告沟通完成确认｜报告版本 ${c.tag}:c1`; c.saveDecisions();
+  const c = await fixture(t); c.decisions.at(-1).matter = `报告沟通完成确认｜报告版本 ${c.tag}:c1`; c.decisions.at(-1).bindings = { reportRevision: `${c.tag}:c1`, g5Decision: "H-FIX-G5" }; c.saveDecisions(); // R1：前缀碰撞精确拒
   await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /G6|沟通/); assert.equal(c.opens.length, 0);
 });
 

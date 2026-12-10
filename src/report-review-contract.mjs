@@ -119,7 +119,7 @@ export async function renderReportOffice({ projectRoot, sourceFile, outputFile, 
   const src = resolve(projectRoot, sourceFile);
   const out = resolve(projectRoot, outputFile);
   const script = scriptPath ?? resolve(new URL("../scripts/render-report-docx.py", import.meta.url).pathname.replace(/^\/([A-Za-z]):\//, "$1:/"));
-  const r = await spawnPyCapture(script, [src, out, ...(template ? [template] : [])], { cwd: projectRoot });
+  const r = await spawnPyCapture(script, [src, out, ...(template ? [template] : [])], { cwd: projectRoot, timeoutMs: 15 * 60 * 1000 }); // A1：渲染期限——挂住不得当通过
   if (r.code !== 0 || !existsSync(out)) fail("RENDER_FAILED", `报告 DOCX 渲染失败：${r.text?.slice(-300) ?? "无输出"}`);
   return { file: out, sourceHash: sha256hex(readFileSync(src)), inputSetHash: computeInputSetHash(reportInputs) };
 }

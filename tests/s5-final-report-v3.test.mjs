@@ -1,5 +1,7 @@
 // C02 S5 最终报告测试：调度组（假依赖）+ 严格拒收组 + 真实渲染组（真 py/docx，不可替代）。
 // 夹具 tests/_artifacts/<运行产物>/c02/s5/（selftest 用 tmpdir，本套件用仓内隔离目录便于留痕）。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -38,7 +40,7 @@ function mkCase(cfg = {}) {
   ip.recordReceipt(runDir, pid, { kind: "verifier", ok: true, fp: "v1", issueRevision: 1 });
   ip.recordReceipt(runDir, pid, { kind: "qa", ok: true, fp: "q1", issueRevision: 1 });
   ip.promoteToReviewable(runDir, pid);
-  ip.recordHumanApproval(runDir, pid, { d: "H-ISS-1PASS", approver: "op" });
+  ip.recordHumanApproval(runDir, pid, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-ISS-1PASS"}`, approver: "op" }).d, approver: "op" });
   // 交付 redesign：S5 机械装配自并归结构——夹具种结构＋FD 问题底稿（S5 只核在盘与编号，不重写）
   mkdirSync(join(root, "analysis", "问题底稿"), { recursive: true });
   writeFileSync(join(root, "analysis", "审计发现结构.json"), JSON.stringify({ version: 1, groups: [{ aspect: "自测管理方面", findings: [{ fdId: "FD-1", title: "ISS-1 少记保证金", narrative: "ISS-1 少记保证金 100.00 元，账面记录与合同约定存在差异，差异值与负面影响见问题底稿证据汇总。", sourceIssues: ["ISS-1"] }] }] }), "utf-8");
@@ -66,7 +68,8 @@ function mkCase(cfg = {}) {
       const receipt = { schemaVersion: 3, done: true, reportRevision: tag, reviewPolicyHash: header.reviewPolicyHash, coverage: { inputSetHash: header.inputSetHash, packageBindings: header.packageBindings, artifacts: header.artifacts, issueIds: header.issueIds, sections: header.sections }, checks: verifyServed === 1 ? (cfg.verifyFails ?? []) : [] };
       return { agent, conversationId: `c-${rid}`, requestId: rid, status: "done", answer: JSON.stringify(receipt) };
     }
-    throw new Error(`意外派发 ${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const fakeOpen = async (runDir, opts = {}) => ({ ctx: {}, cwd: opts.cwd, runDir, control: undefined, root: { id: "fake-root", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } }, close: async () => {} });
   const reviewSpy = async (run, opts) => { reviewCalls.push(opts); return realReview(run, opts); };
@@ -102,7 +105,7 @@ test("调度组：最终 DOCX 必出并进送审清单；报告状态绑 inputSe
   assert.match(st.inputSetHash, /^[0-9a-f]{64}$/);
   assert.match(st.snapshotHash, /^[0-9a-f]{64}$/);
   // 确认（带快照标签）→ 通过
-  humanConfirm(runDir, { stage: "S5", g: "G5", matter: `报告批准｜批次 ${snapTagOf(runDir, pid)}`, approver: "selftest-op" });
+  syntheticConfirm(runDir, { stage: "S5", g: "G5", matter: `报告批准｜批次 ${snapTagOf(runDir, pid)}`, approver: "selftest-op" });
   const r2 = await runFlow2S5(argv, deps);
   assert.equal(r2.review?.approved, true, "快照+批次标签命中后 G5 通过");
   assert.equal(r2.awaitingCommunication, true, "G6 未确认不冒充完成");
@@ -136,7 +139,7 @@ test("真实渲染组：真 docx 产出含问题号锚点；源稿被外部改�
   const st1 = JSON.parse(readFileSync(join(c.runDir, "s5-report.json"), "utf-8"));
   // 外部改动源稿（runDir 中间稿 = docx 渲染源稿，被绕开回路段改）→ 快照重算即变；旧确认标签不命中
   writeFileSync(join(c.runDir, "中间稿", "审计发现.md"), readFileSync(join(c.runDir, "中间稿", "审计发现.md"), "utf-8").replace("100.00", "80.00"), "utf-8");
-  humanConfirm(c.runDir, { stage: "S5", g: "G5", matter: `报告批准｜批次 ${snapTagOf(c.runDir, c.pid)}`, approver: "selftest-op" });
+  syntheticConfirm(c.runDir, { stage: "S5", g: "G5", matter: `报告批准｜批次 ${snapTagOf(c.runDir, c.pid)}`, approver: "selftest-op" });
   const r2 = await runFlow2S5(c.argv, c.deps);
   const st2 = JSON.parse(readFileSync(join(c.runDir, "s5-report.json"), "utf-8"));
   assert.notEqual(st2.snapshotHash, st1.snapshotHash, "源稿改动 → 快照指纹变");
@@ -155,7 +158,7 @@ test("零问题受控分支：零问题说明包经批准后可出报告（覆�
   const c1 = mkCase0(root, runDir);
   await assert.rejects(() => runFlow2S5(c1.argv, c1.deps), /无「人工已审改」/);
   // 批准 → 可出（受控分支：覆盖+披露+人工批准齐备）
-  ip.recordHumanApproval(runDir, z.pkg.packageId, { d: "H-ZERO", approver: "op" });
+  ip.recordHumanApproval(runDir, z.pkg.packageId, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-ZERO"}`, approver: "op" }).d, approver: "op" });
   const c2 = mkCase0(root, runDir);
   const r = await runFlow2S5(c2.argv, c2.deps);
   assert.equal(r.review?.awaitingClearance, true, "零问题报告到 G5 停线");
@@ -191,7 +194,8 @@ test("零问题受控分支：零问题说明包经批准后可出报告（覆�
         const tag = lines.find((l) => l.startsWith("报告版本：")).slice(5).trim();
         return { agent, conversationId: "c", requestId: rid, status: "done", answer: JSON.stringify({ schemaVersion: 3, done: true, reportRevision: tag, reviewPolicyHash: header.reviewPolicyHash, coverage: { inputSetHash: header.inputSetHash, packageBindings: header.packageBindings, artifacts: header.artifacts, issueIds: header.issueIds, sections: header.sections }, checks: [] }) };
       }
-      throw new Error(`意外派发 ${rid}`);
+      { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
     };
     const fakeOpen = async (runDir, opts = {}) => ({ ctx: {}, cwd: opts.cwd, runDir, control: undefined, root: { id: "fake-root", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } }, close: async () => {} });
     const secKeys = [];

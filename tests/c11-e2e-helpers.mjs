@@ -1,3 +1,5 @@
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { spawnPyCapture } from "../src/py-spawn.mjs"; // A1：显式装配（不靠缺省回落）
 // C11 全链验收共享夹具（方案 §15.1）：合成资料装载、真实 Office 写出、假模型派发脚本。
 // 全部输出标 TEST_ONLY；固定真值以 fixtures.manifest.json 为唯一来源。
 import { spawnSync } from "node:child_process";
@@ -111,6 +113,10 @@ export function baseDeps(projectRoot, fakeDispatch, extra = {}) {
       close: async () => {},
     }),
     dispatch: fakeDispatch,
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
+    hrcGate: async () => ({ gate: "S2-hrc", pass: true, exitCode: 0, findings: [], output: "fake-hrc-pass" }), // e2e 不验人读机扫（hrc 有专项套件：s2-hrc-rework-test；合成草稿过真机扫只会误伤主线）
+    spawnPy: spawnPyCapture, // A1 必需能力（真实 spawnPy 显式传入，行为同旧缺省回落）
+    paperProbes: async () => [], // A1 必需能力桩（假探针零命中）
     // 实读链轻量摘要 seam：路由回假 dispatch 的 read 分支（回执/计数断言口径不变）
     lightSummary: lightSummaryViaDispatch(fakeDispatch),
     execProgram: async (run, spec) => {
@@ -150,6 +156,6 @@ export const APPENDIX_TEXT = (programs) =>
 
 /** 人审确认薄封装（与 pilot 同口径） */
 export const confirmGate = (runDir, g, matter) =>
-  humanConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter, approver: "c11-op" });
+  syntheticGateConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter, approver: "c11-op" }); // R1：合成可信通道（G6 自动解析精确绑定）
 
 export { computeInputSetHash, writePaper };

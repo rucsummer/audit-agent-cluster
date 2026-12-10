@@ -64,7 +64,8 @@ for (const c of mustAllow) ok(`放：${JSON.stringify(c)}`, !bashWriteReason("ve
 ok("非复核岗不受 bash 写出约束", !bashWriteReason("business-analyst", "echo x > a.txt"));
 
 console.log("project_profile 单写者收敛（⑦，评审 M4）");
-ok("lane 追加疑点账本放行", !bashProjectProfileReason("business-analyst", "echo '{}' >> project_profile/hypothesis_ledger.jsonl"));
+ok("lane 直追疑点账本被拦（A5：只经受控追加入口）", !!bashProjectProfileReason("business-analyst", "echo '{}' >> project_profile/hypothesis_ledger.jsonl"));
+ok("lane 经受控追加入口放行", !bashProjectProfileReason("business-analyst", "node scripts/ledger-append.mjs --project-root . --entry '{}'"));
 ok("lane 登记 open_questions 放行", !bashProjectProfileReason("business-analyst", "echo x >> project_profile/open_questions.md"));
 ok("lane 建疑点空间放行", !bashProjectProfileReason("business-analyst", "mkdir -p project_profile/suspicions/S-1"));
 ok("lane 改写 project_brief 拦截", !!bashProjectProfileReason("business-analyst", "echo x > project_profile/project_brief.md"));
@@ -120,7 +121,6 @@ const profileMustAllow = [
   "cat project_profile/open_questions.md.bak",
   "cat project_profile/project_brief.md 2>/dev/null",
   "grep 'rm > project_profile' project_profile/project_brief.md",
-  "echo '{}' >> project_profile/hypothesis_ledger.jsonl",
   "echo x >> project_profile/open_questions.md",
   'echo x >> "/c/project/project_profile/open_questions.md"',
   "mkdir -p project_profile/suspicions/S-1/",
@@ -156,7 +156,7 @@ const profileWriteBlock = [
 ];
 for (const p of profileWriteBlock) ok(`write 账本/档案/穿越拦：${p}`, !!protectedWriteReason(p));
 const ledgerMsg = protectedWriteReason("project_profile/hypothesis_ledger.jsonl") ?? "";
-ok("账本拦截文案指路 bash 追加", ledgerMsg.includes("bash") && ledgerMsg.includes("追加"), ledgerMsg);
+ok("账本拦截文案指路受控追加入口", ledgerMsg.includes("ledger-append"), ledgerMsg); // A5
 const archiveMsg = protectedWriteReason("project_profile/project_brief.md") ?? "";
 ok("档案拦截文案指路三通道", archiveMsg.includes("project-scribe") && archiveMsg.includes("suspicions") && archiveMsg.includes("bash"), archiveMsg);
 ok("extracted/ 仍全员拦", !!protectedWriteReason("p1/extracted/x.jsonl"));
@@ -260,7 +260,7 @@ console.log("business-analyst：分析岗照常写、三件套齐、原件区只
   ok("write 疑点卡放行（②′对齐⑦）", !blocked(log[6] ?? "") && existsSync(join(t, "project_profile", "suspicions", "S2-TEST-01", "brief.md")));
   ok("write 账本仍拦且文案指路 bash 追加", blocked(log[7] ?? "") && (log[7] ?? "").includes("追加") && (log[7] ?? "").includes("bash"), log[7]);
   ok("write 档案事实仍拦且文案指路", blocked(log[8] ?? "") && (log[8] ?? "").includes("project-scribe") && !existsSync(join(t, "project_profile", "project_brief.md")));
-  ok("bash 追加账本放行（设计通道）", !blocked(log[9] ?? "") && existsSync(join(t, "project_profile", "hypothesis_ledger.jsonl")));
+  ok("bash 直追账本被拦（A5：只经受控追加入口）", blocked(log[9] ?? "") && !existsSync(join(t, "project_profile", "hypothesis_ledger.jsonl")), log[9]);
 }
 
 rmSync(t, { recursive: true, force: true });

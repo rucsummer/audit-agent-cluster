@@ -1,5 +1,6 @@
 // C03 §7.2/§3.1 崩溃与恢复测试：素材准备中断、commit 后投影中断、重复恢复、两问题只改其一、
 // 改期间使旧批准失效而旧绑定仍可历史审读。夹具自建自清于 tests/_artifacts/synthetic/c03/recovery/。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -145,7 +146,8 @@ test("改期间：旧批准失效（currentApproval=null、状态回编制）；
   ip.recordReceipt(runDir, "PKG-ISS-1", { kind: "qa", ok: true });
   ip.promoteToReviewable(runDir, "PKG-ISS-1");
   ip.advanceTo(runDir, "PKG-ISS-1", "待人工");
-  ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: "D-PERIOD", approver: "测试员" });
+  const periodD = syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: "合成包批准 D-PERIOD", approver: "测试员" }).d; // R1
+  ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: periodD, approver: "测试员" });
   // 改期间（periodEnd 是镜像字段，须 manifestUpdates 同步）
   const issue = readIssueView({ runDir }).issues.get("ISS-1");
   const proposal = proposeIssueChange({
@@ -166,5 +168,5 @@ test("改期间：旧批准失效（currentApproval=null、状态回编制）；
   const pkg = view.packages.get("PKG-ISS-1");
   assert.equal(pkg.packageRevision, 2);
   assert.equal(pkg.approvals.length, 0);
-  assert.equal(pkg.invalidApprovals.at(-1).d, "D-PERIOD");
+  assert.equal(pkg.invalidApprovals.at(-1).d, periodD);
 });

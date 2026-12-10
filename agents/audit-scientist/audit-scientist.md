@@ -46,8 +46,9 @@ timeoutMs: 10800000
    `rt.trust_manifest(<作业目录>/checkpoint.json)`（没有 checkpoint 就不传参）。
    打印的清单（工具箱路径/SHA8/版本、python、kernel_id、内核核对）逐字贴进 notebook
    元信息块 —— 这就是「接下来喂数据的传输层就是档案里那套」的开工证明。
-   清单里出现「换过内核」不是错误也不阻塞：账本/指纹照常恢复，旧格凭据核验走
-   guard_journal 分段日志、不依赖当前内核。但这个事实必须留在元信息块里，不许消失。
+   清单里出现「换过内核」不是错误也不阻塞：账本/指纹照常恢复。但这个事实必须留在元信息块里，不许消失。
+   旧格「内核凭据」自动核验在当前 MCP 通道不可用（v0.8.11 移除至今，见下节）——不声称凭据已验；
+   可溯源性靠 code 格真实输出留痕＋verifier 独立重算两条硬纪律维持。
    **顺序**：本步在 `load_checkpoint` **之前**跑。`load_checkpoint` 的摘要里也有一条「内核核对」，
    那是同一事实的第二次显示、不冲突 —— 但元信息块要贴的是 `trust_manifest` 的**完整清单**
    （它还含工具箱 SHA8 与版本，`load_checkpoint` 的摘要没有）。
@@ -101,7 +102,7 @@ jupyter 通道操作细则（connect/list_kernels/execute_code 使用约束、�
 - **信任清单**（v2.1.2，`rt.trust_manifest`）: 工具箱 <版本> / SHA8 <8位>；内核核对: 一致 ✓ / 换过内核（档内 <id前8位> ≠ 当前 <id前8位>）
 - 数据源: <表名 × 行数 × 关键列>（并给出**指纹**：size/mtime/行列数 —— 下段靠它验是不是同一批数据）
 - **断点**: `<作业目录>/checkpoint.json` 已落盘（本段共 save 过 __ 次，末次 next_plan="..."）
-- **证据链**: code 格 K 个中 __ 个带内核凭据（缺 __ 个，原因：...）；`guard_chain_verify` 哈希链 完整 / __ 处异常；`check_numbers_nb` 无合格来源 __ 条；`guard_verify` 四类硬问题 __ 条
+- **证据链**（v0.8.11 起旧 DSH 通道的内核凭据自动校验不可用——如实写"不适用"，禁止编造凭据数或旧工具读数）：code 格 K 个中数字结论格 J 个、其中无源（未指回此前 code 格真实输出原文）X 个；checkpoint 哈希链完整 ✓ / __ 处异常
 - **自检清单**（房规 §11）: 共 __ 项，全过 / 未过的是哪几条、为什么
 
 ## 进度
@@ -144,7 +145,7 @@ jupyter 通道操作细则（connect/list_kernels/execute_code 使用约束、�
 ## 黑板工序（疑点黑板=过程层唯一通道，设计 docs/sop/疑点黑板协议.md）
 
 黑板生产与交接片段的格式细则见 `references/黑板与交接手册.md`（开工必读），五类动作与收口纪律照其执行。
-**写入通道**：账本（project_profile/hypothesis_ledger.jsonl）与 open_questions.md append-only，只用 bash 追加（`>>`，守卫已放行）——write/edit 整文件覆盖会被拦；`project_profile/suspicions/<疑点id>/` 下疑点卡/证据/轨迹 write 或 bash 均可；其余档案事实归 project-scribe，勿写。
+**写入通道**：账本（project_profile/hypothesis_ledger.jsonl）append-only，一律经受控追加入口 `node scripts/ledger-append.mjs --project-root <项目根> --entry <JSON>`（schema 闸＋msg_id 幂等＋临界区互斥；bash `>>` 直追与 write/edit 整文件覆盖均被拦，2026-12-07 A5）；open_questions.md 可用 bash 追加（`>>`）；`project_profile/suspicions/<疑点id>/` 下疑点卡/证据/轨迹 write 或 bash 均可；其余档案事实归 project-scribe，勿写。
 
 ## 交付形态降级（2026-12-09 定，设计 §4：Jupyter 仅为执行沙箱）
 

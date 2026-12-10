@@ -1,5 +1,6 @@
 // S1 完成契约接入回归（2026-11-28，契约根治 C1）：plan-writer 会话正常结束 ≠ 通知书完成。
 // 诚实回执 done:false／假 done:true 但 docx 没落盘 → 不得记 done → 换号 -r1 重派；S1 照常走到 G2 送审。
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -36,7 +37,8 @@ function mkCase(cfg = {}) {
       writeFileSync(join(root, "deliverables", "审计通知书.docx"), Buffer.alloc(4096, 65));
       return { agent, conversationId: "c2", requestId: rid, status: "done", answer: goodReceipt };
     }
-    throw new Error(`意外派发 ${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const deps = {
     openRun: async (runDir, opts = {}) => ({ ctx: {}, cwd: opts.cwd, runDir, control: undefined, root: { id: "fake-root", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } }, close: async () => {} }),

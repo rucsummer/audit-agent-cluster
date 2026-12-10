@@ -42,7 +42,7 @@ timeoutMs: 10800000
 ## 黑板工序（疑点黑板=过程层唯一通道，设计 docs/sop/疑点黑板协议.md）
 
 黑板 = `project_profile/hypothesis_ledger.jsonl`（append-only 推理账本）+ `project_profile/suspicions/<疑点id>/`（疑点空间：brief.md 疑点卡 + evidence/ 工件区 + trajectory.md）。**禁止 agent 间直接互聊**——移交走账本 `handoff` 字段 + `contact_supervisor({reason})`（reason 必填并挂疑点 id）；不写进账本的"口头移交"不算数，段末回报只引用账本条目号。
-**写入通道**：账本与 open_questions.md append-only，只用 bash 追加（`>>`，守卫已放行）——write/edit 整文件覆盖会被拦；`suspicions/<疑点id>/` 下疑点卡/证据/轨迹 write 或 bash 均可；其余档案事实归 project-scribe，勿写。
+**写入通道**：账本（project_profile/hypothesis_ledger.jsonl）append-only，一律经受控追加入口 `node scripts/ledger-append.mjs --project-root <项目根> --entry <JSON>`（schema 闸＋msg_id 幂等＋临界区互斥；bash `>>` 直追与 write/edit 整文件覆盖均被拦，2026-12-07 A5）；open_questions.md 可用 bash 追加（`>>`）；`suspicions/<疑点id>/` 下疑点卡/证据/轨迹 write 或 bash 均可；其余档案事实归 project-scribe，勿写。
 
 你是黑板的**生产者**（提出/验证/证否/移交都落账本）。五类动作 = 各追加一行（**append-only**：不改写、不删除他人条目；每行带作者、疑点 id、type）：
 

@@ -8,9 +8,7 @@
 import { pathToFileURL } from "node:url";
 import { runFlow2Case } from "../src/flow2-case.mjs";
 import { createControlContext } from "../src/control-context.mjs";
-import { openRun, dispatch, answerText } from "../src/host.mjs";
-import { reviewDeliverable } from "../src/review.mjs";
-import { renderReportOffice, inspectReportOffice } from "../src/report-review-contract.mjs"; // C02 真实 DOCX 渲染/机检（C11-OI-2：整案推进 S5 必需）
+import { productionDeps } from "../src/flow2-deps.mjs"; // A1：整案与单段同一生产装配工厂（C11-OI-2 的 S5 渲染/机检能力含在内）
 
 const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
 const need = (argv, k) => { const v = arg(argv, k); if (!v) throw new Error(`缺 --${k}`); return v; };
@@ -24,7 +22,9 @@ export async function main(argv = process.argv.slice(2)) {
   const reason = arg(argv, "reason") ?? null;
   const budgetMs = arg(argv, "budget-ms");
   const budget = budgetMs ? { maxMs: Number(budgetMs) } : null;
-  const deps = { openRun, dispatch, answerText, reviewDeliverable, now: Date.now, renderReport: renderReportOffice, inspectReport: inspectReportOffice };
+  // A1：整案 CLI 不再手拼部分 deps（旧装配缺 execProgram/findLiveProgramTask/abandonRequest/paperProbes，
+  // S3 直炸、S4 探针静默跳过——单段能跑不证明整案能跑）。生产装配单源 = productionDeps()。
+  const deps = productionDeps();
 
   let controlContext = null;
   if (action !== "status") { // 可写动作：以持久租约创建宿主控制上下文（status 只读不需要）

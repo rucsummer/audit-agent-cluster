@@ -1,4 +1,5 @@
 // 真实 S5 派发/阶段驱动，只有 host 与 Office 边界注假；批准仅静态隔离夹具，不调用人工批准接口。
+import { syntheticConfirm } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, appendFileSync, unlinkSync } from "node:fs";
@@ -20,7 +21,7 @@ const put = (file, text) => { mkdirSync(resolve(file, ".."), { recursive: true }
 const json = (file, value) => put(file, JSON.stringify(value));
 const completed = (job) => job.receipts.findLast((r) => r.gate === "dispatch" && r.status === "done");
 // 一次起草的任务数（交付 redesign 机械装配）：PPT 摘要件＋独立复核（审计发现正文由 runner 从并归结构装配，无逐节派发）
-const STAGE_JOBS = 2;
+const STAGE_JOBS = 3; // A3：+S5 QA 复核任务（ppt＋verify＋qa）
 const boundText = (runDir, job) => {
   const rc = completed(job);
   return readBoundJobResult(runDir, { jobId: job.jobId, inputHash: job.inputHash, resultHash: rc?.resultHash, snapshot: rc?.snapshot, snapshotFp: rc?.snapshotFp }, job.agent);
@@ -174,6 +175,9 @@ async function stageFixture(t) {
   const issue = { issueId: "ISS-1", issueRevision: 1, factsFp: sha(JSON.stringify(fragment)).slice(0, 16), packageId: "PKG-ISS-1", fragment, seq: 1 };
   const pkg = { packageId: "PKG-ISS-1", issueId: "ISS-1", issueRevision: 1, packageRevision: 1, state: "人工已审改", listRows: [{ rowId: "L-ISS-1", fp: "row", issueRevision: 1 }], workingPapers: [{ wpId: "WP-ISS-1", file: wp, fp: sha(readFileSync(join(c.root, wp))), issueRevision: 1 }], evidenceFps: ["台账"], receipts: { verifier: [{ ok: true, issueRevision: 1, packageRevision: 1 }], qa: [{ ok: true, issueRevision: 1, packageRevision: 1 }] }, approvals: [{ d: "H-FIX-G4", issueRevision: 1, packageRevision: 1, at: "2026-11-22T00:00:00Z" }], invalidApprovals: [], zeroIssues: false };
   put(join(c.runDir, "issue-packages.jsonl"), [JSON.stringify({ op: "issue", issue }), JSON.stringify({ op: "package", pkg })].join("\n") + "\n");
+  // R1：批准消费核验可信凭据——夹具 G4 批准经正规合成入口（决定号保留 H-FIX-G4 供锚点断言）
+  const tg4 = syntheticConfirm(c.runDir, { stage: "S4", g: "G4", matter: "获准问题｜隔离夹具", approver: "仅静态夹具" });
+  put(join(c.runDir, "盲测_decisions.jsonl"), JSON.stringify({ ...tg4, d: "H-FIX-G4" }) + "\n");
   // 交付 redesign：S5 机械装配需并归结构＋FD 问题底稿（夹具种入）
   put(join(c.root, "analysis", "问题底稿", "问题底稿_FD-1_保证金.xlsx"), "隔离FD底稿：保证金100元证据汇总，来源本期台账");
   put(join(c.root, "analysis", "审计发现结构.json"), JSON.stringify({ version: 1, groups: [{ aspect: "保证金管理", findings: [{ fdId: "FD-1", title: "ISS-1 少记保证金", narrative: "ISS-1 少记保证金100元，账面记录与合同约定存在差异，差异值与负面影响见问题底稿证据汇总。", sourceIssues: ["ISS-1"] }] }] }));
@@ -200,6 +204,10 @@ async function stageFixture(t) {
         const draftFile = join(c.runDir, "中间稿", "审计发现.md");
         put(draftFile, readFileSync(draftFile, "utf-8") + "\n（G5 审改已按意见收敛措辞，事实与数字未动。）\n");
         answer = JSON.stringify({ rev: "审计发现.md", done: true });
+      } else if (rid.startsWith("flow2-s5:review:")) { // A3：S5 QA 复核假回执（coverage 原样回显）
+        assert.equal(agent, "qa-gatekeeper");
+        const covLine = input.split("\n").find((l) => l.startsWith("验收对象版本："));
+        answer = JSON.stringify({ fail_items: [], coverage: JSON.parse(covLine.slice("验收对象版本：".length)), done: true });
       } else {
         assert.equal(agent, "verifier");
         const header = JSON.parse(input.split("\n").find((l) => l.startsWith('{"reviewPolicyHash"')));
@@ -280,11 +288,15 @@ test("fresh S5 生产结果到真实 delivery consumer 兼容（审批全为静�
   const s2Inputs = { facts: { 被审计单位: "甲公司", 审计范围: "管理链条＝采购→结算。", 审计期间: "2024-01-01 至 2024-12-31" }, materials: [{ itemId: "M-1", source: "本期资料", summary: "全量事实" }], domains: ["采购", "结算"].map((d) => ({ file: `analysis/s2-domains/${d}.json`, sha256: sha(readFileSync(join(c.root, "analysis", "s2-domains", `${d}.json`))) })).sort((a, b) => a.file < b.file ? -1 : 1), domainPlan: { domains: ["采购", "结算"], sha256: sha(readFileSync(join(c.root, "analysis", "s2-domain-plan.json"))) }, programs: [{ id: "P01", 事项名称: "保证金核对" }], units: ["U01"] };
   const s2Snapshot = await captureArtifactSnapshot({ projectRoot: c.root, files: [...outputs, "deliverables/programs.json"], sourceRevision: "S2方案批:12345678", inputBindings: s2Inputs });
   const st = JSON.parse(readFileSync(join(c.runDir, "s5-report.json"), "utf-8"));
+  const tg1 = syntheticConfirm(c.runDir, { stage: "S2", g: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snapshot.snapshotHash}`, approver: "仅静态夹具" });
+  const tg4d = syntheticConfirm(c.runDir, { stage: "S4", g: "G4", matter: `获准问题｜${st.reportRevision}`, approver: "仅静态夹具" });
+  const tg5 = syntheticConfirm(c.runDir, { stage: "S5", g: "G5", matter: `报告批准｜${st.reportRevision}｜snap:${st.snapshotHash}`, approver: "仅静态夹具" });
+  const tg6 = syntheticConfirm(c.runDir, { stage: "S5", g: "G6", matter: "报告沟通完成确认", approver: "仅静态夹具", bindings: { reportRevision: st.reportRevision, g5Decision: "H-FIX-G5" } });
   const decisions = [
-    { d: "H-FIX-G1", stage: "S2", gate: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snapshot.snapshotHash}`, at: "2026-11-21T00:00:00Z" },
-    { d: "H-FIX-G4", stage: "S4", gate: "G4", matter: `获准问题｜${st.reportRevision}`, at: "2026-11-22T00:00:00Z" },
-    { d: "H-FIX-G5", stage: "S5", gate: "G5", matter: `报告批准｜${st.reportRevision}｜snap:${st.snapshotHash}`, at: "2026-11-22T01:00:00Z" },
-    { d: "H-FIX-G6", stage: "S5", gate: "G6", matter: `报告沟通完成确认｜报告版本 ${st.reportRevision}`, at: "2026-11-22T02:00:00Z" },
+    { d: "H-FIX-G1", stage: "S2", gate: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snapshot.snapshotHash}`, at: "2026-11-21T00:00:00Z", trustedRef: tg1.trustedRef },
+    { d: "H-FIX-G4", stage: "S4", gate: "G4", matter: `获准问题｜${st.reportRevision}`, at: "2026-11-22T00:00:00Z", trustedRef: tg4d.trustedRef },
+    { d: "H-FIX-G5", stage: "S5", gate: "G5", matter: `报告批准｜${st.reportRevision}｜snap:${st.snapshotHash}`, at: "2026-11-22T01:00:00Z", trustedRef: tg5.trustedRef },
+    { d: "H-FIX-G6", stage: "S5", gate: "G6", matter: "报告沟通完成确认", at: "2026-11-22T02:00:00Z", trustedRef: tg6.trustedRef, bindings: { reportRevision: st.reportRevision, g5Decision: "H-FIX-G5" } },
   ].map((d) => ({ ...d, channel: "human", flowVersion: "flow-v2", type: "confirm", approver: "仅静态夹具", text: "夹具确认通过" }));
   put(join(c.runDir, "盲测_decisions.jsonl"), decisions.map(JSON.stringify).join("\n") + "\n");
   c.lock.release();

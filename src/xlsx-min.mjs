@@ -134,7 +134,7 @@ const DUMP_PY = [
 ].join("\n");
 
 export async function dumpXlsx(xlsxPath) {
-  const r = await spawnPyCapture("-c", [DUMP_PY, xlsxPath]);
+  const r = await spawnPyCapture("-c", [DUMP_PY, xlsxPath], { timeoutMs: 10 * 60 * 1000 }); // A1：回读期限——挂住不当通过
   if (r.code !== 0) throw new Error(`openpyxl 回读失败（rc=${r.code}）：${r.text.slice(-300)}`);
   const line = r.text.split(/\r?\n/).find((l) => l.startsWith("JSON:"));
   if (!line) throw new Error(`openpyxl 回读无 JSON 行：${r.text.slice(-300)}`);

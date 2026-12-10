@@ -11,14 +11,17 @@ import { join, relative, resolve, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { hostname } from "node:os"; // C07：service 锁上下文存活核验（锁文件须由本进程持有）
 
-import { openRun, dispatch, answerText } from "../src/host.mjs";
+import "../src/host.mjs"; // 装配单源迁 src/flow2-deps.mjs（直接符号不再本文件引用；保留模块载入顺序）
 import { readLease, assertCanDispatch } from "../src/control.mjs";
 import { submitJob, transitionJob, getJob } from "../src/job-ledger.mjs";
 import { settleDispatch, withContractRetry, contractError } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派
 import { acceptExecWithRecovery } from "./flow2-s3.mjs"; // 既有恢复受理（无执行回执→换号；仅函数互引，无模块级依赖）
 import { parseJsonTail } from "../src/trailing-json.mjs";
 import { acquireProjectRunLock } from "../src/run-lock.mjs";
-import { reviewDeliverable as reviewDefault } from "../src/review.mjs";
+import { productionDeps, assertStageDeps } from "../src/flow2-deps.mjs"; // A1：生产依赖工厂＋入口能力核验
+import { captureArtifactSnapshot } from "../src/artifact-snapshot.mjs"; // A2：G2 绑定实际材料快照（出厂件字节＋上游输入）
+import { stageReview } from "../src/stage-review.mjs"; // A3：S1 独立复核＋QA（补齐质量链）
+import { recordDispatchTelemetry } from "../src/flow2-telemetry.mjs"; // 第 0 步计量：复用命中入账
 import * as reg from "../src/materials-registry.mjs";
 import { renderMaterialsXlsx } from "./render-materials-xlsx.mjs";
 import { HUMAN_GATE_CODE, formatGateIssues } from "../src/materials-human-view.mjs"; // S1 资料清单人读出口闸（2026-11-28）
@@ -44,7 +47,7 @@ const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? arg
 const argsAll = (argv, k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
 const need = (argv, k) => { const v = arg(argv, k); if (!v) throw new Error(`缺 --${k}`); return v; };
 
-const defaultDeps = () => ({ openRun, dispatch, answerText, reviewDeliverable: reviewDefault, now: Date.now });
+const defaultDeps = () => productionDeps(); // A1：生产装配单源（src/flow2-deps.mjs），整案与单段同一工厂
 
 /** 从 project_brief.md 抽取最小项目事实；缺项明确报缺——不凭文件名猜单位/日期（方案 §4.1 第 1 条） */
 export function readMinimalFacts(projectRoot) {
@@ -152,7 +155,7 @@ function noticePrompt({ projectRoot, facts, userNote, existing }) {
     ``,
     `另：归纳项目名——通读项目事实与已有材料粗盘点后语义归纳，格式「<对象/业务线>专项审计」（如「某软件公司 IT 服务外包专项审计」），≤25 字，拿不准给 null（主会话按事实兜底拼接，禁止编造）。`,
     `完成后回复最后一行 JSON（前面可有说明文字）：`,
-    `{"segment":"flow2-s1","项目名":"<语义归纳的项目名或 null>","notice":"deliverables/审计通知书.docx","items":[{"name":"资料名称","类型":"资料类型（合同协议/采购程序/台账记录/人员用工/社保合规/考勤工时/结算付款/发票凭证/资金凭证/财务账簿/制度文件/资质证明/访谈联络/供应商管理/声明承诺/流程说明/立项管理/外部核验 等）","期间":"期间或口径（如 2023-06~2024-09 / 现行有效）","note":"备注（为什么需要它/用途）","existing":false}],"done":true}`,
+    `{"segment":"flow2-s1","项目名":"<语义归纳的项目名或 null>","notice":"deliverables/审计通知书.docx","items":[{"name":"资料名称","类型":"资料类型（合同协议/采购程序/台账记录/人员用工/社保合规/考勤工时/结算付款/发票凭证/资金凭证/财务账簿/制度文件/资质证明/访谈联络/供应商管理/声明承诺/流程说明/立项管理/外部核验 等）","期间":"期间或口径（如 2023-06~2024-09 / 现行有效）","note":"备注（为什么需要它/用途）","existing":false,"retired":false}],"done":true}（retired:true 表示按人审意见删除该条目——主会话据此退役，不再外发；删除理由写进 note）`,
   ];
   return lines.join("\n");
 }
@@ -160,7 +163,8 @@ function noticePrompt({ projectRoot, facts, userNote, existing }) {
 /** 受理→派发→契约判定→状态机（先落账再派发；同号同参复用不重复派发）。
  *  完成契约（2026-11-28）：会话正常结束 ≠ 完成——回执 done:false／outputClaim（通知书 docx）不在盘 → 不记 done，预算内换号 -rN 重派。
  *  首次受理沿用 submitJob：同号 failed 不静默重跑，仅契约违约类 failed（或带 supersede 留痕的链）才自动换号。 */
-async function dispatchJob(run, runDir, baseSpec, deps) {
+async function dispatchJob(run, runDir, baseSpec, deps, { snapshot } = {}) {
+  const snapFile = snapshot ?? snapPath(runDir); // A3：复核类任务快照独立成件（不挤占通知书草稿快照）
   let first = true;
   const accept = (b) => {
     if (first) {
@@ -177,18 +181,18 @@ async function dispatchJob(run, runDir, baseSpec, deps) {
   const res = await withContractRetry({
     runDir, baseSpec, accept,
     exec: async (spec, { startedAt }) => {
-      if (getJob(runDir, spec.jobId)?.status === "done") return { ok: true, reused: true, settled: null, text: "", jobId: spec.jobId }; // 复用：清单答案取上次快照
+      if (getJob(runDir, spec.jobId)?.status === "done") { recordDispatchTelemetry(runDir, { jobId: spec.jobId, reused: true }); return { ok: true, reused: true, settled: null, text: "", jobId: spec.jobId, snapshot: snapFile }; } // 复用：清单答案取上次快照（cache-hit 计量）
       transitionJob(runDir, spec.jobId, "running");
       const settled = await deps.dispatch(run, spec.agent, spec.input, { requestId: spec.jobId });
       const text = settled.status === "done" ? await deps.answerText(run, settled) : "";
-      if (settled.status === "done") writeFileSync(snapPath(runDir), text, "utf-8"); // 先快照后转 done：见 SNAPSHOT 注（违约尝试的快照不留，下一次合格回执覆盖）
+      if (settled.status === "done") writeFileSync(snapFile, text, "utf-8"); // 先快照后转 done：见 SNAPSHOT 注（违约尝试的快照不留，下一次合格回执覆盖）
       const r = settleDispatch(runDir, spec, { sessionOk: settled.status === "done", text, settled, startedAt, reason: settled.reason });
-      if (!r.ok) { if (settled.status === "done") rmSync(snapPath(runDir), { force: true }); return r; }
-      return { ...r, reused: false, settled, text };
+      if (!r.ok) { if (settled.status === "done") rmSync(snapFile, { force: true }); return r; }
+      return { ...r, reused: false, settled, text, snapshot: snapFile };
     },
   });
   if (!res.ok) throw contractError(res);
-  return res;
+  return { ...res, snapshot: snapFile };
 }
 
 /** C07（方案 §11）：stage service 锁上下文核验——只接受宿主（CLI 入口/整案 runner）持项目锁后传入的锁句柄。
@@ -219,9 +223,13 @@ export async function runFlow2S1Service(argv, deps = defaultDeps(), lockContext)
   const projectRoot = resolve(need(argv, "project-root")); // B6 路径守卫：入口一律绝对化，相对根双拼误报根治（问题清单第 22 条）
   const runDir = need(argv, "run-dir");
   assertHeldProjectLock(projectRoot, lockContext);
+  assertStageDeps("S1", deps); // A1：入口核验必需能力（整案/单段同一装配，缺能力在入口报名字）
   const caller = arg(argv, "caller") ?? "pi-main";
   const userNote = arg(argv, "user-note");
   const existingDirs = argsAll(argv, "existing-dir").length ? argsAll(argv, "existing-dir") : ["资料"];
+  // 人显式加轮入口（2026-12-08 真实项目实案：3 轮上限后用户裁定改单时点，属人驱动的新一轮而非 agent 死循环）：
+  // 缺省 3 不变；--max-rounds 只放宽轮次预算，G2 人工确认/机读闸/完成契约一概不豁免。
+  const maxRounds = Number(arg(argv, "max-rounds")) || 3;
   const renderXlsx = deps.renderMaterialsXlsx ?? renderMaterialsXlsx; // selftest 注假零外部依赖；默认真渲染（不一致即 fail-closed）
 
   const lease = readLease(runDir);
@@ -328,6 +336,7 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
             类型: item.类型 ?? "", 期间: item.期间 ?? "",
             source: isExisting ? "已有登记" : "拟索取",
             ...(isExisting ? { status: "已到位" } : {}),
+            replaceNote: true, // 人读闸返工同 G2 返工：修正后完整表述替换（2026-12-08）
           });
         }
         writeSendPlaceholder(projectRoot, redraft);
@@ -356,10 +365,49 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
     // extraReadRoots 形参不在本任务文件边界内，接线归后续（open-items 登记，不落默认放行）。
     intake.readRoots = [projectRoot, ...existingDirs.map((d) => resolve(join(projectRoot, d)))];
     writeFileSync(join(projectRoot, "project_profile", "intake-profile.json"), JSON.stringify(intake, null, 2), "utf-8");
+    // A2：G2 绑定实际材料快照——批准对象＝出厂件字节（通知书 docx＋资料清单 xlsx）＋上游输入
+    // （项目事实/用户描述/已有材料盘点）；返工换版后重捕，旧批次的确认不命中新字节（E05 同口径）。
+    const g2Inputs = () => ({ facts: facts.facts, userNote: userNote ?? null, existing });
+    let g2Snapshot = await captureArtifactSnapshot({ projectRoot, files: deliverables, sourceRevision: "G2", inputBindings: g2Inputs() });
+    // A3：S1 独立复核＋QA（补质量链，G2 人审前）——核身份/期间/引用；不重做尚未发生的核查
+    // （事实核查归 S3、方案内容归 S2 复核链）。verifier 与 QA 可独立检查并行；缺一独立回执即不放行。
+    // R7：S1 独立复核＋QA 统一验收函数——首次成稿与 G2 审改返工后都调用（同一完整验收链）。
+    const runS1Review = async () => {
+      const s1Coverage = [{ object: "审计通知书+资料清单", snapshotHash: g2Snapshot.snapshotHash, files: deliverables.map((d) => String(d).replaceAll("\\", "/")) }];
+      const s1Review = await stageReview({
+        run, runDir, deps, dispatchJob, stage: "S1", objectId: "s1:notice-materials", owner: "plan-writer",
+        verifyPrompt: [
+          `你是 verifier。当前为 flow-v2 S1：审计通知书+资料清单独立复核（不把作者自检当独立复核）。`,
+          `复核对象（当前保存件）：deliverables/审计通知书.docx、deliverables/资料清单.xlsx；项目事实以 project_profile/project_brief.md 为准。`,
+          `检查范围（S1 具体化，只核身份/期间/引用，不重做尚未发生的核查）：`,
+          `1. 身份——通知书与清单所载被审计单位/项目名称与项目事实逐字一致，不张冠李戴；`,
+          `2. 期间——通知书载明审计期间与项目事实一致，日期占位（待人工填实）不冒充已定日期；`,
+          `3. 引用——清单拟索取条目与已有材料盘点不矛盾（已到位不重复索取），条目索取理由非空。`,
+          `不复核：事实核查结论（本段尚无核查）、方案与程序内容（归 S2 复核链）。`,
+          `验收对象版本：${JSON.stringify(s1Coverage)}`,
+          `必须读取当前保存件逐项核对，原样回显 coverage；缺对象/版本失配不能通过。回复最后一行 JSON：`,
+          `{"checks":[{"checkId":"V-01","level":"P0","text":"…"}],"coverage":${JSON.stringify(s1Coverage)},"done":true}（无 fail 给 checks 空数组，仍须完整 coverage 和 done）`,
+        ].join("\n"),
+        qaPrompt: [
+          `你是 qa-gatekeeper。当前为 flow-v2 S1：通知书+资料清单完整性机器检查。`,
+          `检查：两出厂件实际在盘非空；资料清单条目与主清单登记一致（无缺漏/无多挂）；通知书签发要素（文号/日期/组长组员）留占位待人填实，不冒充已签发；清单人读件无机器词。`,
+          `验收对象版本：${JSON.stringify(s1Coverage)}`,
+          `须原样回显 coverage；不引用作者自检或 verifier 结论代验。`,
+          `回复最后一行 JSON：{"fail_items":[{"id":1,"level":"P1","text":"…"}],"coverage":${JSON.stringify(s1Coverage)},"done":true}（无 fail 给 fail_items 空数组，仍须完整 coverage 和 done）`,
+        ].join("\n"),
+        coverage: s1Coverage,
+      });
+      if (!s1Review.green) {
+        throw Object.assign(new Error(`S1 独立复核/QA 未通过（缺回执或阻断缺陷未决，不放行进 G2）：verifier=${s1Review.vValid.ok ? "有效" : s1Review.vValid.reason}｜qa=${s1Review.qValid.ok ? "有效" : s1Review.qValid.reason}｜阻断 ${s1Review.blocking.join("、") || "无"}——缺陷已登记 defect-registry（stage S1），修复后重跑同命令`), { code: "GATE" });
+      }
+    };
+    await runS1Review();
     // G2 审改回路：flow-v2 strict——反馈箱无意见≠通过，须人工通道确认（review.mjs 自会打指引）
     const review = await deps.reviewDeliverable(run, {
       stage: "S1", g: "G2", label: "审计通知书+资料清单（G2）",
-      deliverables, maxRounds: 3,
+      deliverables, maxRounds,
+      artifactSnapshot: () => g2Snapshot,
+      currentInputBindings: g2Inputs,
       revise: async (feedback, n) => {
         const rs = await dispatchJob(run, runDir, {
           jobId: `flow2-s1:notice-draft:r${n}`, agent: "plan-writer", action: null,
@@ -368,12 +416,20 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
         }, deps);
         const redraft = parseJsonTail(rs.text) ?? {};
         for (const item of redraft.items ?? []) {
+          // retired:true＝按人审意见删除（2026-12-08 真实项目实案：等保/声明项无制度依据或属通用默认）——
+          // 按 name 找现役条目退役；找不到同名现役项则跳过（agent 可能给了已退役项的名字，幂等无害）。
+          if (item.retired) {
+            const hit = reg.list(projectRoot).find((i) => i.name === item.name);
+            if (hit) reg.retire(projectRoot, hit.itemId, { reason: item.note || "人审意见删除" });
+            continue;
+          }
           const isExisting = !!item.existing || existing.includes(item.name);
           reg.demand(projectRoot, {
             name: item.name, note: item.note ?? "", form: item.form ?? "",
             类型: item.类型 ?? "", 期间: item.期间 ?? "",
             source: isExisting ? "已有登记" : "拟索取",
             ...(isExisting ? { status: "已到位" } : {}),
+            replaceNote: true, // G2 返工：意见的 note 是修正后完整表述，替换而非拼接（2026-12-08 实案）
           });
         }
         // 返工产物核验与首派同口径：只认 docx（2026-11-05 裁定只交 docx、中间稿 md 写完即删——
@@ -387,6 +443,8 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
         if (!existsSync(join(projectRoot, "deliverables", "资料清单.xlsx"))) {
           throw new Error(`G2 返工 r${n} 后 资料清单.xlsx 渲染缺失`);
         }
+        g2Snapshot = await captureArtifactSnapshot({ projectRoot, files: deliverables, sourceRevision: "G2", inputBindings: g2Inputs() }); // A2：返工换版重捕快照
+        await runS1Review(); // R7：返工后重新执行段级双复核（首次/返工同一验收链）
       },
     });
     // 门禁后归档自动化：G2 确认通过即自动派 scribe 归档（不再靠父会话记得派）

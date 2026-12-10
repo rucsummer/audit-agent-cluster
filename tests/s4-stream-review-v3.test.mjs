@@ -1,3 +1,5 @@
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { spawnPyCapture } from "../src/py-spawn.mjs"; // A1：显式装配（不靠缺省回落）
 // C09 流水消费（方案 §13-4/5）：完成组即进入后续（冻结输入→机检→双复核）的消费，
 // 不等所有组编完；未就绪/失败包不假写已复核；变更后旧通过记录不得沿用（快照指纹对账）。
 import test from "node:test";
@@ -149,7 +151,7 @@ function s5GateFixture(t, { narrativeExtra = "", dropIssue = false } = {}) {
   ip.recordReceipt(runDir, pid, { kind: "verifier", ok: true, fp: "v1", issueRevision: 1 });
   ip.recordReceipt(runDir, pid, { kind: "qa", ok: true, fp: "q1", issueRevision: 1 });
   ip.promoteToReviewable(runDir, pid);
-  ip.recordHumanApproval(runDir, pid, { d: "H-ISS-1PASS", approver: "op" });
+  ip.recordHumanApproval(runDir, pid, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-ISS-1PASS"}`, approver: "op" }).d, approver: "op" });
   // 交付 redesign：S5 机械装配自并归结构——夹具直接种结构＋FD 问题底稿（真实 xlsx，首表含溯源行）
   const structure = { version: 1, groups: [{ aspect: "自测管理方面", findings: [{ fdId: "FD-1", title: "ISS-1 少记保证金", narrative: `ISS-1 少记保证金事实白描，差异双方与差异值见问题底稿。${narrativeExtra}`, sourceIssues: dropIssue ? [] : ["ISS-1"] }] }] };
   writeFileSync(join(root, "analysis", "审计发现结构.json"), JSON.stringify(structure), "utf-8");
@@ -159,6 +161,9 @@ function s5GateFixture(t, { narrativeExtra = "", dropIssue = false } = {}) {
   if (pr.status !== 0) throw new Error(`夹具 FD xlsx 失败：${pr.stderr}`);
   const deps = {
     openRun: async (rd, opts = {}) => ({ ctx: {}, cwd: opts.cwd, runDir: rd, control: undefined, root: { id: "fake", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } }, close: async () => {} }),
+    spawnPy: spawnPyCapture, // A1 必需能力（真实显式）
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
+    paperProbes: async () => [], // A1 必需能力桩（假探针零命中，等价旧 if(deps.paperProbes) 跳过）
     dispatch: async (run, agent, prompt, opts = {}) => {
       const rid = opts.requestId ?? "";
       // 交付 redesign：审计发现由 runner 机械装配（无逐节派发）；ppt 派发合法，来源闸拦的是装配稿内容

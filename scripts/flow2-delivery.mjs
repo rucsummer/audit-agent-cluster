@@ -11,7 +11,7 @@ import { acquireProjectRunLock } from "../src/run-lock.mjs";
 import { HUMAN_PACKAGE, buildHumanPrompt, assembleHumanDelivery, validateHumanPackage, assertHumanMarkdown, assertDeliveryPath, humanTreeFiles, copyHumanTree, validateHumanTree, isPackagedPaper } from "../src/human-delivery.mjs";
 import { readFindingsStructure, assertStructureCovers, findingPaperFiles, FINDINGS_STRUCTURE_REL, FINDINGS_DRAFT_NAME, FINDINGS_DOC_REL } from "../src/findings-merge.mjs"; // 交付 redesign：FD 问题底稿绑定＋审计发现件名
 import { canonicalJSON, captureArtifactSnapshot, assertSnapshotCurrent } from "../src/artifact-snapshot.mjs";
-import { approvedPackages, reportTagOf } from "./flow2-s5.mjs";
+import { approvedPackages, reportTagOf, findG6Confirmation } from "./flow2-s5.mjs"; // R1：G6 精确绑定同源（结构化 bindings，不用文字包含）
 import { deriveDomains } from "./flow2-s2.mjs";
 import { readMinimalFacts } from "./flow2-s1.mjs";
 import { readChecks } from "./flow2-s3.mjs";
@@ -288,7 +288,7 @@ async function loadInputs(projectRoot, runDir) {
   if (reportSnapshot.snapshotHash !== state.snapshotHash) fail("S5 报告文件字节/快照绑定变化");
   const g5 = decisions.find((d) => trusted(d, "S5", "G5") && tagHit(d, `${state.reportRevision}｜snap:${state.snapshotHash}`));
   if (!g5) fail("缺 S5 当前 G5 报告批准绑定");
-  const g6 = decisions.find((d) => trusted(d, "S5", "G6") && tagHit(d, state.reportRevision) && Date.parse(d.at) > Date.parse(g5.at));
+  const { g6 } = findG6Confirmation(runDir, { reportRevision: state.reportRevision, g5Decision: g5.d }); // R1：精确绑定当前报告＋确切 G5 决定＋时序（与 S5 收口同源）
   if (!g6) fail("缺 G6 当前报告沟通确认绑定（须晚于 G5）");
   if (listOpen(runDir, { stage: "S5", blocking: true }).some((d) => d.objectId?.startsWith(`rpt:${state.reportRevision}:`))) fail("S5 当前报告仍有开放阻断，未完成收口");
   // 任务输入数组保留「渲染源稿／汇报素材／DOCX」顺序（与 S5 artifactBindingsOf 一致），不等同于快照的文件排序。

@@ -4,6 +4,7 @@
 //   ② flow2-s2 接线实证：实读池（轻量直调 seam，终版方案 §5 并发 8）与分域分析池
 //      （全派 business-analyst，并发 4）峰值并发须满额——假 host 带延迟派发，在飞计数测峰值，不靠读代码猜。
 // 运行：node --test tests/s2-concurrency-test.mjs
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -114,7 +115,8 @@ test("flow2-s2 实读池峰值满 8（轻量直调）＋分域池峰值满 4（p
         writeFileSync(join(runDir, "中间稿", "附表.md"), APP_MD, "utf-8");
         return { status: "done", conversationId: "c-app", answer: "ans-plan" };
       }
-      throw new Error(`意外派发：${requestId}`);
+    { const _rb = handleReviewDispatch(agent, requestId, _prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   deps.dispatch = withWritingContract(fakeDispatch, { root, runDir, programs: PROGRAMS_FIX });
   const r = await runFlow2S2(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);

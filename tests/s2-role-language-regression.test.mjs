@@ -1,4 +1,5 @@
 // 零模型回归：真实 S2 显示函数/runner/审改回路；仅外部派发和 Office 渲染、机扫注假。
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -96,7 +97,7 @@ function fixture(t) {
       } else if (requestId.startsWith("flow2-s2:app:")) { // 返工路（align/rN）：整件改写
         mkdirSync(join(runDir, "中间稿"), { recursive: true });
         writeFileSync(join(runDir, "中间稿", "附表.md"), APP);
-      } else throw new Error(`意外派发：${requestId}`);
+      } else { const _rb = handleReviewDispatch(agent, requestId, input); if (_rb) return { agent, ..._rb }; throw new Error(`意外派发：${requestId}`); } // A3 复核假回执
       return { status: "done", conversationId: `fixture-${requestId}`, answer: '{"done":true,"gaps":[]}' };
   };
   const wrapped = withWritingContract(handler, {

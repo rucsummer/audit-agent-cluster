@@ -2,6 +2,7 @@
 // 授权绑定具体提议（无授权 waiting_human/旧 hash 拒收/跨动作拒收）、字段白名单与数字凭证纪律。
 // 硬验收：仅版本变而事实未变必失败；material 两文件不同版必失败。
 // 夹具自建自清于 tests/_artifacts/synthetic/c03/change/。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -85,7 +86,8 @@ test("关键案：100→80 有凭有据——主事实/计算/素材/底稿链�
   ip.recordReceipt(runDir, "PKG-ISS-1", { kind: "qa", ok: true });
   ip.promoteToReviewable(runDir, "PKG-ISS-1");
   ip.advanceTo(runDir, "PKG-ISS-1", "待人工");
-  ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: "D-OLD", approver: "测试员" });
+  const oldD = syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: "合成包批准 D-OLD", approver: "测试员" }).d; // R1
+  ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: oldD, approver: "测试员" });
   const before = { ...ip.readPackages(runDir).issues.get("ISS-1"), packVersionId: null };
   assert.equal(before.issueRevision, 1);
 
@@ -112,7 +114,7 @@ test("关键案：100→80 有凭有据——主事实/计算/素材/底稿链�
   assert.equal(pkg.state, "编制中", "回编制：清单底稿同版再生后才可再送审");
   // 旧批准失效留痕（不物理删除）
   assert.equal(pkg.approvals.length, 0);
-  assert.equal(pkg.invalidApprovals.at(-1).d, "D-OLD");
+  assert.equal(pkg.invalidApprovals.at(-1).d, oldD);
   assert.equal(ip.currentApproval(runDir, "PKG-ISS-1"), null, "旧批准不放行新包");
   // 旧版清单行/底稿挂接被拒（同版纪律）
   const stale = ip.attachListRow(runDir, "PKG-ISS-1", { rowId: "r2", issueRevision: 1 });

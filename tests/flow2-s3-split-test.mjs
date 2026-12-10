@@ -49,6 +49,7 @@ function mkDeps({ truncateParents = true } = {}) {
   };
   const deps = {
     openRun: async (runDir, opts = {}) => ({ ctx: {}, cwd: opts.cwd, runDir, control: undefined, root: { id: "r", commit: async (fn) => { await fn({ doc: async () => ({ receipts: [] }) }); } }, close: async () => {} }),
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
     dispatch: fakeDispatch,
     answerText: async (r, s) => s.answer ?? "",
     execProgram: async (run, spec) => { const s = await deps.dispatch(run, spec.agent, spec.input, { requestId: spec.jobId }); return { ok: s.status === "done", settled: s, retries: 0 }; },

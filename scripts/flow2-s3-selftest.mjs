@@ -94,6 +94,7 @@ const mkDeps = (root, cfg = {}) => {
   });
   const deps = {
     openRun: fakeOpen, dispatch: fakeDispatch, answerText: async (r, s) => s.answer ?? "",
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
     // 执行单元 seam：真身是 durable program 任务（tests/program-task-test.mjs 用真引擎覆盖）；
     // 这里包一层假 dispatch，单轮语义（重试/看门狗在任务内部，不在本层）。
     // 动态引 deps.dispatch：夹具覆盖 dispatch 插桩（如并发上限测量）必须生效。

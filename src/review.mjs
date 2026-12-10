@@ -13,9 +13,10 @@
 import { readFileSync, existsSync, mkdirSync, renameSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { decide, listDecisions, detectFlow, findBlanketAuthorization, checkHandoffs } from "./gates.mjs";
+import { decide, listDecisions, detectFlow, findBlanketAuthorization, checkHandoffs, verifyDecisionTrustedRef } from "./gates.mjs"; // A2：人工确认可信引用核验接入
 import { RunLedger } from "./host.mjs";
 import { assertSnapshotCurrent } from "./artifact-snapshot.mjs";
+import { noteTelemetry, readTelemetryLog } from "./flow2-telemetry.mjs"; // 第 0 步计量：人审等待（停线→确认）入账
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 /** 人审批次标签 = 业务版本 + 出厂件快照摘要（C01：批准对象必须是"这批字节+这批上游"）；
@@ -46,7 +47,28 @@ function bookDecision(runDir, rec, { alsoCheck = [] } = {}) {
  *        （staleArtifacts:true），不给旧批准自动补新 hash。currentInputBindings 同理（对象或现取函数）。
  * @returns { approved, rounds, awaiting?, awaitingClearance?, clearedBy?, decision?, materials?, reason?, staleArtifacts? }
  */
-export async function reviewDeliverable(run, { stage, g, label = stage, deliverables, round, manual = false, maxRounds = 3, revise, requireClearance = false, matterTag, artifactSnapshot, currentInputBindings }) {
+// 第 0 步计量/R8：人审等待按 材料版本（matterTag）＋送审轮次＋决定身份 去重——
+// wait-begin 每版本每轮只记首次；done 按决定身份幂等（复用同一批准不重复计时，不回算历史首停）。
+const _humanWaitBegin = (runDir, stage, g, tag, round) => noteTelemetry({ eventId: `human-wait:${stage}:${g ?? "-"}:${tag ?? "-"}:r${round ?? 0}`, kind: "human_review", stage, inputVersion: tag ?? null, start: Date.now(), end: Date.now(), note: "wait-begin（停线等人工确认；按材料版本+轮次去重）" }, { runDir });
+const _humanWaitEnd = (runDir, stage, g, tag, decision) => {
+  const begins = readTelemetryLog(runDir).filter((e) => String(e.eventId ?? "").startsWith(`human-wait:${stage}:${g ?? "-"}:${tag ?? "-"}:`));
+  const begin = begins.at(-1);
+  const now = Date.now();
+  noteTelemetry({ eventId: `human-done:${stage}:${g ?? "-"}:${decision ?? `nodec-${now}`}`, kind: "human_review", stage, inputVersion: tag ?? null, start: begin?.start ?? now, end: now, note: begin ? "人工确认完成（durationMs=本版本首次停线→确认）" : "人工确认完成（本版本无 wait-begin：复用/跨版本批准，时长按本次计，不回算历史首停）" }, { runDir });
+};
+
+export async function reviewDeliverable(run, opts) {
+  const r = await reviewDeliverableInner(run, opts);
+  const runDir = run?.runDir;
+  if (runDir && opts && typeof opts === "object") {
+    const tag = typeof opts.matterTag === "function" ? opts.matterTag() : opts.matterTag; // R8：材料版本现取（函数形态同停点判定）
+    if (r?.awaitingClearance || r?.awaiting) _humanWaitBegin(runDir, opts.stage, opts.g, tag, r?.rounds); // 停等即挂账（人审等待不湮灭）
+    if (r?.approved) _humanWaitEnd(runDir, opts.stage, opts.g, tag, r?.decision);
+  }
+  return r;
+}
+
+async function reviewDeliverableInner(run, { stage, g, label = stage, deliverables, round, manual = false, maxRounds = 3, revise, requireClearance = false, matterTag, artifactSnapshot, currentInputBindings }) {
   const projectRoot = run.cwd;
   const runDir = run.runDir;
   const boxDir = join(projectRoot, "反馈");
@@ -100,7 +122,7 @@ export async function reviewDeliverable(run, { stage, g, label = stage, delivera
   const tagHit = (d) => { const tg = tagNow(); return !tg || String(d.matter ?? "").includes(tg) || String(d.text ?? "").includes(tg); };
   const cleared = () => checkpointCleared(runDir, projectRoot, stage, { strict, g, matterTag: tagNow() });
   const humanClearance = () => listDecisions(runDir, { alsoCheck: [projectRoot] })
-    .find((d) => d.stage === stage && /通过/.test(d.text ?? "") && d.channel === "human" && d.flowVersion === "flow-v2" && tagHit(d))
+    .find((d) => d.stage === stage && /通过/.test(d.text ?? "") && d.channel === "human" && d.flowVersion === "flow-v2" && tagHit(d) && verifyDecisionTrustedRef(runDir, d)) // A2：trustedRef 错绑/伪造不计入
     ?? (g ? findBlanketAuthorization(runDir, g) : undefined);
 
   await checkHandoffs(run, { stage });
@@ -226,7 +248,8 @@ export function checkpointCleared(runDir, projectRoot, stage, { strict = false, 
   const hit = listDecisions(runDir, { alsoCheck: [projectRoot] })
     .some((d) => d.stage === stage && /通过/.test(d.text ?? "") &&
       (!strict || (d.channel === "human" && d.flowVersion === "flow-v2")) &&
-      (!matterTag || String(d.matter ?? "").includes(matterTag) || String(d.text ?? "").includes(matterTag)));
+      (!matterTag || String(d.matter ?? "").includes(matterTag) || String(d.text ?? "").includes(matterTag)) &&
+      verifyDecisionTrustedRef(runDir, d)); // A2：trustedRef 错绑/伪造不计入
   if (hit) return true;
   if (strict && g) return !!findBlanketAuthorization(runDir, g, { now });
   return false;

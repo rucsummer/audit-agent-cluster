@@ -15,6 +15,7 @@ import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { listOpen, validateVerificationReceipt } from "./defect-registry.mjs"; // 验收证据与阻断缺陷归口，此处只消费
 import { readBoundJobResult } from "./job-ledger.mjs";
+import { listDecisions, verifyDecisionTrustedRef, detectFlow } from "./gates.mjs"; // R1：批准绑定核验可信凭据（flow-v2）
 import { publishedOccurrences, issueOccurrence, checkUniqueOccurrences } from "./index-check.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { isV3Run, submitIssueEvent } from "./issue-events.mjs"; // C03 §3.1：v3 模式写路径统一经事件提交器
@@ -323,6 +324,13 @@ export function recordHumanApproval(runDir, packageId, { d, approver, now } = {}
   const { packages } = readPackages(runDir);
   const cur = packages.get(packageId);
   if (!cur) return { ok: false, reason: `未知 packageId=${packageId}` };
+  // R1：批准绑定核验可信凭据（flow-v2）——决定须在裁决账可查、human 通道、trustedRef 有效；
+  // 缺凭据拒绝绑定（旧批准保留历史，不迁移新包）；flow-v1 盲测语义不变。
+  if (detectFlow(runDir) === "flow-v2") {
+    const dec = listDecisions(runDir).find((x) => x.d === d);
+    if (!dec || dec.channel !== "human" || !verifyDecisionTrustedRef(runDir, dec))
+      return { ok: false, reason: `批准绑定拒绝：决定 ${d ?? "(缺)"} 无可信人工凭据（须经 pi-ctl confirm-human 或显式合成测试通道）` };
+  }
   if (cur.state !== "待人工" && cur.state !== "可送审") {
     return { ok: false, reason: `批准绑定拒绝：包状态 ${cur.state}（须先 可送审/待人工）——未齐套不送人审` };
   }

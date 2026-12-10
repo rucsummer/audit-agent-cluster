@@ -4,6 +4,7 @@
 //   提交事件生效、旧批准同时失效；升档从冻结素材版本回填（不读活动 manifest）；
 // - 授权缺失/未知 → waiting_human 停止（不自动标 human、不回退 legacy）。
 // 夹具自建自清于 tests/_artifacts/synthetic/merge/check-amend/。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -250,7 +251,8 @@ test("V3：降档使底稿/清单/批准同版失效，历史 confirmed 不原�
   ip.recordReceipt(fx.runDir, "PKG-ISS-1", { kind: "qa", ok: true });
   ip.promoteToReviewable(fx.runDir, "PKG-ISS-1");
   ip.advanceTo(fx.runDir, "PKG-ISS-1", "待人工");
-  ip.recordHumanApproval(fx.runDir, "PKG-ISS-1", { d: "D-OLD", approver: "测试员" });
+  const oldD = syntheticConfirm(fx.runDir, { stage: "S4", g: "G4", matter: "合成包批准 D-OLD", approver: "测试员" }).d; // R1
+  ip.recordHumanApproval(fx.runDir, "PKG-ISS-1", { d: oldD, approver: "测试员" });
   assert.ok(ip.currentApproval(fx.runDir, "PKG-ISS-1"), "批准已生效");
 
   const proposal = { to: "refuted", reason: "期后回函证实系时间性差异", exclusion: "期后银行回函逐笔一致", searchScope: "P01 全量 42 笔" };
@@ -265,7 +267,7 @@ test("V3：降档使底稿/清单/批准同版失效，历史 confirmed 不原�
   const pkg = readIssueView({ runDir: fx.runDir }).packages.get("PKG-ISS-1");
   assert.equal(pkg.state, "编制中");
   assert.equal(pkg.approvals.length, 0);
-  assert.equal(pkg.invalidApprovals.at(-1).d, "D-OLD");
+  assert.equal(pkg.invalidApprovals.at(-1).d, oldD);
   // 历史 confirmed 不原地擦掉：append-only 账首行仍是 confirmed
   const lines = readFileSync(join(fx.runDir, "s3-checks.jsonl"), "utf-8").split(/\r?\n/).filter(Boolean);
   assert.equal(lines.length, 2);

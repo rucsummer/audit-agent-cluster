@@ -14,7 +14,10 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rea
 import { dirname, join, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { openRun, dispatch, answerText, abandonRequest } from "../src/host.mjs";
+import { productionDeps, assertStageDeps } from "../src/flow2-deps.mjs"; // A1：生产依赖工厂＋入口能力核验
+import { recordDispatchTelemetry, noteTelemetry } from "../src/flow2-telemetry.mjs"; // 第 0 步计量：复用命中/里程碑入账
+import { captureArtifactSnapshot } from "../src/artifact-snapshot.mjs"; // A2：G4 绑定 ISS 版本＋发现结构＋出厂件实际字节
+import { stageReview } from "../src/stage-review.mjs"; // A3：并归段 FD 独立复核＋QA
 import { readLease, assertCanDispatch } from "../src/control.mjs";
 import { submitJob, transitionJob, getJob, listJobs, inputHash, readBoundJobResult, orphanFamilyOf } from "../src/job-ledger.mjs";
 import { rulesBundleStamp } from "../src/rules-bundle.mjs";
@@ -23,9 +26,7 @@ import { settleDispatch, withContractRetry, contractError, latestRound } from ".
 import { parseJsonTail } from "../src/trailing-json.mjs";
 import { acquireProjectRunLock } from "../src/run-lock.mjs";
 import { assertHeldProjectLock } from "./flow2-s1.mjs"; // C07：stage service 锁上下文核验（与 S1 同闸）
-import { reviewDeliverable as reviewDefault } from "../src/review.mjs";
 import { syncToConsole } from "../src/console-sync.mjs";
-import { defaultPaperProbes } from "../src/paper-probes.mjs";
 import { write问题清单, readSheetRows } from "../src/deliverables.mjs";
 import { runPool } from "../src/scheduler.mjs";
 import * as ip from "../src/issue-package.mjs";
@@ -60,7 +61,7 @@ export const reworkJobKey = (defect, input) => sha(`${defect?.rounds ?? 1}|${def
 const LIST_REL = join("analysis", "问题清单候选.md");
 const LIST_XLSX_REL = join("deliverables", "问题清单.xlsx");
 
-const defaultDeps = () => ({ openRun, dispatch, answerText, abandonRequest, reviewDeliverable: reviewDefault, now: Date.now, syncToConsole, paperProbes: defaultPaperProbes, spawnPy: spawnPyCapture });
+const defaultDeps = () => productionDeps(); // A1：生产装配单源（src/flow2-deps.mjs），整案与单段同一工厂
 
 /** 读已证实问题片段：每形成一个事实已证实问题即入册（J08）——幂等，重跑同命令不重复登记 */
 export function loadFragments(argv) {
@@ -144,9 +145,9 @@ function wpProgramPrompt(projectRoot, programId, entries) {
     ``,
     `每个问题的编制流程：`,
     `1. 读 materials/<线索号>/manifest.json（结论/口径/证据定位/侦查轨迹 trail）与 materials/<issueId>/明细.xlsx（xlsx_read 工具；detail.jsonl 是全量机读版）。案情以素材包为准——禁止回源重导、禁止自建构建/解析脚本（唯一豁免：A 区明细的 spec 生成小脚本——从本版 detail.jsonl 原样生成、不改值，脚本归档 analysis/底稿/编制脚本/ 可重跑）。`,
-    `2. 一个问题一份 Excel 底稿：${PAPER_DIR}/底稿_<issueId>_<事项简称>.xlsx。用 ${join(TOOLS_DIR, "xlsx_workpaper.py")} 按 spec 生成，spec 顶层加 "structure":"logic"（逻辑链多页结构，2026-11-23 用户裁定）。批准参照件：analysis/底稿参照/底稿_ISS-44_台账服务月数折算偏离多计服务费_公式版.xlsx 与编制脚本 analysis/底稿/编制脚本/build_sample_WP-ISS-44_formula.py，开工先 read 照样式做。`,
+    `2. 一个问题一份 Excel 底稿：${PAPER_DIR}/底稿_<issueId>_<事项简称>.xlsx。用 ${join(TOOLS_DIR, "xlsx_workpaper.py")} 按 spec 生成，spec 顶层加 "structure":"logic"（逻辑链多页结构，2026-11-23 用户裁定）。样式基准：《输出物格式契约》底稿格式标准（docs/输出物格式契约.md）与本项目既有同类底稿，开工先读规格照样式做。`,
     `2.1 工具用法：开工先跑 python ${join(TOOLS_DIR, "xlsx_workpaper.py")} --templates 读工具手册（组件清单/公式占位符/逐页续跑/rowsFile/行高列宽全在里面），照手册写 spec。`,
-    `3. 逻辑链结构（通用原则，按问题类型适配中间页，不套死模板）：固定页＝测试程序（首）／缺陷认定／问题建议／资料清单／提取与复核说明（末）；中间页按问题类型展开——①重算金额类（如台账折算多计服务费、低职高结差额）：来源分表→重新计算→比对→差异汇总→金额明细；②双向比对类（如名册/姓名/主体一致性）：来源件A分表→来源件B分表→比对→差异明细；③覆盖缺件类（如社保/劳动合同/资质缺件）：来源分表→应有清单→覆盖核对→缺件明细；④单源核查类（如落款日期/签章/证书制式/遮挡）：来源分表→逐件核查→异常明细；⑤合理性存疑类（如参保月份一致/结算空白期）：来源分表→现象核对→存疑明细。每页 note=标题＋来源＋期间＋口径，logic=「输入是哪／做什么／输出到哪个问题」逻辑行；测试程序与缺陷认定页 note 以「审计发现：谁＋什么资料＋什么偏差＋多少钱（或什么风险）」一句话领起并置 finding:true（红字）。批准参照件 ISS-44 仅是重算金额类一例，非通用模板；多数问题混合多动作（如名册外人员＝比对＋重算），中间页由核查动作积木（来源分表/重算/比对/覆盖核对/单源核查）按需组合，不强制归入单一类型；页签人话、逻辑链与追溯不缺。审计内部工序（机读登记一致性/提取缺行/资料清单治理）不构成被审计单位问题，归提取与复核说明页，不单独出问题底稿。主体限定照《审计问题通用规则》第 2 条（已注入，全文适用）。`,
+    `3. 逻辑链结构（通用原则，按问题类型适配中间页，不套死模板）：固定页＝测试程序（首）／缺陷认定／问题建议／资料清单／提取与复核说明（末）；中间页按问题类型展开——①重算金额类（如台账折算多计服务费、低职高结差额）：来源分表→重新计算→比对→差异汇总→金额明细；②双向比对类（如名册/姓名/主体一致性）：来源件A分表→来源件B分表→比对→差异明细；③覆盖缺件类（如社保/劳动合同/资质缺件）：来源分表→应有清单→覆盖核对→缺件明细；④单源核查类（如落款日期/签章/证书制式/遮挡）：来源分表→逐件核查→异常明细；⑤合理性存疑类（如参保月份一致/结算空白期）：来源分表→现象核对→存疑明细。每页 note=标题＋来源＋期间＋口径，logic=「输入是哪／做什么／输出到哪个问题」逻辑行；测试程序与缺陷认定页 note 以「审计发现：谁＋什么资料＋什么偏差＋多少钱（或什么风险）」一句话领起并置 finding:true（红字）。重算金额类底稿仅是一例形态，非通用模板；多数问题混合多动作（如名册外人员＝比对＋重算），中间页由核查动作积木（来源分表/重算/比对/覆盖核对/单源核查）按需组合，不强制归入单一类型；页签人话、逻辑链与追溯不缺。审计内部工序（机读登记一致性/提取缺行/资料清单治理）不构成被审计单位问题，归提取与复核说明页，不单独出问题底稿。主体限定照《审计问题通用规则》第 2 条（已注入，全文适用）。`,
     `4. 计算列必须用公式＋跨页引用来源单元格，禁硬编码派生值；formulaColumns 公式列与跨页占位符写法照 2.1 工具手册。全精度口径用全精度源值勿误用已取整列。来源数据按原件原文核对填入。问题明细每行带追溯（源件/工作表!行号/件序段序行序/底稿索引）。测试范围写全量＋样本量N。审计语言禁机器词与档案黑话（偏离行/所载/表载/勾稽/闭合/矩阵/口径A/B/DHxx/记载/照录/在卷/卷内/命中/字段/输入等）→改记录/写明/原文核对/比对/已提供资料中/资料中/查出/栏目/录入；sheet 名纯中文人话（禁「台账栏目照录/约定记载要素基准」式黑话页签）。定性栏「待定性」、损失认定「待人工」。OCR识别/机读登记/独立重算复核等内部工序归「提取与复核说明」页，明写不构成被审计单位问题。`,
     `4.1 交付前必跑复验：python ${join(TOOLS_DIR, "xlsx_workpaper.py")} --validate <底稿.xlsx>（read_only 常量内存口径，逐项核值/类型/公式/结构/列宽/行高/冻结；明细页回到原始 detail.jsonl 逐格核值）。行高也要核：write_only 模式下行高只能在 append 之前设，顺序错就静默丢失，复验拿写入时的声明值逐行对实际 XML。无外部来源可比对的页会如实列在 structuralOnlyPages 里——那不是逐格核过，别当已核。ok:false 一律修到 true 再回复完成。`,
     `5. 不要自建「全量明细—」开头的工作表或「明细索引」——受理时由程序从 detail.jsonl 原样装配。`,
@@ -255,6 +256,7 @@ async function dispatchJob(run, runDir, baseSpec, deps, { snapshot } = {}) {
       const cur = getJob(runDir, target.jobId);
       const actualSnapshot = target.jobId === baseSpec.jobId ? snapshot : snapshot?.replace(/\.json$/, `-${sha(target.jobId).slice(0, 12)}.json`);
       if (cur.status === "done") {
+        recordDispatchTelemetry(runDir, { jobId: target.jobId, attemptId: cur.attemptId ?? null, reused: true }); // cache-hit 计量
         const rc = cur.receipts.findLast((r) => r.gate === "dispatch" && r.status === "done");
         return { ok: true, reused: true, settled: null, text: "", jobId: target.jobId, snapshot: rc?.snapshot ?? actualSnapshot };
       }
@@ -295,10 +297,10 @@ function gateUnique(projectRoot, occurrences) {
 
 /** 主清单定稿 → 渲染人读交付件 deliverables/问题清单.xlsx（2026-11-25 裁定：deliverables 只出 Word/Excel）。
  *  幂等：同 input 重跑覆盖重渲；渲染非零退出或产物缺失/空文件即 GATE 停线（半套不送审）。 */
-async function renderListXlsx(projectRoot, deps, listRel) {
+async function renderListXlsx(projectRoot, deps, listRel, runDir) {
   const py = deps.spawnPy ?? spawnPyCapture;
   const outAbs = join(projectRoot, LIST_XLSX_REL);
-  const r = await py(join(HERE, "render-appendix-xlsx.py"), [join(projectRoot, listRel), outAbs, "问题清单"], { cwd: projectRoot });
+  const r = await py(join(HERE, "render-appendix-xlsx.py"), [join(projectRoot, listRel), outAbs, "问题清单"], { cwd: projectRoot, timeoutMs: 10 * 60 * 1000, telemetry: { runDir, jobId: "flow2-s4:render-list", kind: "office" } }); // A1：渲染期限+计量（挂住不当通过）
   if (r.code !== 0 || !existsSync(outAbs) || statSync(outAbs).size === 0) throw gateError(`问题清单 Excel 出厂失败：渲染未产出 ${LIST_XLSX_REL}（${(r.text ?? "").trim().slice(-200)}）`);
 }
 
@@ -309,7 +311,7 @@ async function mergeRows(run, runDir, projectRoot, entries, deps, snap, tag = "m
   // >MERGE_CHUNK 条按片派发 scribe、每片独立落盘校验，主线程机械拼册后再跑同一套整册闸（口径不缩水）。
   const CHUNK = 25;
   // 整册闸过后才渲染交付件：闸抛错时候选 md 可能是坏稿，不给出厂件。
-  const finish = async (r) => { await renderListXlsx(projectRoot, deps, r.listRel); return r; };
+  const finish = async (r) => { await renderListXlsx(projectRoot, deps, r.listRel, runDir); return r; };
   if (entries.length <= CHUNK) return finish(await mergeRowsOne(run, runDir, projectRoot, entries, deps, snap, tag, LIST_REL, forceNonce));
   const chunks = [];
   for (let i = 0; i < entries.length; i += CHUNK) chunks.push(entries.slice(i, i + CHUNK));
@@ -403,7 +405,49 @@ function orderRows(entries, published, listRel) {
 async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, deps, snap, concurrency = 3, shouldAbort = () => null, hooks = {}) {
   // rowsOrPromise 可为 mergeRows 的 Promise（2026-11-04 归并/编制并行化）：wp 派发只依赖素材包不依赖清单行，
   // 故先派编制，清单行挂接（attachListRow）推迟到编制完成后、复核前——行号绑定是主线程台账动作，不占模型时长。
+  // B-2（2026-12-07）：编制完成即释放编制工位——清单挂接（attachListRow/attachWorkingPaper＝主线程台账动作）
+  // 移到单写者挂接班（attachRunner），不再占编制池槽位等归并（归并慢时编制完成的组不再拿着工位空等）；
+  // 未完成同版挂接不得进入复核——组闸只在挂接班挂接完成后放行（hooks.onGroupCompiled）。
+  // 挂接班=单写者（台账纪律不变）：逐组串行挂接，归并结果只等一次；挂接失败拒该组闸并停新（不发布半套）。
   const rowsPromise = Promise.resolve(rowsOrPromise);
+  const makeChan = () => { // 局部异步通道（与 delivery-closure 就绪通道同构）：挂接班的喂入/终了
+    const q = []; const ws = []; let ended = false;
+    return {
+      push: (v) => { if (ended) return; q.push(v); const w = ws.shift(); if (w) w(); },
+      take: async () => { while (!q.length && !ended) { await new Promise((r) => ws.push(r)); } return q.shift() ?? null; },
+      end: () => { ended = true; while (ws.length) ws.shift()(); },
+    };
+  };
+  const attachChan = makeChan();
+  const groupResults = new Map(); // pid → groupCompiled（挂接后）
+  let attachErr = null;
+  const attachRunner = (async () => {
+    let rows = null;
+    for (;;) {
+      const g = await attachChan.take();
+      if (g == null) return; // 终了哨兵
+      try {
+        if (!rows) rows = await rowsPromise; // 归并只等一次（不占编制工位）
+        const groupRowOf = new Map(rows.map((r) => [r.issueId, r]));
+        const groupCompiled = [];
+        for (const { e, wp } of g.out) {
+          const row = groupRowOf.get(e.issueId);
+          if (!row) throw gateError(`scribe 未给 ${e.issueId} 清单行`);
+          const ar = ip.attachListRow(runDir, e.pkg.packageId, { rowId: row.rowId, fp: sha(row.text).slice(0, 16), issueRevision: e.issue.issueRevision, file: LIST_REL, text: row.text });
+          if (!ar.ok) throw new Error(ar.reason);
+          const aw = ip.attachWorkingPaper(runDir, e.pkg.packageId, { wpId: wp.wpId, file: wp.file, fp: sha(readFileSync(join(projectRoot, wp.file))), issueRevision: e.issue.issueRevision });
+          if (!aw.ok) throw new Error(aw.reason);
+          noteTelemetry({ eventId: `attach:${e.pkg.packageId}:v${e.issue.issueRevision}`, jobId: `flow2-s4:wp:${g.pid}`, kind: "tool", stage: "S4", start: Date.now(), end: Date.now(), note: `清单挂接完成（${e.issueId} 行 ${row.rowId} ↔ 底稿）` }, { runDir }); // 计量里程碑
+          groupCompiled.push({ issueId: e.issueId, packageId: e.pkg.packageId, rowId: row.rowId, wpId: wp.wpId, wpFile: wp.file, issueRevision: e.issue.issueRevision });
+        }
+        groupResults.set(g.pid, groupCompiled);
+        if (hooks.onGroupCompiled) await hooks.onGroupCompiled(g.pid, groupCompiled); // 挂接完成才放行复核（组闸）
+      } catch (e) {
+        attachErr ??= e;
+        hooks.onGroupFailed?.(g.pid, e); // 挂接失败拒该组闸（消费侧落 not_ready，不空等）
+      }
+    }
+  })();
   const byProg = new Map();
   for (const e of entries) {
     const pid = e.issue.fragment?.programId ?? e.issue.programId ?? "_"; // programId 在冻结片段里（issue 记录透传字段以 fragment 为准）
@@ -413,8 +457,10 @@ async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, d
   const jobs = [...byProg.entries()].map(([pid, list]) => ({ id: pid, pid, list }));
   const errById = new Map();
   const pool = await runPool(jobs, {
-    concurrency, perAgentCap: concurrency, workStealing: true,
+    concurrency, perAgentCap: concurrency, workStealing: true, stopOnFault: true, // R5：首败停派未启动组
     worker: async ({ pid, list }) => {
+      if (attachErr) throw attachErr; // R5：清单挂接失败传播停止信号——新组不开编（不能仅记录错误后继续编制）
+      const tCompile0 = Date.now(); // 计量：底稿编完（组级）
       try {
         // D07 只改被点项：同版且已有合格底稿的成员 = carryover（随批保留，不重写、不重派）；
         // 程序批里换版成员不连带重写未改成员——否则人审点一项、整程序白干。
@@ -471,6 +517,7 @@ async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, d
             },
           };
           { const abortErr = shouldAbort(); if (abortErr) throw abortErr; } // 归并已败则不派新批（省 token；fail-closed 口径不变）
+          if (attachErr) throw attachErr; // R5：挂接班已败 → 不派新编制批
           const wpRes = await dispatchJob(run, runDir, wpSpec, deps, { snapshot: snap(`wp-${pid}-${fp}`) });
           const wps = parseJsonTail(wpRes.reused ? readFileSync(wpRes.snapshot, "utf-8") : wpRes.text) ?? {};
           for (const e of redo) {
@@ -478,23 +525,13 @@ async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, d
             out.push({ e, wp: { wpId: `WP-${e.issueId}`, file: await acceptPaper(projectRoot, e.issueId, wp?.file, clueOf(runDir, e.issueId)) } });
           }
         }
-        // C09 流水成套（§13-4）：组完成即做本组清单行+底稿挂接并放行复核，不等其余组；挂接仍是同步台账动作，纪律同批末。
+        // B-2：流水成套——编制完成即推入挂接班并释放编制工位（挂接=单写者后续处理；组闸由挂接班放行）。
         if (hooks.onGroupCompiled) {
-          const groupRows = await rowsPromise;
-          const groupRowOf = new Map(groupRows.map((r) => [r.issueId, r]));
-          const groupCompiled = [];
-          for (const { e, wp } of out) {
-            const row = groupRowOf.get(e.issueId);
-            if (!row) throw gateError(`scribe 未给 ${e.issueId} 清单行`);
-            const ar = ip.attachListRow(runDir, e.pkg.packageId, { rowId: row.rowId, fp: sha(row.text).slice(0, 16), issueRevision: e.issue.issueRevision, file: LIST_REL, text: row.text });
-            if (!ar.ok) throw new Error(ar.reason);
-            const aw = ip.attachWorkingPaper(runDir, e.pkg.packageId, { wpId: wp.wpId, file: wp.file, fp: sha(readFileSync(join(projectRoot, wp.file))), issueRevision: e.issue.issueRevision });
-            if (!aw.ok) throw new Error(aw.reason);
-            groupCompiled.push({ issueId: e.issueId, packageId: e.pkg.packageId, rowId: row.rowId, wpId: wp.wpId, wpFile: wp.file, issueRevision: e.issue.issueRevision });
-          }
-          await hooks.onGroupCompiled(pid, groupCompiled);
-          return { status: "done", pid, out, streamed: true, groupCompiled };
+          noteTelemetry({ eventId: `wp-done:${pid}:${tCompile0}`, jobId: `flow2-s4:wp:${pid}`, kind: "office", stage: "S4", start: tCompile0, end: Date.now(), note: `底稿编完（程序组 ${pid}，${out.length} 套，挂接归单写者挂接班）` }, { runDir }); // 计量里程碑
+          attachChan.push({ pid, out });
+          return { status: "done", pid, out, streamed: true };
         }
+        noteTelemetry({ eventId: `wp-done:${pid}:${tCompile0}`, jobId: `flow2-s4:wp:${pid}`, kind: "office", stage: "S4", start: tCompile0, end: Date.now(), note: `底稿编完（程序组 ${pid}）` }, { runDir }); // 计量里程碑
         return { status: "done", pid, out };
       } catch (err) {
         errById.set(pid, err);
@@ -503,6 +540,10 @@ async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, d
       }
     },
   });
+  // B-2：编制池落定 → 挂接班收尾（挂接完才放行复核）；归并 await 在挂接班内已做。
+  attachChan.end();
+  await attachRunner;
+  if (attachErr) throw attachErr; // 挂接失败不发布半套（fail-closed，消费侧已被拒闸）
   // 归并在编制期间并行跑；此处 await 必然近完成。行挂接在编制后、复核前（台账纪律不变）。
   const rows = await rowsPromise;
   const rowOf = new Map(rows.map((r) => [r.issueId, r]));
@@ -519,8 +560,12 @@ async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, d
   const compiled = [];
   for (let i = 0; i < pool.results.length; i++) {
     const res = pool.results[i];
-    if (res.status !== "done") { fault ??= jobs[i].pid; continue; }
-    if (res.streamed) { compiled.push(...res.groupCompiled); continue; }
+    if (res.status !== "done") {
+      fault ??= jobs[i].pid;
+      if (res.status === "not-run") hooks.onGroupFailed?.(jobs[i].pid, attachErr ?? errById.get(fault) ?? new Error("首败停派：本组未启动")); // R5：未启动组也拒闸（消费侧不空等）
+      continue;
+    }
+    if (res.streamed) { compiled.push(...(groupResults.get(res.pid) ?? [])); continue; } // B-2：挂接结果由挂接班产出
     for (const { e, wp } of res.out) {
       const aw = ip.attachWorkingPaper(runDir, e.pkg.packageId, { wpId: wp.wpId, file: wp.file, fp: sha(readFileSync(join(projectRoot, wp.file))), issueRevision: e.issue.issueRevision });
       if (!aw.ok) throw new Error(aw.reason);
@@ -541,7 +586,7 @@ async function compilePapers(run, runDir, projectRoot, entries, rowsOrPromise, d
  * 闸不减：结构机闸（覆盖分区/金额同源只列一次）＋形态闸＋溯源闸＋hrc 出厂探针；任一不过 GATE 停线。
  * 人介入在出完审计发现＋问题底稿之后（G4：定性/定级/损失认定归人）。
  */
-async function compileFindings(run, runDir, projectRoot, entries, compiled, deps, snap) {
+export async function compileFindings(run, runDir, projectRoot, entries, compiled, deps, snap) { // export 供 B-3 反例直测（行为不变）
   const revTag = entries.map((e) => `${e.issueId}v${e.issue.issueRevision}`).join("+");
   const fp = sha(`findings|${revTag}`).slice(0, 12);
   const spec = { jobId: `flow2-s4:findings:${fp}`, agent: "project-scribe", action: null, input: buildFindingsMergePrompt(entries), timeoutMs: 10_800_000 };
@@ -552,8 +597,15 @@ async function compileFindings(run, runDir, projectRoot, entries, compiled, deps
   mkdirSync(join(projectRoot, "analysis"), { recursive: true });
   // 结构件在 FD 底稿全部受理后落盘（逐发现带字节指纹 fp）：交付侧据此核 FD 底稿字节，换版即旧批准失效。
   // 问题底稿按管理方面组派发（同程序成套纪律：一组一会话，作者对本组证据是熟的）；组间串行，台账写无竞态。
+  // B-3（2026-12-07）：FD 按管理方面组有界并行（先 2 路；真实容量允许再议 3 路——不放大总资源边界）：
+  // 各组独占文件（FD 号=文件名=结构登记，互不相写）；结构件 FINDINGS_STRUCTURE_REL 仍池后单写（最终单写）。
+  // 任一组故障：在飞组收妥后抛（不发布半套）；结果按组序还原（串并行语义一致）。
   const papers = [];
-  for (const [gi, group] of structure.groups.entries()) {
+  const fdJobs = structure.groups.entries().map(([gi, group]) => ({ id: `g${gi}`, gi, group })).toArray?.() ?? [...structure.groups.entries()].map(([gi, group]) => ({ id: `g${gi}`, gi, group }));
+  const fdPool = await runPool(fdJobs, {
+    concurrency: 2, perAgentCap: 2, workStealing: true, stopOnFault: true, // R5：首败停派未启动组，只收口在飞
+    worker: async ({ gi, group }) => {
+    const groupPapers = [];
     const gfp = sha(`fdwp|${fp}|g${gi}|${group.findings.map((f) => `${f.fdId}:${f.sourceIssues.join(",")}`).join("+")}`).slice(0, 12);
     const groupEntries = entries.filter((e) => group.findings.some((f) => f.sourceIssues.includes(e.issueId)));
     const wpSpec = {
@@ -584,9 +636,15 @@ async function compileFindings(run, runDir, projectRoot, entries, compiled, deps
         if (hits.length) throw gateError(`${f.fdId} 问题底稿出厂探针命中：${hits.map((h) => `${h.checkId}：${h.text}`).join("；").slice(0, 400)}`);
       }
       f.fp = sha(readFileSync(join(projectRoot, rel))); // 结构登记 FD 底稿字节指纹（交付侧 loadInputs 对碰）
-      papers.push({ fdId: f.fdId, file: rel, sourceIssues: f.sourceIssues, aspect: group.aspect });
+      groupPapers.push({ fdId: f.fdId, file: rel, sourceIssues: f.sourceIssues, aspect: group.aspect });
     }
-  }
+    return { status: "done", gi, groupPapers };
+    },
+  });
+  // R5：首败优先报因（faulted），未启动组（not-run）不掩盖真实故障；不发布半套
+  const bad = fdPool.results.find((r) => r?.status === "faulted") ?? fdPool.results.find((r) => r?.status !== "done");
+  if (bad) throw gateError(`FD 问题底稿编制失败（组 ${bad.gi ?? "?"}）：${bad.reason ?? "未知"}——首败停派未启动组，不发布半套`);
+  for (const r of fdPool.results) papers.push(...r.groupPapers); // 组序还原（串并行结果语义一致）
   mkdirSync(join(projectRoot, "analysis"), { recursive: true });
   writeFileSync(join(projectRoot, FINDINGS_STRUCTURE_REL), JSON.stringify(structure, null, 2), "utf-8");
   return { structure, papers, structureRel: FINDINGS_STRUCTURE_REL };
@@ -740,6 +798,8 @@ async function verifyBatch(run, runDir, projectRoot, compiled, deps, snap, { rou
   const admission = dr.admitReviewAttempt(runDir, { packageIds: compiled.map((c) => c.packageId), attemptId: vJobId,
     data: { vInput, qInput, bindings, coverage, round } });
   if (!admission.ok) throw gateError(admission.reason);
+  const tClaim = Date.now(); // 计量：复核领取时刻（准入落账即领取）
+  noteTelemetry({ eventId: `review-claim:${admission.attempt.attemptId}`, jobId: vJobId, kind: "wait", stage: "S4", start: tClaim, end: tClaim, note: "复核领取（verifier+qa 准入）" }, { runDir });
   const invalid = (kind, reason, jobId, targets = compiled, checkId = `INVALID-${kind}`) => targets.map((c) => {
     const it = { checkId, level: "P1", text: reason, issueId: c.issueId };
     dr.registerFromReceipt(runDir, it, { objectId: `pkg:${c.packageId}`, objectVersion: bindings.find((b) => b.packageId === c.packageId).objectVersion, source: `${kind}:s4`, stage: "S4", owner: "working-paper-writer", attemptId: jobId });
@@ -864,6 +924,7 @@ async function verifyBatch(run, runDir, projectRoot, compiled, deps, snap, { rou
   if (!green) for (const c of compiled) {
     if (!passed.includes(c.packageId) && dr.reviewBudget(runDir, c.packageId, c.issueRevision).used >= 3) dr.markReviewExhausted(runDir, c.packageId);
   }
+  noteTelemetry({ eventId: `review-span:${admission.attempt.attemptId}`, jobId: vJobId, kind: "wait", stage: "S4", start: tClaim, end: Date.now(), note: "复核结束（领取→落定全程）" }, { runDir }); // 计量里程碑
   dr.settleReviewAttempt(runDir, admission.attempt.attemptId, "reviewed", { passed, stateFp: reviewStateFp(runDir, projectRoot, compiled) });
   writeLimitationsList(projectRoot, runDir); // 审计限制清单（提取层缺陷）每轮复核后刷新，幂等
   return { green, results, vFails, qFails, crossJobs, adjudicationRequired, attemptId: admission.attempt.attemptId };
@@ -890,6 +951,7 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
   const projectRoot = resolve(need(argv, "project-root")); // B6 路径守卫：入口一律绝对化，相对根双拼误报根治（问题清单第 22 条）
   const runDir = resolve(need(argv, "run-dir")); // B6 补全：runDir 同绝对化（service 入口）
   assertHeldProjectLock(projectRoot, lockContext);
+  assertStageDeps("S4", deps); // A1：入口核验必需能力（spawnPy/paperProbes 缺了＝渲染与出厂探针静默跳过）
   const caller = arg(argv, "caller") ?? "pi-main";
 
   const lease = readLease(runDir);
@@ -955,10 +1017,30 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
 
     // ── 零问题分支（J14）：真实覆盖/证否/待核说明，显形未决事项 ──
     if (!fragments.length) {
+      // R2：账实对账——有效核查账含 confirmed/finding 但无片段＝阻断（直连 CLI 入口同样 fail-closed，不只靠整案装配）
+      const effChecks = [...readChecks(runDir).values()];
+      const confirmedNoFrag = effChecks.filter((c) => ["confirmed", "finding"].includes(c.conclusion));
+      if (confirmedNoFrag.length)
+        throw gateError(`账实不符：有效核查账含 ${confirmedNoFrag.length} 项 confirmed/finding（${confirmedNoFrag.map((c) => c.checkId).join("、")}）但无问题片段——不转零问题；回 S3 补片段或人工核对后再推进`);
+      // R2：suspect 疑点与未执行事项显形为待核（零问题≠全覆盖无异常）
+      const argvPending = argsAll(argv, "pending");
+      const extraPending = effChecks.filter((c) => c.conclusion === "suspect").map((c) => `${c.checkId}：疑点待核（${c.note ?? "见疑点清单"}）`);
+      const zeroProgramsPath = join(projectRoot, "deliverables", "programs.json");
+      if (existsSync(zeroProgramsPath)) {
+        let plan = null;
+        try { plan = JSON.parse(readFileSync(zeroProgramsPath, "utf-8")); } catch { plan = null; }
+        if (plan == null) extraPending.push("programs.json 不可解析：未执行覆盖无法对账（人工核对程序清单）");
+        else {
+          const executed = new Set(effChecks.map((c) => c.programId));
+          for (const p of (Array.isArray(plan) ? plan : (plan.programs ?? [])).filter((p) => p?.id && !executed.has(p.id)))
+            extraPending.push(`${p.id}：未执行（有效核查账无该程序记录——显形待办，不冒充完成）`);
+        }
+      }
+      const pendingAll = [...argvPending, ...extraPending.filter((x) => !argvPending.includes(x))];
       const z = ip.closeWithZeroIssues(runDir, {
         coverage: zeroCoverage,
         exclusions: argsAll(argv, "exclusion"),
-        pending: argsAll(argv, "pending"),
+        pending: pendingAll,
       });
       if (!z.ok) throw new Error(z.reason);
       // 零问题说明是人读沟通件：md 落 analysis/，不进交付目录（2026-11-25 裁定）
@@ -971,9 +1053,12 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
         ``, `## 待核记录`, ...(z.pkg.coverage.pending.length ? z.pkg.coverage.pending.map((x) => `- ${x}`) : [`- （无）`]),
         ``,
       ].join("\n"), "utf-8");
+      const zeroInputs = () => ({ coverage: zeroCoverage, exclusions: argsAll(argv, "exclusion"), pending: pendingAll }); // A2/R2：零问题说明绑定覆盖/证否/待核输入（含显形的疑点与未执行事项）
+      const zeroSnap = await captureArtifactSnapshot({ projectRoot, files: [zeroRel], sourceRevision: batchTag(runDir, [z.pkg.packageId]), inputBindings: zeroInputs() });
       const review = await deps.reviewDeliverable(run, {
         stage: "S4", g: "G4", label: "零问题说明（G4 联合停点）",
         deliverables: [zeroRel], maxRounds: 3, matterTag: batchTag(runDir, [z.pkg.packageId]),
+        artifactSnapshot: () => zeroSnap, currentInputBindings: zeroInputs,
         revise: async () => { throw new Error("零问题说明返工：更新覆盖/证否/待核说明后以新 --zero-coverage 重跑"); },
       });
       if (review.approved) ip.recordHumanApproval(runDir, z.pkg.packageId, { d: review.decision ?? "?", approver: review.clearedBy ?? "human" });
@@ -1031,6 +1116,7 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
       packages: groupIds.map((g) => ({ packageId: `prog:${g}`, whenReady: gates.get(g).promise })),
       verify: (_run, _p, groupCompiled) => verifyAndReworkLoop(run, runDir, projectRoot, groupCompiled, deps, snap).then((res) => ({ ok: res.green, results: res.results })),
     });
+    stream.catch(() => {}); // R4 防崩（复核阻断项修）：故障通道在飞组收口期间提前报错时无人 await，标记 handled 防 unhandled rejection 崩进程（真 await 处 streamRes 仍按原样抛，收尾留痕不漏）
     let compiled;
     try {
       compiled = await compilePapers(run, runDir, projectRoot, businessEntries, rowsP, deps, snap, 3, () => mergeError, {
@@ -1079,6 +1165,50 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
     // ── 交付 redesign 并归段（2026-12-03 用户审准）：AI 按管理方面并归（无需人裁）→ FD 问题底稿；
     // 人介入在出完审计发现＋问题底稿之后（G4：定性/缺陷级别/损失认定归人）。核查底稿＝上列逐 ISS 底稿。──
     let findings = await compileFindings(run, runDir, projectRoot, businessEntries, compiled, deps, snap);
+    // ── A3：并归段独立复核＋QA（FD 新增内容复核——ISS 旧复核不替代它；ISS 原有双复核保留在上方）──
+    // R7：FD 独立复核＋QA 统一验收函数——首次成稿与 G4 审改返工后都调用（同一完整验收链，不两套口径）。
+    const reviewFindingsBatch = async () => {
+      if (!businessEntries.length) return;
+      const fdCoverage = [{
+        object: "审计发现结构+FD问题底稿",
+        structureFp: sha(readFileSync(join(projectRoot, FINDINGS_STRUCTURE_REL))),
+        papers: findings.papers.map((p) => ({ fdId: p.fdId, file: p.file, fp: sha(readFileSync(join(projectRoot, p.file))) })),
+        issues: businessEntries.map((e) => `${e.issueId}v${e.issue.issueRevision}`).sort(),
+      }];
+      const fdReview = await stageReview({
+        run, runDir, deps, dispatchJob, stage: "S4", objectId: "s4:findings:batch", owner: "working-paper-writer", // R7：逻辑对象稳定号——历史版本缺陷经现行版本复验闭合
+        verifyPrompt: [
+          `你是 verifier。当前为 flow-v2 S4 并归段：审计发现结构+FD 问题底稿独立复核（ISS 级旧复核不替代本步——本步只验并归新增内容）。`,
+          `复核对象：analysis/审计发现结构.json（并归结构）＋analysis/问题底稿/ 下逐 FD 底稿（当前保存件）。`,
+          `检查范围：`,
+          `1. 来源映射——每个 FD 的 sourceIssues 真实存在于在册问题集，结构覆盖本批获准问题集（不缺不多）；`,
+          `2. FD 公式与引用——FD 底稿计算列公式可复核、引用单元格真实存在，金额与获准问题包同版一致（记录额，禁止跨发现相加）；`,
+          `3. 叙述——并归叙述与冻结片段事实一致，不新增未经证实的事实。`,
+          `验收对象版本：${JSON.stringify(fdCoverage)}`,
+          `逐项核对并原样回显 coverage；缺对象/版本失配不能通过。回复最后一行 JSON：`,
+          `{"checks":[{"checkId":"V-01","level":"P0","text":"…"}],"coverage":${JSON.stringify(fdCoverage)},"done":true}（无 fail 给 checks 空数组，仍须完整 coverage 和 done）`,
+        ].join("\n"),
+        qaPrompt: [
+          `你是 qa-gatekeeper。当前为 flow-v2 S4 并归段：FD 问题底稿完整性机器检查。`,
+          `检查：结构件在盘且逐 FD 底稿在盘非空、编号三处一致（FD 号=文件名=结构登记）、每 FD 溯源行「本发现由核查底稿 ISS-x…并归而来」在件、FD 号集合与结构一致（不重不缺）。`,
+          `验收对象版本：${JSON.stringify(fdCoverage)}`,
+          `须原样回显 coverage；不引用作者自检或 verifier 结论代验。`,
+          `回复最后一行 JSON：{"fail_items":[{"id":1,"level":"P1","text":"…"}],"coverage":${JSON.stringify(fdCoverage)},"done":true}（无 fail 给 fail_items 空数组，仍须完整 coverage 和 done）`,
+        ].join("\n"),
+        coverage: fdCoverage,
+      });
+      if (!fdReview.green) {
+        throw gateError(`并归段独立复核/QA 未通过（缺回执或阻断缺陷未决，不放行进 G4）：verifier=${fdReview.vValid.ok ? "有效" : fdReview.vValid.reason}｜qa=${fdReview.qValid.ok ? "有效" : fdReview.qValid.reason}｜阻断 ${fdReview.blocking.join("、") || "无"}——缺陷已登记 defect-registry（stage S4），修复后重跑同命令`);
+      }
+      // R7：复核通过后重核文件字节——G4 只用已复核版本；复核后字节有变即停线重验，不重捕新字节就视为已验。
+      if (sha(readFileSync(join(projectRoot, FINDINGS_STRUCTURE_REL))) !== fdCoverage[0].structureFp)
+        throw gateError("并归结构件复核后字节有变——现行版本未经复核，重跑同命令重验（不发布未验字节）");
+      for (const p of fdCoverage[0].papers) {
+        if (sha(readFileSync(join(projectRoot, p.file))) !== p.fp)
+          throw gateError(`FD 问题底稿 ${p.fdId} 复核后字节有变——现行版本未经复核，重跑同命令重验（不发布未验字节）`);
+      }
+    };
+    await reviewFindingsBatch();
     const batchPackages = compiled.map((c) => c.packageId);
     const g4Deliverables = [LIST_XLSX_REL, ...(heldForG4(runDir, capped, batchIds) ? [CHECKLIST_REL] : []), ...(existsSync(join(projectRoot, LIMITATIONS_REL)) ? [LIMITATIONS_REL] : []), ...compiled.map((c) => c.wpFile), ...findings.papers.map((p) => p.file)];
     // 问题清单台账 xlsx（analysis/问题清单.xlsx，mintId 流水与机读锚点，2026-11-03 裁定）：读已入册问题包的事实段，
@@ -1119,9 +1249,17 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
       const syncR = await deps.syncToConsole(projectRoot, { what: "S4 成套（问题清单+底稿）" });
       if (!syncR.ok) console.warn(`[flow2-s4] 控制台同步未成功（不停线）：${syncR.reason}`);
     }
+    // A2：G4 批准对象＝ISS 版本（batchTag 既有）＋发现结构指纹＋出厂件实际字节（清单 xlsx/核查底稿/FD 问题底稿）；
+    // 审改再生后重捕——旧批准不命中新字节（E05/J11 同口径；C01 快照机制复用，不另造审批系统）。
+    const g4InputsNow = () => ({
+      packages: Object.fromEntries(batchPackages.map((pid) => { const p = ip.getPackage(runDir, pid); return [pid, p ? `v${p.issueRevision}/p${p.packageRevision}` : "?"]; })),
+      findingsFp: existsSync(join(projectRoot, FINDINGS_STRUCTURE_REL)) ? sha(readFileSync(join(projectRoot, FINDINGS_STRUCTURE_REL))) : null,
+    });
+    let g4Snap = await captureArtifactSnapshot({ projectRoot, files: g4Deliverables, sourceRevision: batchTag(runDir, batchPackages), inputBindings: g4InputsNow() });
     const review = await deps.reviewDeliverable(run, {
       stage: "S4", g: "G4", label: "问题清单+核查底稿+问题底稿（G4 联合停点）",
       deliverables: g4Deliverables, maxRounds: 3,
+      artifactSnapshot: () => g4Snap, currentInputBindings: g4InputsNow,
       matterTag: () => batchTag(runDir, batchPackages), // 函数现取：审改换批后旧确认即刻不命中（J11/E05）
       revise: async (feedback, n) => {
         // 人审改动 → 受控主记录换版（J11）：清单与底稿成套再生、重验，旧批准失效；只改被点项（D07）
@@ -1182,8 +1320,10 @@ export async function runFlow2S4Service(argv, deps = defaultDeps(), lockContext)
         if (!pr.ok) throw Object.assign(new Error(`G4 审改 r${n} 后再送审被拦：${pr.reason ?? pr.results.map((r) => r.reason).filter(Boolean).join("；")}（联合停点不解锁）`), { code: "REWORK" });
         // 并归段随批再生：事实换版 → 结构重并归、FD 问题底稿重编（FD 号由程序重派），送审清单同步换件。
         findings = await compileFindings(run, runDir, projectRoot, businessEntries, compiled, deps, snap);
+        await reviewFindingsBatch(); // R7：G4 返工重编 FD 后重新执行双复核＋字节重核（首次/返工同一验收链）
         for (let i = g4Deliverables.length - 1; i >= 0; i--) if (String(g4Deliverables[i]).startsWith(FD_PAPER_DIR)) g4Deliverables.splice(i, 1);
         g4Deliverables.push(...findings.papers.map((p) => p.file));
+        g4Snap = await captureArtifactSnapshot({ projectRoot, files: g4Deliverables, sourceRevision: batchTag(runDir, batchPackages), inputBindings: g4InputsNow() }); // A2：审改再生后重捕快照
       },
     });
     const approvalHeld = !!review.approved && batchBlockers(runDir).length > 0;

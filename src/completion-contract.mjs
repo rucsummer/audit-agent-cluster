@@ -19,6 +19,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readLease } from "./control.mjs";
 import { readJobs, transitionJob, getJob, appendJobReceipt } from "./job-ledger.mjs";
+import { recordDispatchTelemetry, noteTelemetry } from "./flow2-telemetry.mjs"; // 第 0 步计量：派发/重试事件单点（best-effort 观察面，不挡业务）
 import { parseJsonTail } from "./trailing-json.mjs";
 
 export const CONTRACT_VERSION = "completion-contract/v2"; // v2：同批多声明（outputClaims）＋通配产物修改时间判定
@@ -127,6 +128,14 @@ const iso = (t) => (t ? new Date(t).toISOString() : undefined);
  *  receipt：调用方的附加回执字段（retries/executor/resultHash/snapshot 等），原样并入。 */
 export function settleDispatch(runDir, spec, { sessionOk, text = "", settled = {}, runDir: rd, projectRoot, receipt = {}, startedAt, reason, now = Date.now() } = {}) {
   const jobId = spec.jobId;
+  // 第 0 步计量：排队（受理→开跑）＋模型（开跑→落定）两事件；失败原因/违约分类进 note，恢复开销不剔除。
+  const _job = getJob(runDir, jobId);
+  recordDispatchTelemetry(runDir, {
+    jobId, attemptId: _job?.attemptId ?? null, createdAt: _job?.createdAt ?? null,
+    startedAt: Number.isFinite(startedAt) ? startedAt : null, end: now,
+    ok: sessionOk, status: settled.status ?? (sessionOk ? "done" : "error"),
+    note: sessionOk ? "" : `未落定：${reason ?? settled.reason ?? ""}`,
+  });
   const base = { gate: "dispatch", conversationId: settled.conversationId, ...receipt, startedAt: iso(startedAt) };
   const fail = (to, opts) => transitionJob(runDir, jobId, to, { expectedStatus: "running", now, ...opts });
   const conflict = (t) => ({ ok: false, kind: "ledger-conflict", jobId, reason: t.reason });
@@ -229,6 +238,7 @@ export async function withContractRetry({ runDir, baseSpec, accept, exec, policy
     const elapsedMs = priorMs + Math.max(0, now() - startedAt);
     const d = retryDecision({ violation: r.violation, attempt: kinds.length, kinds, policy, elapsedMs });
     if (!d.retry) return { ...r, spec, retry: d };
+    noteTelemetry({ eventId: `retry:${baseSpec.jobId}:${kinds.length}`, jobId: baseSpec.jobId, kind: "retry", start: startedAt, end: now(), note: `重派原因：${d.why}` }, { runDir }); // 计量：重试成本与原因入账
     spec = accept(baseSpec);
   }
 }

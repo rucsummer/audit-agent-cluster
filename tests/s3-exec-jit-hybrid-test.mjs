@@ -135,6 +135,7 @@ test("runFlow2S3：analyzed 附指针进派发词（真实路径＋hash），启
         root: { id: "fake-root", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } },
         close: async () => {},
       }),
+      abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
       answerText: async (r, s) => s.answer ?? "",
       execProgram: async (run, spec) => {
         calls.push(spec);

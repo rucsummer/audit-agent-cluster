@@ -445,7 +445,7 @@ LOGIC_FIELD_RE = re.compile(r"\{([^{}]+)\}")
 SHEET_REF_RE = re.compile(r"(?:'((?:[^']|'')*)'|([\w\u4e00-\u9fff][\w\u4e00-\u9fff.]*))!(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)")
 CELL_REF_RE = re.compile(r"\$?([A-Za-z]{1,3})\$?(\d+)")
 
-# ---- 固定页模板：键序与固定表述照批准参照件（analysis/底稿参照/底稿_ISS-44_…_公式版.xlsx）----
+# ---- 固定页模板：键序与固定表述照《输出物格式契约》底稿格式标准（docs/输出物格式契约.md）----
 # shape=kv：AI 只给 items（键→内容），键序、表头与「待定性/待人工」等固定表述由模板提供。
 # shape=rows：AI 给 rows 或 columns；fillColumns 只填空列（AI 显式给值则以 AI 为准）。
 PAGE_TEMPLATES = {

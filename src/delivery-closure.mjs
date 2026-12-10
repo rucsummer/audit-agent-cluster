@@ -201,17 +201,18 @@ export function validateDeliveryClosure({ issues, packages, suspicionRows, check
 export async function reviewReadyPackages({ run, packages = [], verify, qa, limit = 2, fault = "abort" } = {}) {
   const results = new Map();
   const order = [];
-  let idx = 0;
   let firstFault = null;
-  const worker = async () => {
-    while (idx < packages.length && !firstFault) {
-      const p = packages[idx++];
+  // 既有明确保序的单路消费语义不变：limit=1 严格按包序串行（后组再早就绪也不超前消费）；
+  // 就绪通道只在多槽（limit≥2）生效——多槽下旧语义本就是"各 worker 各占一槽等就绪、完成序=就绪序"，
+  // 新实现只是不再占着槽空等（领取即就绪），完成序/覆盖/编号关系不变。
+  if (limit <= 1) {
+    for (const p of packages) {
+      if (firstFault && fault === "abort") break;
       let payload;
-      try {
-        payload = await p.whenReady;
-      } catch (e) {
+      try { payload = await p.whenReady; }
+      catch (e) {
         results.set(p.packageId, { packageId: p.packageId, state: "not_ready", reason: e?.message ?? String(e) });
-        if (fault === "abort") { firstFault ??= e; break; } // 上游编制已败：不再领新，故障上浮
+        if (fault === "abort") { firstFault ??= e; break; }
         continue;
       }
       try {
@@ -223,6 +224,54 @@ export async function reviewReadyPackages({ run, packages = [], verify, qa, limi
       } catch (e) {
         results.set(p.packageId, { packageId: p.packageId, state: "failed", reason: e?.message ?? String(e) });
         if (fault === "abort") { firstFault ??= e; break; }
+      }
+    }
+    if (firstFault) throw firstFault;
+    return { results, order, ok: packages.length > 0 && [...results.values()].every((r) => r.state === "reviewed") };
+  }
+  // B-1（2026-12-07）：无依赖组就绪后再领取复核槽——领取与就绪经同一异步通道，worker 只在有就绪组时领取，
+  // 不做"先领槽再等就绪"的空等占槽（前两组慢、第三组先好时，第三组不再被占着槽的空等挡住）。
+  // 保序口径不变：消费序＝各组就绪先后（完成序）；终止靠全量落定后的哨兵，不漏不重复消费。
+  // 就绪队列由 whenReady（任务账驱动的组闸）派生，崩溃/恢复后可从既有账重建——不建立第二套持久调度权威。
+  const chan = (() => {
+    const q = [];
+    const ws = [];
+    let ended = false;
+    return {
+      push: (v) => { if (ended) return; q.push(v); const w = ws.shift(); if (w) w(); },
+      take: async () => { while (!q.length && !ended) { await new Promise((r) => ws.push(r)); } return q.shift() ?? null; },
+      end: () => { ended = true; while (ws.length) ws.shift()(); },
+    };
+  })();
+  let settled = 0;
+  const finishOne = () => { settled++; if (settled === packages.length) chan.end(); }; // 全部组闸落定 → 终了哨兵
+  for (const p of packages) {
+    Promise.resolve(p.whenReady).then(
+      (payload) => { if (!firstFault) chan.push({ p, payload }); finishOne(); },
+      (e) => {
+        results.set(p.packageId, { packageId: p.packageId, state: "not_ready", reason: e?.message ?? String(e) });
+        if (fault === "abort") { firstFault ??= e; chan.end(); } // R4：首败即关通道唤醒全部空闲消费者——不等永远不会就绪的组
+        finishOne();
+      },
+    );
+  }
+  const worker = async () => {
+    for (;;) {
+      if (firstFault && fault === "abort") return;
+      if (results.size >= packages.length) return;
+      const item = await chan.take(); // 只在有就绪组时返回（领取即就绪，不空等占槽）
+      if (item == null) return; // 终了哨兵
+      if (firstFault && fault === "abort") return;
+      const { p, payload } = item;
+      try {
+        const v = await verify(run, p, payload);
+        const q = qa ? await qa(run, p, v) : { ok: true };
+        const state = v?.ok !== false && q?.ok !== false ? "reviewed" : "failed";
+        if (state === "reviewed") order.push(p.packageId);
+        results.set(p.packageId, { packageId: p.packageId, state, verify: v, qa: q });
+      } catch (e) {
+        results.set(p.packageId, { packageId: p.packageId, state: "failed", reason: e?.message ?? String(e) });
+        if (fault === "abort") { firstFault ??= e; chan.end(); } // R4：复核执行故障首败即停领新＋关通道唤醒空闲 worker，只收口在飞复核
       }
     }
   };

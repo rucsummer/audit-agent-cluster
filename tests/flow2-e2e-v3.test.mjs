@@ -5,6 +5,7 @@
 //   Case B（物业计量/期间核对，段 service 直驱）：①全案正常无问题（零 confirmed + 执行轨迹 + --zero-coverage 零问题分支）
 //   Case C（采购缺件）：②部分资料缺失（缺口如实披露，不编造缺失资料内容）
 // 输出落 tests/_artifacts/synthetic/e2e/（不清理，供 verify-synthetic 复验）。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { createControlContext } from "../src/control-context.mjs";
 import { acquireProjectRunLock } from "../src/run-lock.mjs";
 import { listJobs, getJob } from "../src/job-ledger.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
-import { humanConfirm } from "../src/gates.mjs";
+import { humanConfirm, listDecisions } from "../src/gates.mjs";
 import { paperText } from "./xlsx-paper-fixture.mjs";
 import * as ip from "../src/issue-package.mjs";
 import * as dr from "../src/defect-registry.mjs";
@@ -89,7 +90,7 @@ test("Case A 采购对账整案：成套→人审更正→跨段重核→报告�
   assert.equal(`${r.stage}/${r.state}`, "S1/waiting_human");
   assert.ok(existsSync(join(projectRoot, "deliverables", "审计通知书.docx")), "通知书 docx 实际生成");
   assert.ok(existsSync(join(projectRoot, "deliverables", "资料清单.xlsx")), "资料清单 xlsx 真实渲染产出");
-  confirmGate(runDir, "G2", "通知书与资料清单确认");
+  confirmGate(runDir, "G2", `通知书与资料清单确认｜批次 ${latestResult(runDir, "S1").result.review.matterTag}`); // A2：S1 批准绑出厂件快照，确认携带现行批次标签
 
   // S2 → G1
   r = await drive("resume");
@@ -156,7 +157,7 @@ test("Case A 采购对账整案：成套→人审更正→跨段重核→报告�
   }
 
   // G4 批准（新批次标签）
-  confirmGate(runDir, "G4", `问题清单与底稿联合确认｜批次 ${batchTag(runDir, pks)}`);
+  confirmGate(runDir, "G4", `问题清单与底稿联合确认｜批次 ${latestResult(runDir, "S4").result.review.matterTag}`); // A2
   r = await drive("resume");
   assert.equal(`${r.stage}/${r.state}`, "S5/waiting_human");
   assert.equal(r.pending[0].kind, "report-order", "G4 后停等明确报告指令（不自动起草）");
@@ -185,10 +186,10 @@ test("Case A 采购对账整案：成套→人审更正→跨段重核→报告�
   assert.ok(ip.currentApproval(runDir, "PKG-ISS-2"), "新版本重新人工批准绑定当前 packageRevision");
 
   // 缺陷人工销项（修复≠销项：销项要人工决定；sweepClosures 口径：gate==null、stage=缺陷 stage、matter=defectId）
-  humanConfirm(runDir, {
+  syntheticConfirm(runDir, {
     stage: "S5", g: null, matter: crossDefect.defectId, materialVersion: crossDefect.objectVersion,
     text: `关闭缺陷 ${crossDefect.defectId}：跨段修正经新版复验通过`, approver: "c11-op",
-  });
+  }); // R1：合成可信通道
   // ── 场景⑤：报告返工——G5 反馈 → revise → contentRev 翻版 → 重渲染重验 ──
   mkdirSync(join(projectRoot, "反馈"), { recursive: true });
   writeFileSync(join(projectRoot, "反馈", "S5.md"), "# G5 预审意见\n\n请在审计发现一节补充差额 20.00 的期间口径说明。\n", "utf-8");
@@ -207,7 +208,7 @@ test("Case A 采购对账整案：成套→人审更正→跨段重核→报告�
   assert.equal(r.state, "waiting_human");
   assert.ok(r.pending.some((p) => p.kind === "gate" && p.gate === "G6"), "G5 批准后等 G6（批准≠沟通）");
   await sleep(3);
-  confirmGate(runDir, "G6", `报告沟通完成确认｜批次 ${tag}`);
+  confirmGate(runDir, "G6", `报告沟通完成确认｜报告版本 ${st5b.reportRevision}｜基于 G5 决定 ${listDecisions(runDir).filter((d) => d.gate === "G5" && d.channel === "human").at(-1)?.d}`); // A2
   r = await drive("resume");
   assert.equal(r.state, "completed", `全案完成（实际 ${JSON.stringify(r.pending)}）`);
   assert.equal(r.stage, "archive");
@@ -237,11 +238,11 @@ test("Case A 原生 S1至S5 输出直接进入人读交付，不手工补账或�
   const stageDeps = baseDeps(projectRoot, script.dispatch, { reviewDeliverable: (run, o) => realReview(run, o) });
   const drive = (action, extra = {}) => runFlow2Case({ projectRoot, runDir, action, controlContext: context, deps: stageDeps, budget: BUDGET, ...extra });
   let state = await drive("start");
-  assert.equal(state.stage, "S1"); confirmGate(runDir, "G2", "通知书与资料清单确认");
+  assert.equal(state.stage, "S1"); confirmGate(runDir, "G2", `通知书与资料清单确认｜批次 ${latestResult(runDir, "S1").result.review.matterTag}`); // A2：S1 批准绑出厂件快照，确认携带现行批次标签
   state = await drive("resume");
   assert.equal(state.stage, "S2"); confirmGate(runDir, "G1", `方案程序确认｜批次 ${latestResult(runDir, "S2").result.review.matterTag}`);
   state = await drive("resume");
-  assert.equal(state.stage, "S4"); confirmGate(runDir, "G4", `问题底稿联合确认｜批次 ${batchTag(runDir, pkgIds(runDir))}`);
+  assert.equal(state.stage, "S4"); confirmGate(runDir, "G4", `问题底稿联合确认｜批次 ${latestResult(runDir, "S4").result.review.matterTag}`); // A2
   state = await drive("resume"); assert.equal(state.stage, "S5");
   assert.ok(state.pending.some((p) => p.kind === "report-order"));
   state = await drive("resume", { reportOrder: "按当前获准两问题出报告（TEST_ONLY 原生接口探针）" });
@@ -250,7 +251,7 @@ test("Case A 原生 S1至S5 输出直接进入人读交付，不手工补账或�
   const reportTag = `${report.reportRevision}｜snap:${report.snapshotHash}`;
   confirmGate(runDir, "G5", `报告批准｜批次 ${reportTag}`);
   state = await drive("resume"); assert.ok(state.pending.some((p) => p.gate === "G6"));
-  await sleep(3); confirmGate(runDir, "G6", `报告沟通完成确认｜批次 ${reportTag}`);
+  await sleep(3); confirmGate(runDir, "G6", `报告沟通完成确认｜报告版本 ${report.reportRevision}｜基于 G5 决定 ${listDecisions(runDir).filter((d) => d.gate === "G5" && d.channel === "human").at(-1)?.d}`); // A2
   state = await drive("resume"); assert.equal(state.state, "completed");
   const output = join(E2E_OUT, name, "human-delivery");
   const approvedIds = ip.listPackages(runDir).filter((p) => p.state === "人工已审改" && ip.currentApproval(runDir, p.packageId)).map((p) => p.issueId);
@@ -298,7 +299,7 @@ test("Case B 物业计量全案正常：零发现但执行轨迹齐备，零问�
     // S1 → G2
     let r = await runFlow2S1Service(argv, deps, lock);
     assert.equal(r.review?.awaitingClearance, true, "S1 停 G2");
-    confirmGate(runDir, "G2", "通知书与资料清单确认");
+    confirmGate(runDir, "G2", `通知书与资料清单确认｜批次 ${r.review.matterTag}`); // A2：S1 批准绑出厂件快照，确认携带现行批次标签
     r = await runFlow2S1Service(argv, deps, lock);
     assert.equal(r.review?.approved, true, "G2 人工确认后通过");
 
@@ -330,7 +331,7 @@ test("Case B 物业计量全案正常：零发现但执行轨迹齐备，零问�
     assert.ok(existsSync(join(projectRoot, "analysis", "S4-零问题说明.md")), "零问题说明真实生成（analysis/ 沟通件，2026-11-25 裁定不进交付目录）");
 
     // ── C11-OI-4 已修：确定性包号幂等——G4 确认后续跑不铸新号，批准链收敛 ──
-    confirmGate(runDir, "G4", `零问题说明确认｜批次 ${batchTag(runDir, [zeroPkg1])}`);
+    confirmGate(runDir, "G4", `零问题说明确认｜批次 ${r.review.matterTag}`); // A2（零问题分支同样绑快照；段返回现取）
     const r2 = await runFlow2S4Service(s4argv, deps, lock);
     const pkgsNow = ip.listPackages(runDir).filter((p) => p.zeroIssues);
     assert.equal(new Set(pkgsNow.map((p) => p.packageId)).size, 1, "幂等：同一零问题说明只铸一个 PKG-ZERO");
@@ -363,7 +364,7 @@ test("Case B2 零问题下游链：G4 批准→S5 零问题报告→G5/G6（确�
   deps.now = () => pinned;
   try {
     let r = await runFlow2S1Service(argv, deps, lock);
-    confirmGate(runDir, "G2", "通知书与资料清单确认");
+    confirmGate(runDir, "G2", `通知书与资料清单确认｜批次 ${r.review.matterTag}`); // A2：S1 批准绑出厂件快照，确认携带现行批次标签
     r = await runFlow2S1Service(argv, deps, lock);
     assert.equal(r.review?.approved, true, "G2 通过");
     r = await runFlow2S2Service(argv, deps, lock);
@@ -382,8 +383,8 @@ test("Case B2 零问题下游链：G4 批准→S5 零问题报告→G5/G6（确�
       // 零问题包号含墙钟（C11-OI-4）：标签确认跨 run 不命中 → 改走官方测试通道（gate-scoped blanket 人工授权，
       // 即停点提示里的 pi-ctl authorize --scope 等价物；channel=human 留痕，非模型自签）
       assert.equal(r.review?.awaitingClearance, true, "零问题分支首跑停 G4");
-      humanConfirm(runDir, { stage: "S4", g: "G4", type: "blanket", scope: ["G4"], approver: "c11-op",
-        text: "零问题分支测试授权（C11 合成验收；PKG-ZERO 号墙钟漂移致标签确认不可收敛，缺口 C11-OI-4 已另行实证登记）" });
+      syntheticAuthorize(runDir, { scope: ["G4"], approver: "c11-op",
+        text: "零问题分支测试授权（C11 合成验收；PKG-ZERO 号墙钟漂移致标签确认不可收敛，缺口 C11-OI-4 已另行实证登记）" }); // R1：合成可信 blanket
       r = await runFlow2S4Service(s4argv, deps, lock);
     }
     assert.equal(r.review?.approved, true, "G4 经 blanket 人工授权通过");
@@ -399,7 +400,7 @@ test("Case B2 零问题下游链：G4 批准→S5 零问题报告→G5/G6（确�
     r = await runFlow2S5Service(s5argv, deps, lock);
     assert.equal(r.awaitingCommunication, true, "G5 批准后等 G6");
     await sleep(3);
-    confirmGate(runDir, "G6", `报告沟通完成确认｜批次 ${st5.reportRevision}｜snap:${st5.snapshotHash}`);
+    confirmGate(runDir, "G6", `报告沟通完成确认｜报告版本 ${st5.reportRevision}｜基于 G5 决定 ${listDecisions(runDir).filter((d) => d.gate === "G5" && d.channel === "human").at(-1)?.d}`); // A2
     r = await runFlow2S5Service(s5argv, deps, lock);
     assert.equal(r.ok, true, "零问题项目全链完成（下游链探针）");
     const reportMd = readFileSync(join(runDir, "中间稿", "审计发现.md"), "utf-8");
@@ -430,7 +431,7 @@ test("Case C 部分资料缺失：缺口如实披露停点，不编造未到位�
 
   let r = await drive("start");
   assert.equal(`${r.stage}/${r.state}`, "S1/waiting_human");
-  confirmGate(runDir, "G2", "通知书与资料清单确认");
+  confirmGate(runDir, "G2", `通知书与资料清单确认｜批次 ${latestResult(runDir, "S1").result.review.matterTag}`); // A2：S1 批准绑出厂件快照，确认携带现行批次标签
   r = await drive("resume");
   assert.equal(`${r.stage}/${r.state}`, "S2/waiting_human", `实际：${JSON.stringify(r.pending)}`);
   const s2res = latestResult(runDir, "S2").result;

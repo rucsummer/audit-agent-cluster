@@ -1,3 +1,5 @@
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, renameSync, copyFileSync } from "node:fs";
@@ -42,6 +44,7 @@ function fixture(t, options = {}) {
   const failItem = { checkId: "V-A", level: "P1", issueId: "ISS-A", owner: "working-paper-writer", text: "核对明细仍含待修复文字，须以原始凭证重写" };
   const deps = {
     openRun: async () => ({ runDir, cwd: root, ctx: {}, close: async () => {} }),
+    paperProbes: async () => [], // A1 必需能力桩（假探针零命中，等价旧 if(deps.paperProbes) 跳过）
     answerText: async (_run, settled) => settled.answer,
     // 清单 xlsx 出厂渲染仿真（照 flow2-s4-selftest 口径）：按脚本名落占位件，不真跑 python
     spawnPy: async (script, argv) => {
@@ -103,6 +106,7 @@ function fixture(t, options = {}) {
         }
       } else {
         const fx = findingsAnswer({ requestId, prompt, root }); // 交付 redesign：并归段共享夹具
+        { const _rb = handleReviewDispatch(agent, requestId, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
         if (!fx) throw new Error(`意外自测派发：${requestId}`);
         answer = fx;
       }
@@ -147,7 +151,7 @@ function assertCappedAtG4(f, result, { reviews = 1 } = {}) {
 }
 
 test("作者仅回done且未改文件，三次真实复核失败后带核查清单进G4，不停线也不销项", async (t) => {
-  const f = fixture(t, { repair: false, reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }) });
+  const f = fixture(t, { repair: false, reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }) });
   const result = await f.run();
   assertCappedAtG4(f, result);
   const defect = [...dr.readDefects(f.runDir).defects.values()].find((d) => d.checkId === "V-A");
@@ -247,7 +251,7 @@ function addIssueB(f, options, programId) {
 }
 
 test("批级缺陷随达上限进核查清单与G4，不停线，且不批准任何包", async (t) => {
-  const f = fixture(t, { repair: false, reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }),
+  const f = fixture(t, { repair: false, reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }),
     verifierAnswer: (answer) => answer.checks.length ? { ...answer, checks: [...answer.checks, { checkId: "V-G", level: "P1", owner: "working-paper-writer", text: "批级：清单格式不合规" }] } : answer });
   const result = await f.run();
   assert.notEqual(result.awaitingRework, true, "批级未决不得让达上限的批停线");
@@ -293,7 +297,7 @@ test("本组批级缺陷外部返工完成后，干净重验即销项送审，�
   const calls = f.counts().verifierCalls;
   const result = await f.run();
   assert.equal(f.counts().verifierCalls, calls + 1);
-  assert.ok(f.calls.filter((c) => c.agent === "verifier").at(-1).prompt.includes(g.defectId), "批级缺陷须进重验范围");
+  assert.ok(f.calls.filter((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).at(-1).prompt.includes(g.defectId), "批级缺陷须进重验范围");
   assert.equal(dr.readDefects(f.runDir).defects.get(g.defectId).status, "closed");
   assert.equal(result.review?.awaitingClearance, true);
   assert.equal(dr.reviewBudget(f.runDir, "PKG-ISS-A", 1).used, 1);
@@ -313,7 +317,7 @@ test("复核派发中断属执行故障：恢复回放通过即送审，不扣�
 
 test("组内A达上限剔出后，只复核B不能销组级批事项：随核查清单进G4且全批不批准", async (t) => {
   const state = { fixed: false };
-  const f = fixture(t, { goodPaper: true, mixed: true, reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }),
+  const f = fixture(t, { goodPaper: true, mixed: true, reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }),
     verifierAnswer: (answer) => state.fixed ? { ...answer, checks: [] } : { ...answer, checks: [{ checkId: "V-G", level: "P1", owner: "audit-scientist", text: "批级：A与B行口径不一致" }] } });
   assert.equal((await f.run()).awaitingRework, true);
   const [g] = dr.listOpen(f.runDir, { objectId: "s4:batch:P01", blocking: true });
@@ -322,7 +326,7 @@ test("组内A达上限剔出后，只复核B不能销组级批事项：随核查
   transitionJob(f.runDir, `flow2-s4:rework:${g.defectId}`, "running"); transitionJob(f.runDir, `flow2-s4:rework:${g.defectId}`, "done");
   state.fixed = true;
   const result = await f.run();
-  const last = f.calls.filter((c) => c.agent === "verifier").at(-1).prompt;
+  const last = f.calls.filter((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).at(-1).prompt;
   assert.ok(last.includes("ISS-B：") && !last.includes("ISS-A："), "达上限的A不再复核");
   assert.notEqual(result.awaitingRework, true, "不停线");
   assert.deepEqual(result.capped, ["ISS-A"]);
@@ -338,7 +342,7 @@ test("组级批事项待裁时G4只改A，也须全组重验才能销项，B不�
   const f = fixture(t, { goodPaper: true, mixed: true,
     reviewDeliverable: async (_run, o) => {
       if (state.revise) { state.revise = false; state.mark = f.calls.length; await o.revise("请改 ISS-A 的表述", 1); }
-      return { approved: true, decision: "H-SYNTHETIC", clearedBy: "human" };
+      return { approved: true, decision: syntheticConfirm(_run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" };
     },
     verifierAnswer: (answer) => state.fixed ? { ...answer, checks: [] } : { ...answer, checks: [{ checkId: "V-G", level: "P1", owner: "audit-scientist", impactProven: true, text: "批级：A与B行口径不一致" }] } });
   assert.equal((await f.run()).awaitingRework, true);
@@ -347,7 +351,7 @@ test("组级批事项待裁时G4只改A，也须全组重验才能销项，B不�
   transitionJob(f.runDir, `flow2-s4:rework:${g.defectId}`, "running"); transitionJob(f.runDir, `flow2-s4:rework:${g.defectId}`, "done");
   state.fixed = true; state.revise = true;
   await f.run();
-  const after = f.calls.slice(state.mark).filter((c) => c.agent === "verifier").map((c) => c.prompt);
+  const after = f.calls.slice(state.mark).filter((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).map((c) => c.prompt);
   assert.ok(after.length && after.every((p) => p.includes("ISS-A：") && p.includes("ISS-B：")), "批级未决时改稿重验须覆盖全组");
   assert.equal(dr.readDefects(f.runDir).defects.get(g.defectId).status, "closed", "全组干净重验才销项");
   assert.ok(ip.currentApproval(f.runDir, "PKG-ISS-B"), "全组重验销项后B随批批准");
@@ -365,7 +369,7 @@ test("组级批事项按登记时的全组包销项：只交部分包的回执�
 test("组级批事项未决时同组已完整的包随组重验：只复核A不会永久停线", async (t) => {
   const state = { phase: 0 };
   const x0 = { checkId: "V-G", level: "P1", owner: "audit-scientist", text: "批级：A与B行口径不一致" };
-  const f = fixture(t, { goodPaper: true, mixed: true, reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }),
+  const f = fixture(t, { goodPaper: true, mixed: true, reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }),
     verifierAnswer: (answer) => state.phase === 0 ? { ...answer, checks: [x0] }
       : state.phase === 1 ? { ...answer, checks: answer.coverage.some((c) => c.issueId === "ISS-A") ? [crossCheck("ISS-A")] : [] }
       : { ...answer, checks: [] } });
@@ -379,7 +383,7 @@ test("组级批事项未决时同组已完整的包随组重验：只复核A不�
   }
   state.phase = 2;
   const result = await f.run();
-  const last = f.calls.filter((c) => c.agent === "verifier").at(-1).prompt;
+  const last = f.calls.filter((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).at(-1).prompt;
   assert.ok(last.includes("ISS-A：") && last.includes("ISS-B："), "组级事项须由覆盖全组的复核处理");
   assert.equal(dr.readDefects(f.runDir).defects.get(x.defectId).status, "closed");
   assert.notEqual(result.awaitingRework, true);
@@ -388,7 +392,7 @@ test("组级批事项未决时同组已完整的包随组重验：只复核A不�
 
 test("组级批事项登记时的问题移出本批后，程序销不了：不停线，随核查清单交G4且不批准", async (t) => {
   const state = { fixed: false };
-  const options = { goodPaper: true, mixed: true, reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }),
+  const options = { goodPaper: true, mixed: true, reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }),
     verifierAnswer: (answer) => state.fixed ? { ...answer, checks: [] } : { ...answer, checks: [{ checkId: "V-G", level: "P1", owner: "audit-scientist", text: "批级：A与B行口径不一致" }] } };
   const f = fixture(t, options);
   await f.run();
@@ -406,7 +410,7 @@ test("组级批事项登记时的问题移出本批后，程序销不了：不�
 });
 
 test("旧版无组号批级缺陷不拦组复核也不停线：随核查清单进G4，人工关闭后批准生效", async (t) => {
-  const f = fixture(t, { goodPaper: true, reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }) });
+  const f = fixture(t, { goodPaper: true, reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }) });
   const old = dr.registerFromReceipt(f.runDir, { checkId: "V-OLD", level: "P1", text: "旧版批级事项" }, { objectId: "s4:batch", objectVersion: "flow2-s4:verify:old", source: "verifier:s4", stage: "S4", owner: "audit-scientist" }).defect;
   const r1 = await f.run();
   assert.notEqual(r1.awaitingRework, true, "旧版批级未决不得停线");
@@ -630,18 +634,18 @@ async function interruptedReview(t, options) {
 
 test("恢复复核回执必须绑定真正执行的任务号", async (t) => {
   const f = await interruptedReview(t, { interruptRound: 1 });
-  const initial = f.calls.find((c) => c.agent === "verifier").requestId;
+  const initial = f.calls.find((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).requestId;
   assert.equal(getJob(f.runDir, initial).status, "running");
   const before = f.calls.length;
   await f.run();
-  const actual = f.calls.slice(before).find((c) => c.agent === "verifier").requestId;
+  const actual = f.calls.slice(before).find((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).requestId;
   assert.equal(actual, `${initial}-r1`);
   assert.equal(ip.getPackage(f.runDir, "PKG-ISS-A").receipts.verifier[0].evidence.jobId, actual);
 });
 
 test("卡 running 的旧任务换号前先停住被续起的旧会话", async (t) => {
   const f = await interruptedReview(t, { interruptRound: 1 });
-  const initial = f.calls.find((c) => c.agent === "verifier").requestId;
+  const initial = f.calls.find((c) => c.agent === "verifier" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).requestId;
   await f.run();
   const a = f.abandons.find((x) => x.rid === initial);
   assert.ok(a, "换号前须停住旧会话");
@@ -776,7 +780,7 @@ test("N4 restart replays admitted interrupted pair without double charging", asy
   delete options.interruptRound;
   const result = await f.run();
   assertCappedAtG4(f, result);
-  assert.equal(f.calls.filter((c) => c.agent === "qa-gatekeeper").length, 3, "已完成QA必须重用，恢复pair只计一次");
+  assert.equal(f.calls.filter((c) => c.agent === "qa-gatekeeper" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).length, 3, "已完成QA必须重用，恢复pair只计一次（FD 并归复核 QA 不计入此口径）");
   assert.equal(f.counts().reworkCalls, 2);
 });
 
@@ -824,7 +828,7 @@ test("N4 interrupted third admission replays at cap but never admits fourth", as
   delete options.interruptRound;
   assertCappedAtG4(f, await f.run());
   assert.equal(dr.reviewBudget(f.runDir, "PKG-ISS-A", 1).used, 3);
-  assert.equal(f.calls.filter((c) => c.agent === "qa-gatekeeper").length, 3);
+  assert.equal(f.calls.filter((c) => c.agent === "qa-gatekeeper" && String(c.requestId ?? "").startsWith("flow2-s4:verify:")).length, 3);
   const before = f.counts();
   await f.run();
   assert.deepEqual({ ...f.counts(), reviews: before.reviews }, before);
@@ -861,7 +865,7 @@ for (const objectId of ["rpt:synthetic:batch", "pkg:PKG-ISS-A"]) test(`N4 persis
   if (objectId.startsWith("pkg:")) await f.run();
   const version = objectId.startsWith("pkg:") ? ip.readArtifactBinding(f.runDir, f.root, "PKG-ISS-A").objectVersion : "report-v1";
   const defect = dr.registerFromReceipt(f.runDir, { checkId: "HUMAN", level: "P1", text: "须人工裁定" }, { objectId, objectVersion: version, source: "qa", stage: "S4" }).defect;
-  const decision = humanConfirm(f.runDir, { stage: "S4", matter: defect.defectId, materialVersion: version, approver: "synthetic-human", text: `关闭缺陷 ${defect.defectId}：人工逐项裁定` });
+  const decision = syntheticConfirm(f.runDir, { stage: "S4", matter: defect.defectId, materialVersion: version, approver: "synthetic-human", text: `关闭缺陷 ${defect.defectId}：人工逐项裁定` });
   assert.equal(dr.closeDefect(f.runDir, defect.defectId, { decisionId: decision.d, objectVersion: version, projectRoot: f.root }).ok, true);
   const closed = dr.readDefects(f.runDir).defects.get(defect.defectId);
   assert.equal(closed.closedAtVersion, version);
@@ -875,7 +879,7 @@ for (const objectId of ["rpt:synthetic:batch", "pkg:PKG-ISS-A"]) test(`N4 persis
 for (const [name, directive] of [["pipe-negation", (id) => `不同意｜关闭缺陷 ${id}`], ["english", (id) => `close defect ${id}`], ["leading-space", (id) => ` 关闭缺陷 ${id}`]]) test(`N4 human closure refuses ${name} directive`, (t) => {
   const f = fixture(t);
   const defect = dr.registerFromReceipt(f.runDir, { checkId: "HUMAN", level: "P1", text: "须人工裁定" }, { objectId: "rpt:synthetic:batch", objectVersion: "report-v1", source: "qa", stage: "S4" }).defect;
-  const decision = humanConfirm(f.runDir, { stage: "S4", matter: defect.defectId, materialVersion: "report-v1", approver: "synthetic-human", text: directive(defect.defectId) });
+  const decision = syntheticConfirm(f.runDir, { stage: "S4", matter: defect.defectId, materialVersion: "report-v1", approver: "synthetic-human", text: directive(defect.defectId) });
   assert.equal(dr.closeDefect(f.runDir, defect.defectId, { decisionId: decision.d, objectVersion: "report-v1" }).ok, false);
   assert.deepEqual(dr.readDefects(f.runDir).defects.get(defect.defectId), defect);
 });
@@ -885,7 +889,7 @@ for (const mutation of ["issue-revision", "saved-file"]) test(`N4 human package 
   await f.run();
   const version = ip.readArtifactBinding(f.runDir, f.root, "PKG-ISS-A").objectVersion;
   const defect = dr.registerFromReceipt(f.runDir, { checkId: "HUMAN-STALE", level: "P1", text: "只裁定旧保存件" }, { objectId: "pkg:PKG-ISS-A", objectVersion: version, source: "qa", stage: "S4" }).defect;
-  const decision = humanConfirm(f.runDir, { stage: "S4", matter: defect.defectId, materialVersion: version, approver: "synthetic-human", text: `关闭缺陷 ${defect.defectId}` });
+  const decision = syntheticConfirm(f.runDir, { stage: "S4", matter: defect.defectId, materialVersion: version, approver: "synthetic-human", text: `关闭缺陷 ${defect.defectId}` });
   if (mutation === "issue-revision") ip.bumpIssueRevision(f.runDir, "ISS-A", { reason: "裁定后明确换版" });
   else writeFileSync(f.paper, "# 当前底稿\n\n人工裁定之后保存件已变更，旧裁定不覆盖此版本。\n");
   const decisionsBefore = readFileSync(join(f.runDir, "盲测_decisions.jsonl"), "utf-8");

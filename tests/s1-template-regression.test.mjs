@@ -1,4 +1,5 @@
 // 模板故障只仿真文件读取，S1 只用假 host/派发/审改；不触碰仓模板或真实审批。
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -32,12 +33,13 @@ function fixture(t, items = []) {
   const deps = {
     openRun: async () => { calls.open++; return { close: async () => { calls.close++; } }; },
     dispatch: async (run, agent, prompt, opts) => {
+      { const _rb = handleReviewDispatch(agent, opts.requestId, prompt); if (_rb) { calls.dispatch.push({ agent, prompt, requestId: opts.requestId }); return _rb; } } // A3 复核假回执
       calls.dispatch.push({ agent, prompt, requestId: opts.requestId });
       fs.mkdirSync(join(root, "deliverables"), { recursive: true });
       fs.writeFileSync(join(root, "deliverables", "审计通知书.docx"), Buffer.alloc(4096, 65));
-      return { status: "done", conversationId: "fake-notice", requestId: opts.requestId };
+      return { status: "done", conversationId: "fake-notice", requestId: opts.requestId, answer: JSON.stringify({ segment: "flow2-s1", notice: "deliverables/审计通知书.docx", items, done: true }) };
     },
-    answerText: async () => JSON.stringify({ segment: "flow2-s1", notice: "deliverables/审计通知书.docx", items, done: true }),
+    answerText: async (run, st) => st.answer ?? JSON.stringify({ segment: "flow2-s1", notice: "deliverables/审计通知书.docx", items, done: true }), // A3：复核回执透传，通知书仍兜底
     reviewDeliverable: async (run, opts) => {
       calls.review.push(opts);
       return { awaitingClearance: true, approved: false };
@@ -104,7 +106,7 @@ test("正常仓模板完整内联，签发要素仍待人填实；既有使用�
   const sent = JSON.parse(originalRead(join(f.root, reg.LEDGER_DIR, "发送留痕.json"), "utf-8"));
   assert.equal(sent.sentAt, null);
   assert.equal((await f.run()).ok, true);
-  assert.equal(f.calls.dispatch.length, 1, "续跑不重复派发");
+  assert.equal(f.calls.dispatch.filter((c) => String(c.requestId).startsWith("flow2-s1:notice-draft")).length, 1, "续跑不重复派发（复核任务同号复用不计）"); // A3：复核双岗派发存在但幂等
   assert.equal(f.calls.close, 2);
 });
 
@@ -146,5 +148,5 @@ test("首跑、G2 返工和续跑的待到位视图均排除 retired，账上仍
   checkPending();
   assert.equal((await f.run()).ok, true);
   checkPending();
-  assert.equal(f.calls.dispatch.length, 2, "只有首派与一次假返工，续跑零重复派发");
+  assert.equal(f.calls.dispatch.filter((c) => String(c.requestId).startsWith("flow2-s1:notice-draft")).length, 2, "只有首派与一次假返工，续跑零重复派发（复核双岗同号复用不计）"); // A3
 });

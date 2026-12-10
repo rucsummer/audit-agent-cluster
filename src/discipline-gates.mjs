@@ -35,8 +35,8 @@ export function toolsDirStamp() {
  * toolsDir = 工具链目录当轮 commit short-sha（钉版留痕，查不到 = "unknown"）；
  * spawn 本体走 py-spawn.mjs 共享件，nullExitCode/spawnErrorCode/stderrSep 保持调用方指定语义。
  */
-export async function runToolGate(gate, script, argv, cwd) {
-  const r = await spawnPyCapture(`${TOOLS_DIR}/${script}`, argv, { cwd, nullExitCode: 1, spawnErrorCode: 1, stderrSep: "\n" });
+export async function runToolGate(gate, script, argv, cwd, { timeoutMs = 20 * 60 * 1000 } = {}) { // A1：闸期限——挂住按 fail-closed（TIMEOUT≠0 即不过），不当通过
+  const r = await spawnPyCapture(`${TOOLS_DIR}/${script}`, argv, { cwd, nullExitCode: 1, spawnErrorCode: 1, stderrSep: "\n", timeoutMs });
   return { gate, exitCode: r.code, pass: r.code === 0, output: r.text.trim().slice(-2000), toolsDir: toolsDirStamp() };
 }
 

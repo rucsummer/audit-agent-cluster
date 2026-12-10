@@ -2,7 +2,7 @@
 // 映射说明：tools 里的 replace→edit（pi-durable 内置 read/write/edit/bash）；
 // contact_supervisor / jupyter 保名映射（评审 20261014 裁定工具真配）——两者不在 TOOL_OBJECTS，
 // 由 host 的 NATIVE_AUDIT_TOOLS 按 agent 实际装配；mcp 仍无对应（pi-durable 1.2.0 无 MCP 客户端机制，见 audit-tools.mjs 头注记）
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseModelRef } from "./models.mjs";
@@ -74,4 +74,16 @@ export function loadAgents(agentsDir = fileURLToPath(new URL("../agents/", impor
     };
   }
   return agents;
+}
+
+/** A4 规则冻结（2026-12-07）：派发/program 重建/恢复预算/S3 角色解析统一读本 run 已验证的岗位快照
+ *  （runDir/rules-bundle/files/agents/）——模型/工具/预算与 instructions 同源同版，规则升级只影响下一个 run。
+ *  快照缺/坏（旧 run 无快照）→ 回退活目录装载并显式 WARN（兼容旧 run；新 run 的 openRun 已 fail-closed 建好快照）。 */
+export function loadAgentsForRun(runDir) {
+  const bundleAgents = runDir ? join(runDir, "rules-bundle", "files", "agents") : null;
+  if (bundleAgents && existsSync(join(runDir, "rules-bundle", "manifest.json")) && existsSync(bundleAgents)) {
+    return loadAgents(bundleAgents);
+  }
+  console.warn("[agents] runDir 无规则快照，回退活目录装载（旧 run 兼容；新 run 不应到此）");
+  return loadAgents();
 }

@@ -5,6 +5,8 @@
 //   ④ 写保护：投影/返工窗口主清单被越权改写即恢复（keepPrograms/keepFile 同款）；
 //   ⑤ 返工缺口面更新：建议清单随方案同版更新，实读失败留痕不丢。
 // 运行：node --test tests/s2-gap-human-test.mjs
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
@@ -171,14 +173,15 @@ const mkFixture = (t, { planGaps = [PROPOSAL, "采购付款管理办法（未提
         return { status: "done", conversationId: "c-app", answer: "ans-plan" };
       }
       if (requestId.startsWith("flow2-scribe:archive:")) return { status: "done", conversationId: "c-scribe", answer: "ans-scribe" };
-      throw new Error(`意外派发：${requestId}`);
+    { const _rb = handleReviewDispatch(agent, requestId, _prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const wrapped = withWritingContract(handler, { root, runDir, programs: PROG_ARR, planGaps, onIntercept: (rid) => { if (rogueLedgerWrite && rid.startsWith("flow2-s2:plan:skel:")) reg.demand(root, { name: "越权登记件", source: "rogue" }); } });
   deps.dispatch = async (run, agent, prompt, opts = {}) => { state.calls.push(opts.requestId); return wrapped(run, agent, prompt, opts); };
   answers["ans-plan-r1"] = planAnswer(state.reworkGaps ?? [PROPOSAL]);
   const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"];
   const run = () => runFlow2S2(argv, deps);
-  const confirm = (matterTag) => humanConfirm(runDir, { stage: "S2", g: "G1", matter: `审计方案与程序确认｜批次 ${matterTag}`, approver: "gap-op" });
+  const confirm = (matterTag) => syntheticConfirm(runDir, { stage: "S2", g: "G1", matter: `审计方案与程序确认｜批次 ${matterTag}`, approver: "gap-op" });
   const gapFile = () => readFileSync(join(root, "analysis", "资料缺口清单.md"), "utf-8");
   const ledgerVersion = () => JSON.parse(readFileSync(join(root, "资料清单", "主清单.json"), "utf-8")).version;
   return { root, runDir, deps, state, run, confirm, gapFile, ledgerVersion, answers, failItem };

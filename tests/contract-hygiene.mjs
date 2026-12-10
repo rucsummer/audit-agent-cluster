@@ -96,13 +96,13 @@ function paperContractChecks(role) {
       /全部明细行/.test(role) && /原始顺序/.test(role), "全量明细不得截断或重排"],
     [flow.includes("flow2-s4:wp:<programId>:<fp>") &&
       /一次会话可能.*多份/.test(flow) && /每份独立文件/.test(flow), "程序批派发不改变一问题一底稿"],
-    [/首 sheet 核对明细/.test(humanScope) && /索引/.test(humanScope) &&
+    [/首屏「测试程序」页/.test(humanScope) && /索引/.test(humanScope) &&
       /来源/.test(humanScope) && /必检/.test(humanScope) &&
-      !/合规层\/比对留痕\/索引 sheet 属机读/.test(role), "首表、索引及来源表都必检"],
+      !/合规层\/比对留痕\/索引 sheet 属机读/.test(role), "首屏（测试程序页）、索引及来源表都必检（2026-12-07 冲突裁定口径）"],
     [/共用.*三轮/.test(flow) && /只重写不合格/.test(flow) &&
       /用尽.*待裁/.test(flow), "人读与独立复核共用三轮局部返工预算"],
     [/装配.*重算.*人读.*独立复核/.test(flow) &&
-      /openpyxl/.test(flow) && /A\/B\/C/.test(flow), "成套验收包含真实 Excel 结构、重算及复核"],
+      /openpyxl/.test(flow) && /首屏为「测试程序」页/.test(flow) && /固定页齐备/.test(flow), "成套验收包含真实 Excel 结构（逻辑链固定页）、重算及复核"],
     [role.includes("原始类型、重复行、空值与原始顺序"), "原始明细类型不转写"],
     [flow.includes("结构闸复用 xlsx_workpaper.py"), "结构验收复用共享校验器"],
     [flow.includes("跨重启、换规则与文件改写不清零"), "返工预算不随重启、规则或文件变化清零"],

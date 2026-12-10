@@ -1,3 +1,6 @@
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "../tests/synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "../tests/review-fake-dispatch.mjs"; // A3 复核假回执共享分支
+import { spawnPyCapture } from "../src/py-spawn.mjs"; // A1：显式装配（不靠缺省回落）
 // flow-v2 端到端试点 selftest（H03 机制层证据：S1→S2→S3→S4→S5 新业务顺序全链，零模型）
 // 试点必备三场景走到各自正确终态（方案 §10）：
 //   ① 本段质量缺陷：S4 verifier 对本段底稿出 P0 → 停线待返工 → 换版再生重验（F02）→ G4 通过
@@ -14,7 +17,7 @@ import { runFlow2S3 } from "./flow2-s3.mjs";
 import { runFlow2S4, batchTag } from "./flow2-s4.mjs";
 import { runFlow2S5, reportTagOf } from "./flow2-s5.mjs";
 import { acquire } from "../src/control.mjs";
-import { humanConfirm } from "../src/gates.mjs";
+import { humanConfirm, listDecisions } from "../src/gates.mjs";
 import { listJobs, getJob } from "../src/job-ledger.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
 import * as reg from "../src/materials-registry.mjs";
@@ -221,7 +224,8 @@ const fakeDispatch = async (run, agent, prompt, opts = {}) => {
   }
   const fx = findingsAnswer({ requestId: rid, prompt, root }); // 交付 redesign：并归段共享夹具
   if (fx) return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify(fx) };
-  throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
 };
 // P1-a 新契约写手夹具：骨架两程序＋逐程序单元＋T13 节＋T1–T12 基底（runner 真 compose/拼接）
 import { withWritingContract } from "../tests/s2-writing-fixture.mjs";
@@ -252,6 +256,9 @@ const deps = {
     close: async () => {},
   }),
   dispatch: recordingDispatch,
+  abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
+  spawnPy: spawnPyCapture, // A1 必需能力（真实 spawnPy 显式传入，行为同旧缺省回落）
+  paperProbes: async () => [], // A1 必需能力桩（假探针零命中）
   // 实读链轻量摘要 seam：路由回假 dispatch 的 read 分支
   lightSummary: lightSummaryViaDispatch(recordingDispatch),
   // S3 执行单元 seam（P2-native：真身是 durable program 任务；这里包假 dispatch 的单轮语义）
@@ -274,7 +281,7 @@ const deps = {
   },
   now: () => Date.now(),
 };
-const confirm = (g, matter, tag) => humanConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "pilot-op" });
+const confirm = (g, matter, tag) => syntheticGateConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "pilot-op" }); // R1：合成可信通道（G6 自动解析精确绑定）
 
 // ═══ 场景 0+1：S1（通知书+资料清单先行）→ G2 ═══
 console.log("试点链 ① S1→G2");
@@ -282,7 +289,7 @@ console.log("试点链 ① S1→G2");
   const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"];
   const r1 = await runFlow2S1(argv, deps);
   ok("S1 首跑停线等人工（G2）", r1.review?.awaitingClearance === true);
-  confirm("G2", "通知书与资料清单确认");
+  confirm("G2", "通知书与资料清单确认", r1.review?.matterTag); // A2：S1 批准绑出厂件快照，确认携带现行批次标签（段返回现取）
   const r2 = await runFlow2S1(argv, deps);
   ok("G2 人工确认后通过", r2.review?.approved === true && r2.review?.clearedBy === "human");
   ok("资料主清单建立（已有原件 2 件到位）", reg.list(root).filter((i) => i.status === "已到位").length === 2);
@@ -336,7 +343,8 @@ const s4argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-mai
   ok("未换版成员同版复用（carryover：换版不连带重写，wp 各程序批全程只派 1 次）",
     dispatchLog.filter((d) => d.startsWith("flow2-s4:wp:P001:")).length === 1
     && dispatchLog.filter((d) => d.startsWith("flow2-s4:wp:P002:")).length === 1);
-  confirm("G4", "问题清单与底稿联合确认", batchTag(runDir, ["PKG-ISS-1", "PKG-ISS-2"]));
+  // A2：G4 批准绑 ISS 版本＋发现结构＋出厂件字节——确认须携带现行批次标签（先空跑一次取停点标签）
+  { const pre = await runFlow2S4(s4argv, deps); confirm("G4", "问题清单与底稿联合确认", pre.review?.matterTag ?? batchTag(runDir, ["PKG-ISS-1", "PKG-ISS-2"])); }
   if (process.env.S2DBG) console.error("[DBG] 包状态:", ip.listPackages(runDir).map((p) => p.packageId + ":" + p.state).join(","));
   const r3 = await runFlow2S4(s4argv, deps);
   ok("G4 人工确认后两包人工已审改", r3.review?.approved === true && ip.listPackages(runDir).every((p) => p.state === "人工已审改"));
@@ -360,7 +368,7 @@ const s5argv = [...s4argv.slice(0, 4), "--report-order", "按获准两问题出�
   ip.recordReceipt(runDir, pid2, { kind: "verifier", ok: true, fp: "v2", issueRevision: 2 });
   ip.recordReceipt(runDir, pid2, { kind: "qa", ok: true, fp: "q2", issueRevision: 2 });
   ip.promoteToReviewable(runDir, pid2);
-  ip.recordHumanApproval(runDir, pid2, { d: "H-ISS-2REAPPR", approver: "op" });
+  ip.recordHumanApproval(runDir, pid2, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-ISS-2REAPPR"}`, approver: "op" }).d, approver: "op" });
   const r2 = await runFlow2S5(s5argv, deps);
   ok("上游再生后报告按新获准版本重出（G5 停线）", r2.review?.awaitingClearance === true && r2.reportRevision !== r1.reportRevision);
   // C02：G5 确认标签须含出厂件快照（批次+snapshotHash；C01 绑定口径），从 s5-report.json 现取
@@ -370,7 +378,7 @@ const s5argv = [...s4argv.slice(0, 4), "--report-order", "按获准两问题出�
   const r3 = await runFlow2S5(s5argv, deps);
   ok("G5 批准后仍等 G6 沟通确认（分离）", r3.awaitingCommunication === true);
   await sleep(3);
-  confirm("G6", "报告沟通完成确认", tag);
+  confirm("G6", `报告沟通完成确认｜报告版本 ${st5.reportRevision}｜基于 G5 决定 ${listDecisions(runDir).filter((d) => d.gate === "G5" && d.channel === "human").at(-1)?.d}`); // A2：G6 绑定当前报告版本＋确切 G5 决定
   const r4 = await runFlow2S5(s5argv, deps);
   ok("G6 确认后试点链完成", r4.ok === true && existsSync(join(root, "deliverables", "审计发现.docx")));
 }
@@ -384,7 +392,7 @@ console.log("试点链 ⑤ 终态对账");
   ok("旧报告上的跨段缺陷保留原历史、不冒充验收 + 归口任务存在", [...dr.readDefects(runDir).defects.values()].some((d) => d.owner === "audit-scientist" && d.status !== "closed" && d.objectId.startsWith("rpt:")) && listJobs(runDir).some((j) => j.jobId.startsWith("flow2-s5:rework:")));
   const decisionsFile = join(runDir, "盲测_decisions.jsonl");
   const humanDecisions = readFileSync(decisionsFile, "utf-8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)).filter((d) => d.channel === "human");
-  ok("待人工决定全程走人工通道（G2/G1/G4/G5/G6 均 human，零 model 通道通过账）", humanDecisions.length === 5 && humanDecisions.every((d) => d.flowVersion === "flow-v2"));
+  ok("待人工决定全程走人工通道（G2/G1/G4/G5/G6 均 human，零 model 通道通过账）", ["G2", "G1", "G4", "G5", "G6"].every((g) => humanDecisions.some((d) => d.gate === g)) && humanDecisions.every((d) => d.flowVersion === "flow-v2" && d.trustedRef)); // R1：含合成包批准在内全部 human 账须带可信引用
   ok("执行/质量/批准三态分离：任务账 done、缺陷账 closed、批准账 human", listJobs(runDir).some((j) => j.jobId.startsWith("flow2-s5:ppt:")) && listJobs(runDir).filter((j) => j.jobId.startsWith("flow2-s5:rev:") || j.jobId.startsWith("flow2-s5:ppt:")).every((j) => j.status === "done"));
   const g5Rec = humanDecisions.find((d) => d.gate === "G5"), g6Rec = humanDecisions.find((d) => d.gate === "G6");
   ok("G6 沟通确认时序晚于 G5 批准（沟通≠批准，分离留痕）", !!g5Rec && !!g6Rec && g6Rec.at > g5Rec.at);

@@ -1,5 +1,7 @@
 // C11 必测故障矩阵（方案 §15.2，11 行各一测）。隔离夹具于 tests/_artifacts/synthetic/fault/。
 // 本文件零真实 Python（渲染面全注假）——与 flow2-e2e-v3（真 Office 组）可同命令并行跑（C07 IPC 前科纪律）。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -82,6 +84,7 @@ test("FM-01 空done/检查数组缺失：S3 阻断不误判无异常；齐套校
     const { runFlow2S3Service } = await import("../scripts/flow2-s3.mjs");
     return runFlow2S3Service(["--project-root", projectRoot, "--run-dir", runDir, "--caller", "c11-fm"], {
       openRun: openRunFake, dispatch,
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
       execProgram: async (run, spec) => { const s = await dispatch(run, spec.agent, spec.input, { requestId: spec.jobId }); return { ok: s.status === "done", settled: s, retries: 0 }; },
       findLiveProgramTask: async () => undefined,
       answerText: async (run, s) => s.answer ?? "", now: () => Date.now(),
@@ -124,7 +127,7 @@ test("FM-02 旧批准失效：出厂件改动→快照复核拒；旧版本回�
   ip.recordReceipt(runDir, "PKG-ISS-1", { kind: "qa", ok: true, fp: "q1", issueRevision: 1 });
   const pr = ip.promoteToReviewable(runDir, "PKG-ISS-1");
   assert.ok(pr.ok !== false, `可送审前置齐套：${pr.reason ?? "ok"}`);
-  const ap = ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: "H-APPR1", approver: "op" });
+  const ap = ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-APPR1"}`, approver: "op" }).d, approver: "op" });
   assert.ok(ap.ok !== false, `人工批准落账：${ap.reason ?? "ok"}`);
   assert.ok(ip.currentApproval(runDir, "PKG-ISS-1"), "批准在册");
   const issue = readIssueView({ runDir }).issues.get("ISS-1");
@@ -277,7 +280,7 @@ test("FM-09 生成失败/审核失败分别恢复：S5 起草失败不伪造成�
     ip.recordReceipt(runDir, "PKG-ISS-1", { kind: "verifier", ok: true, fp: "v1", issueRevision: 1 });
     ip.recordReceipt(runDir, "PKG-ISS-1", { kind: "qa", ok: true, fp: "q1", issueRevision: 1 });
     assert.ok(ip.promoteToReviewable(runDir, "PKG-ISS-1").ok !== false, "可送审");
-    assert.ok(ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: "H-FM9", approver: "op" }).ok !== false, "人工批准");
+    assert.ok(ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-FM9"}`, approver: "op" }).d, approver: "op" }).ok !== false, "人工批准");
     // 交付 redesign：S5 机械装配需并归结构＋FD 问题底稿（夹具种入，S5 只核在盘与编号）
     mkdirSync(join(projectRoot, "analysis", "问题底稿"), { recursive: true });
     writeFileSync(join(projectRoot, "analysis", "审计发现结构.json"), JSON.stringify({ version: 1, groups: [{ aspect: "合成管理方面", findings: [{ fdId: "FD-1", title: "ISS-1 合成发现", narrative: "ISS-1 合成发现：台账与凭证勾稽差异留痕齐备，证据可回溯至原始资料，内容与获准包版本绑定。", sourceIssues: ["ISS-1"] }] }] }), "utf-8");
@@ -351,6 +354,7 @@ test("FM-09 生成失败/审核失败分别恢复：S5 起草失败不伪造成�
         const tag = lines.find((l) => l.startsWith("报告版本：")).slice(5).trim();
         return { agent, conversationId: "c", requestId: rid, status: "done", answer: JSON.stringify({ schemaVersion: 3, done: true, reportRevision: tag, reviewPolicyHash: header.reviewPolicyHash, coverage: { inputSetHash: header.inputSetHash, packageBindings: header.packageBindings, artifacts: header.artifacts, issueIds: header.issueIds, sections: header.sections }, checks: [] }) };
       }
+      { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
       return { agent, conversationId: "c", requestId: rid, status: "done", answer: JSON.stringify({ done: true }) };
     };
     try {
@@ -362,7 +366,7 @@ test("FM-09 生成失败/审核失败分别恢复：S5 起草失败不伪造成�
       // 修复复核回执 + 缺陷人工销项（修复≠销项：销项要人工决定，matter/text/材料版本全对位才放行）
       badReceipt = false;
       const def = dr.listOpen(fb.runDir, { stage: "S5" })[0];
-      const dec = humanConfirm(fb.runDir, { stage: "S5", g: null, matter: def.defectId, materialVersion: def.objectVersion, text: `关闭缺陷 ${def.defectId}：复核回执修复后复验通过`, approver: "c11-fm" });
+      const dec = syntheticConfirm(fb.runDir, { stage: "S5", g: null, matter: def.defectId, materialVersion: def.objectVersion, text: `关闭缺陷 ${def.defectId}：复核回执修复后复验通过`, approver: "c11-fm" });
       const cl = dr.closeDefect(fb.runDir, def.defectId, { projectRoot: fb.projectRoot, objectVersion: def.objectVersion, decisionId: dec.d, resolution: "复核修复后复验通过" });
       assert.ok(cl.ok, `人工销项放行：${cl.reason ?? "ok"}`);
       const r3 = await runFlow2S5Service(argv2, deps2, lock2);

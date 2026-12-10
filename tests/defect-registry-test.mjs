@@ -1,5 +1,6 @@
 // src/defect-registry.mjs 单元自测（零模型：mkdtemp 夹具，覆盖验收清单 D01—D08 机制层）
 // 运行：node tests/defect-registry-test.mjs
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -191,7 +192,7 @@ const seedClosed = (runDir, defectId, { objectVersion = null } = {}) => {
   const runDir = mkRun();
   const a = R(runDir, { checkId: "H-ONE", level: "P1", text: "临时人工裁定" }, { objectId: "rpt:test", objectVersion: "v1", source: "qa", stage: "S5" }).defect;
   const b = R(runDir, { checkId: "H-TWO", level: "P1", text: "另一个缺陷" }, { objectId: "rpt:test", objectVersion: "v1", source: "qa", stage: "S5" }).defect;
-  const decision = humanConfirm(runDir, { stage: "S5", matter: `${a.objectId}｜defect=${a.defectId}`, materialVersion: "v1", text: `关闭缺陷 ${a.defectId}：逐项裁决`, approver: "synthetic-human" });
+  const decision = syntheticConfirm(runDir, { stage: "S5", matter: `${a.objectId}｜defect=${a.defectId}`, materialVersion: "v1", text: `关闭缺陷 ${a.defectId}：逐项裁决`, approver: "synthetic-human" });
   ok("N4 精确对象加缺陷引用人工裁定可关闭", closeDefect(runDir, a.defectId, { decisionId: decision.d, objectVersion: "v1" }).ok === true);
   ok("N4 相同人工裁定不能消费另一缺陷", closeDefect(runDir, b.defectId, { decisionId: decision.d, objectVersion: "v1" }).ok === false && listOpen(runDir).length === 1);
 }

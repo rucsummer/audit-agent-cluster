@@ -66,6 +66,7 @@ let EV_FP = ""; // 每场景实测证据指纹（freezeEvidence 要求 fp 为真
 const PACK_MIN = { trail: [{ read: "读 evidence/核对明细.xlsx 全量", conclusion: "差异可复现" }], detailTables: [{ table: "核对明细", rows: 1 }] };
 const s3Deps = (fail) => ({
   openRun: async (runDir, opts = {}) => fakeRun(runDir, opts.cwd, s3Deps.receipts),
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
   dispatch: async () => { throw new Error("S3 夹具不应走 dispatch"); },
   answerText: async (r, s) => s.answer ?? "",
   execProgram: async (run, spec) => {

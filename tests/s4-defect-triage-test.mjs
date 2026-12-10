@@ -2,6 +2,8 @@
 // 实案背景：fresh run S4G 复核环把提取层缺陷（2024 1-3月提取失效/9月合计误读/引擎底表未同步影像/源件杂字符）
 // 当底稿可治缺陷反复 rework，~7.9h 三轮预算耗尽仍走现件 S5。本套件钉分流语义与防误分流判据。
 // 形态照 s4-rework-test：假 host 零模型 + xlsx-paper-fixture 真 Excel。
+import { syntheticConfirm } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
@@ -53,6 +55,7 @@ function fixture(t, options = {}) {
   let verifierCalls = 0, reworkCalls = 0, reviews = 0;
   const deps = {
     openRun: async () => ({ runDir, cwd: root, ctx: {}, close: async () => {} }),
+    paperProbes: async () => [], // A1 必需能力桩（假探针零命中，等价旧 if(deps.paperProbes) 跳过）
     answerText: async (_run, settled) => settled.answer,
     spawnPy: async (script, argv) => {
       const out = argv.find((a) => /\.(docx|xlsx)$/i.test(String(a)));
@@ -90,6 +93,7 @@ function fixture(t, options = {}) {
         }
       } else {
         const fx = findingsAnswer({ requestId, prompt, root }); // 交付 redesign：并归段共享夹具
+        { const _rb = handleReviewDispatch(agent, requestId, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
         if (!fx) throw new Error(`意外自测派发：${requestId}`);
         answer = fx;
       }
@@ -125,7 +129,7 @@ test("提取层缺陷＋关键数影像定值核验：不返工、不阻断、�
 });
 
 test("提取层缺陷未核验：不返工、保持阻断待人工补证，立即转待裁随G4（不烧三轮），不拖好包", async (t) => {
-  const f = fixture(t, { mixed: true, checks: () => [extractionItem()], reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }) });
+  const f = fixture(t, { mixed: true, checks: () => [extractionItem()], reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }) });
   const result = await f.run();
   assert.equal(f.counts().reworkCalls, 0, "未核验的提取层缺陷也不返工（待人工补证）");
   assert.equal(f.counts().verifierCalls, 1, "只剩提取层阻断项即转待裁，不开第二三轮白烧");
@@ -189,7 +193,7 @@ test("防误分流③：先登记底稿层后改口提取层 → 身份级拒绝
   const f = fixture(t, {
     badPaper: true, repair: false,
     checks: ({ verifierCalls, wpItem }) => verifierCalls === 1 ? [wpItem] : [{ ...wpItem, ...extractionItem(verifiedImage), checkId: "V-A", owner: "doc-extractor" }],
-    reviewDeliverable: async () => ({ approved: true, decision: "H-SYNTHETIC", clearedBy: "human" }),
+    reviewDeliverable: async (run) => ({ approved: true, decision: syntheticConfirm(run.runDir, { stage: "S4", g: "G4", matter: "合成 G4 批准（夹具）", approver: "op" }).d, clearedBy: "human" }),
   });
   const result = await f.run();
   const d = f.defects().find((x) => x.checkId === "V-A");

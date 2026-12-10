@@ -14,7 +14,7 @@
 // - 缺陷归口沿用段内既有口径（计算错回 S3 责任岗/证据缺口回资料队列/素材错走 C03 受控修改/表达版式留 S4/S5 作者），
 //   本层不新增归口规则，只消费段返回的 awaitingRework/crossJobs 并接 C05 consumeReadyJobs 实际执行。
 // - 旧 _chain.ps1/watchdog 仅为存量运行兼容，本模块不调用、不在活 run 热切换。
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { acquireProjectRunLock } from "./run-lock.mjs";
@@ -26,7 +26,7 @@ import * as dr from "./defect-registry.mjs";
 import { onCaseComplete, recordTelemetry } from "./flow2-telemetry.mjs"; // C10 §14：收官派复盘官 + 遥测事件镜像落账
 import { runFlow2S1Service } from "../scripts/flow2-s1.mjs";
 import { runFlow2S2Service } from "../scripts/flow2-s2.mjs";
-import { runFlow2S3Service } from "../scripts/flow2-s3.mjs";
+import { runFlow2S3Service, readChecks } from "../scripts/flow2-s3.mjs";
 import { runFlow2S4Service } from "../scripts/flow2-s4.mjs";
 import { runFlow2S5Service } from "../scripts/flow2-s5.mjs";
 
@@ -85,11 +85,48 @@ const snapshotOf = (state) => state == null
   : { stage: state.stage, state: state.state, pending: state.pending, artifacts: state.artifacts };
 
 // ── 段调用：argv 装配 + 输入指纹 + 结果引用落盘 ──
-function stageArgv(stage, { projectRoot, runDir, caller, reportOrder }) {
+// A1：S4 入参显式化——片段目录只在确有 frag-*.json 时传（空目录不等于零问题合格）；
+// 零问题分支的覆盖/证否/待核说明从 S3 有效账（readChecks）显式派生，随 --zero-coverage/--exclusion/--pending
+// 显式传递（S4 只在零问题分支消费它们；有片段时这些参数不影响主路径）。
+// S3 有效账也是空的＝不能证明任何程序覆盖：fail-closed 报缺，不伪造零问题说明。
+export function stageArgv(stage, { projectRoot, runDir, caller, reportOrder }) { // export 供 A1 反例测试直测（行为不变）
   const argv = ["--project-root", projectRoot, "--run-dir", runDir, "--caller", caller];
-  if (stage === "S4") { // S3 证实问题片段落点（pilot 同口径）；目录不存在则不带该参（S4 对缺目录 fail-closed 报缺，不猜）
+  if (stage === "S4") {
     const issuesDir = join(projectRoot, "issues");
-    if (existsSync(issuesDir)) argv.push("--issues-dir", issuesDir);
+    const frags = existsSync(issuesDir) ? readdirSync(issuesDir).filter((f) => /^frag-.*\.json$/.test(f)) : [];
+    if (frags.length) argv.push("--issues-dir", issuesDir);
+    const checks = [...readChecks(runDir).values()];
+    if (!frags.length && !checks.length)
+      fail("CASE_S4_NO_COVERAGE", "S4 无输入且 S3 有效账为空：不能证明已执行任何程序覆盖（空目录≠零问题合格）——回 S3 核查执行后再推进");
+    // R2：有效账含 confirmed/finding 但片段文件缺失＝账实不符，阻断（不转零问题、不伪造覆盖）
+    const confirmed = checks.filter((c) => ["confirmed", "finding"].includes(c.conclusion));
+    if (confirmed.length && !frags.length)
+      fail("CASE_S4_FRAGMENT_MISSING", `账实不符：有效核查账含 ${confirmed.length} 项 confirmed/finding（${confirmed.map((c) => c.checkId).join("、")}）但 issues/ 无片段文件——不转零问题；回 S3 补片段或人工核对后再推进`);
+    if (checks.length) {
+      const programs = new Set(checks.map((c) => c.programId));
+      argv.push("--zero-coverage", `本轮共执行 ${programs.size} 条审计程序、${checks.length} 项核查（程序与逐条结论见核查清单/疑点清单）`);
+      for (const c of checks.filter((c) => c.conclusion === "refuted"))
+        argv.push("--exclusion", `${c.checkId}：${c.exclusion ?? "证否"}（检索范围：${c.searchScope ?? "见核查清单"}）`);
+      for (const c of checks.filter((c) => c.conclusion === "insufficient"))
+        argv.push("--pending", `${c.checkId}：${typeof c.gap === "object" && c.gap ? (c.gap.缺什么 ?? JSON.stringify(c.gap)) : (c.gap ?? "资料不足，待补")}`);
+      // R2：suspect 疑点必须显形为待核，不遗漏、不冒充全部完成
+      for (const c of checks.filter((c) => c.conclusion === "suspect"))
+        argv.push("--pending", `${c.checkId}：疑点待核（${c.note ?? "见疑点清单"}）`);
+    }
+    // R2：未执行事项显形——programs.json 在册但有效账无核查记录的程序列入待核（零问题≠全覆盖无异常）
+    const programsPath = join(projectRoot, "deliverables", "programs.json");
+    if (existsSync(programsPath)) {
+      let plan = null;
+      try { plan = JSON.parse(readFileSync(programsPath, "utf-8")); } catch { plan = null; }
+      if (plan == null) {
+        argv.push("--pending", "programs.json 不可解析：未执行覆盖无法对账（人工核对程序清单）");
+      } else {
+        const list = Array.isArray(plan) ? plan : (plan.programs ?? []);
+        const executed = new Set(checks.map((c) => c.programId));
+        for (const p of list.filter((p) => p?.id && !executed.has(p.id)))
+          argv.push("--pending", `${p.id}：未执行（有效核查账无该程序记录——显形待办，不冒充完成）`);
+      }
+    }
   }
   if (stage === "S5" && reportOrder) argv.push("--report-order", reportOrder);
   return argv;

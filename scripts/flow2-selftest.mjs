@@ -8,6 +8,8 @@
 //   J06  往年材料缺失不阻断；传入时登记 source=往年参考 并带主体/期间限制
 //   J07  目录里出现"方案"字样不按文件名照抄——只有 --current-plan 显式传入才登记本期指定方案
 // 运行：node scripts/flow2-selftest.mjs
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "../tests/synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "../tests/review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -111,9 +113,10 @@ const mkDeps = (root, { noticeItems, badPlan = false } = {}) => {
       writeFileSync(join(run.runDir, "中间稿", "附表.md"), APP_MD, "utf-8");
       return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: "ans-plan" };
     }
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
-  const fakeAnswerText = async (run, settled) => answers[settled.answer] ?? "";
+  const fakeAnswerText = async (run, settled) => answers[settled.answer] ?? (typeof settled.answer === "string" && settled.answer.startsWith("{") ? settled.answer : ""); // A3：复核回执（JSON 直文）透传，登记键照旧查表
   const reviewSpy = async (run, opts) => { calls.review.push({ stage: opts.stage, g: opts.g, deliverables: opts.deliverables }); return realReview(run, opts); };
   const renderSpy = async (r) => {
     calls.render.push(r);
@@ -137,7 +140,7 @@ const mkDeps = (root, { noticeItems, badPlan = false } = {}) => {
     if (!wrappedCache.has(rd)) wrappedCache.set(rd, withWritingContract(fakeDispatch, { root, runDir: rd, programs: badPlan ? null : PROG_ARR }));
     return wrappedCache.get(rd)(run, agent, prompt, opts);
   };
-  return { deps: { openRun: fakeOpen, dispatch: recordingDispatch, lightSummary: lightSummaryViaDispatch(recordingDispatch, (s) => fakeAnswerText(null, s)), answerText: fakeAnswerText, reviewDeliverable: reviewSpy, renderMaterialsXlsx: renderSpy, spawnPy: fakeSpawnPy, hrcGate: async () => ({ pass: true, exitCode: 0 }), inspectOffice: async () => ({ ok: true, fake: true }), now: () => Date.now() }, calls };
+  return { deps: { openRun: fakeOpen, abandonRequest: async () => "none", /* A1 必需能力桩 */ dispatch: recordingDispatch, lightSummary: lightSummaryViaDispatch(recordingDispatch, (s) => fakeAnswerText(null, s)), answerText: fakeAnswerText, reviewDeliverable: reviewSpy, renderMaterialsXlsx: renderSpy, spawnPy: fakeSpawnPy, hrcGate: async () => ({ pass: true, exitCode: 0 }), inspectOffice: async () => ({ ok: true, fake: true }), now: () => Date.now() }, calls };
 };
 
 const mkProject = (name, { withMaterials = true, strayPlanFile = false } = {}) => {
@@ -163,7 +166,7 @@ const mkRun = (name, root) => {
   return runDir;
 };
 const confirm = (runDir, stage, g, matter, tag) =>
-  humanConfirm(runDir, { stage, g, matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "selftest-op" });
+  syntheticConfirm(runDir, { stage, g, matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "selftest-op" }); // R1：合成可信通道
 const decisions = (runDir) => {
   const f = join(runDir, "盲测_decisions.jsonl");
   return existsSync(f) ? readFileSync(f, "utf-8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -209,7 +212,7 @@ const dispatchCount = (calls, pred) => calls.dispatch.filter(pred).length;
   }
 
   // G2 人工通道确认后重跑同命令（幂等：零重复派发）
-  confirm(runDir, "S1", "G2", "审计通知书与资料清单确认");
+  confirm(runDir, "S1", "G2", "审计通知书与资料清单确认", r1.review?.matterTag); // A2：S1 批准绑出厂件快照，确认携带现行批次标签（段返回现取）
   const r2 = await runFlow2S1(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
   ok("S1 重跑经人工确认账通过（clearedBy=human）", r2.review.approved === true && r2.review.clearedBy === "human");
   ok("S1 重跑零重复派发（job 账同号同参复用）", dispatchCount(calls, (d) => d.requestId === "flow2-s1:notice-draft") === 1);
@@ -243,7 +246,7 @@ const dispatchCount = (calls, pred) => calls.dispatch.filter(pred).length;
     // J05：已分析回执可回溯到实际阅读（job 账 done + 摘要非空）
     const it = analyzed.find((i) => i.name === "资料/银行对账单.xlsx");
     const jobId = it.receipts.analyzed[0]?.jobId;
-    ok("已分析回执带实读 jobId（J05）", /^flow2-s2:read:M-\d+$/.test(jobId ?? "") && it.summary.length > 0);
+    ok("已分析回执带实读 jobId（J05）", /^flow2-s2:read:M-\d+:[0-9a-f]+$/.test(jobId ?? "") && it.summary.length > 0);
     ok("实读 job 在任务账为 done（回溯到实际阅读）", resultOf(runDir, jobId)?.status === "done");
   }
   ok("方案+程序+附表同版落盘（md 中间稿在 runDir，Word/Excel 出厂件在 deliverables）",
@@ -298,8 +301,8 @@ const dispatchCount = (calls, pred) => calls.dispatch.filter(pred).length;
     { name: "ERP 导出的采购订单数据", note: "覆盖审计期间全量", existing: false },
   ];
   const { deps, calls } = mkDeps(root, { noticeItems });
-  await runFlow2S1(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
-  confirm(runDir, "S1", "G2", "审计通知书与资料清单确认");
+  const ra2 = await runFlow2S1(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
+  confirm(runDir, "S1", "G2", "审计通知书与资料清单确认", ra2.review?.matterTag); // A2：S1 批准绑出厂件快照
   const rb = await runFlow2S1(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
   ok("B：S1 无资料目录照常跑（已有盘点为空）", rb.ok === true && rb.existing === 0);
 
@@ -334,7 +337,7 @@ const dispatchCount = (calls, pred) => calls.dispatch.filter(pred).length;
   await runFlow2S2(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--current-plan", planFile], deps);
   const it = reg.list(root).find((i) => i.source === "本期指定方案");
   ok("--current-plan 传入才登记本期指定方案（J07）", !!it && /用户指令经 --current-plan 传入/.test(it.note));
-  ok("本期指定方案按解析角色（plan-writer）实读", it.agent === "plan-writer" && dispatchCount(calls, (d) => d.requestId === `flow2-s2:read:${it.itemId}` && d.agent === "plan-writer") === 1);
+  ok("本期指定方案按解析角色（plan-writer）实读", it.agent === "plan-writer" && dispatchCount(calls, (d) => d.requestId.startsWith(`flow2-s2:read:${it.itemId}:`) && d.agent === "plan-writer") === 1);
   // 反例：路径不存在 = 明确报缺，不猜
   let missErr = null;
   await runFlow2S2(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--current-plan", join(root, "不存在.docx")], deps).catch((e) => { missErr = e; });

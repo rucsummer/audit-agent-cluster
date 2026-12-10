@@ -1,4 +1,5 @@
 // 只用隔离源件和假 host；正常片段必须由生产 S3 产生，不补造兼容片段或调用审批接口。
+import { syntheticConfirm } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
@@ -62,6 +63,7 @@ function fixture(t, { v3 = false } = {}) {
     }
     const deps = {
       openRun: async () => ({ runDir, cwd: root, root: { id: "fake-root", commit: async (fn) => fn({ doc: async () => ({ receipts: [] }) }) }, ctx: {}, close: async () => {} }),
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
       findLiveProgramTask: async () => undefined,
       execProgram: async (_run, spec) => {
         if (!spec.jobId.startsWith("flow2-s3:exec:") && !spec.jobId.startsWith("flow2-s3:scribe-gap:")) throw new Error(`意外派发 ${spec.jobId}`);
@@ -243,11 +245,15 @@ async function deliveryFixture(fx) {
   const draftFile = join(runDir, "中间稿", "审计发现.md");
   const header = { reviewPolicyHash: reviewPolicyHashOf(), inputSetHash: computeInputSetHash(reportInputs), packageBindings: packages, artifacts: [{ file: draftFile.replace(/\\/g, "/"), sha256: sha(readFileSync(draftFile)) }, ...reportFiles.map((file) => ({ file, sha256: sha(readFileSync(join(root, file))) }))], issueIds: ["ISS-1"], sections: REPORT_SECTIONS };
   bindTask(`flow2-s5:verify:${tag}:${sha(JSON.stringify(header)).slice(0, 8)}`, "verifier", `【绑定头】\n${JSON.stringify(header)}`, JSON.stringify({ schemaVersion: 3, done: true, reportRevision: tag, reviewPolicyHash: header.reviewPolicyHash, coverage: { inputSetHash: header.inputSetHash, packageBindings: packages, artifacts: header.artifacts, issueIds: header.issueIds, sections: REPORT_SECTIONS }, checks: [] }), join(runDir, "flow2-s5-snaps", "verify.json"));
+  const tg1 = syntheticConfirm(runDir, { stage: "S2", g: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snap.snapshotHash}`, approver: "仅隔离夹具" });
+  const tg4 = syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `获准问题｜${tag}`, approver: "仅隔离夹具" });
+  const tg5 = syntheticConfirm(runDir, { stage: "S5", g: "G5", matter: `报告批准｜${tag}｜snap:${snap.snapshotHash}`, approver: "仅隔离夹具" });
+  const tg6 = syntheticConfirm(runDir, { stage: "S5", g: "G6", matter: "报告沟通完成确认", approver: "仅隔离夹具", bindings: { reportRevision: tag, g5Decision: "FIX-G5" } });
   const decisions = [
-    { d: "FIX-G1", stage: "S2", gate: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snap.snapshotHash}`, at: "2026-11-21T00:00:00Z" },
-    { d: "FIX-G4", stage: "S4", gate: "G4", matter: `获准问题｜${tag}`, at: "2026-11-22T01:00:00Z" },
-    { d: "FIX-G5", stage: "S5", gate: "G5", matter: `报告批准｜${tag}｜snap:${snap.snapshotHash}`, at: "2026-11-22T02:00:00Z" },
-    { d: "FIX-G6", stage: "S5", gate: "G6", matter: `报告沟通完成确认｜报告版本 ${tag}`, at: "2026-11-22T03:00:00Z" },
+    { d: "FIX-G1", stage: "S2", gate: "G1", matter: `方案批准｜S2方案批:12345678｜snap:${s2Snap.snapshotHash}`, at: "2026-11-21T00:00:00Z", trustedRef: tg1.trustedRef },
+    { d: "FIX-G4", stage: "S4", gate: "G4", matter: `获准问题｜${tag}`, at: "2026-11-22T01:00:00Z", trustedRef: tg4.trustedRef },
+    { d: "FIX-G5", stage: "S5", gate: "G5", matter: `报告批准｜${tag}｜snap:${snap.snapshotHash}`, at: "2026-11-22T02:00:00Z", trustedRef: tg5.trustedRef },
+    { d: "FIX-G6", stage: "S5", gate: "G6", matter: "报告沟通完成确认", at: "2026-11-22T03:00:00Z", trustedRef: tg6.trustedRef, bindings: { reportRevision: tag, g5Decision: "FIX-G5" } },
   ].map((d) => ({ ...d, channel: "human", flowVersion: "flow-v2", type: "confirm", approver: "仅隔离夹具", text: "仅夹具确认通过" }));
   put(join(runDir, "盲测_decisions.jsonl"), decisions.map(JSON.stringify).join("\n") + "\n");
   const prompts = [];

@@ -7,6 +7,8 @@
 //   G6   沟通完成确认与批准分离：只认人工通道且时序在 G5 批准之后的确认账；runner 不自签
 //   J15  报告内容与获准 packageRevision 绑定（prompt 断言批准账与版本）
 // 运行：node scripts/flow2-s5-selftest.mjs
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "../tests/synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "../tests/review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { PY } from "../src/py-cmd.mjs";
 import { tmpdir } from "node:os";
@@ -15,7 +17,7 @@ import { runFlow2S5, approvedPackages, reportTagOf, s5ExitGate } from "./flow2-s
 import { write疑点清单, whenXlsxIdle } from "../src/deliverables.mjs";
 import { acquire, readLease } from "../src/control.mjs";
 import { spawnSync } from "node:child_process";
-import { humanConfirm } from "../src/gates.mjs";
+import { humanConfirm, listDecisions } from "../src/gates.mjs";
 import { listJobs } from "../src/job-ledger.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
 import * as ip from "../src/issue-package.mjs";
@@ -47,7 +49,7 @@ const mkApproved = (runDir, issueId) => {
   ip.recordReceipt(runDir, pid, { kind: "verifier", ok: true, fp: "v1", issueRevision: 1 });
   ip.recordReceipt(runDir, pid, { kind: "qa", ok: true, fp: "q1", issueRevision: 1 });
   ip.promoteToReviewable(runDir, pid);
-  ip.recordHumanApproval(runDir, pid, { d: `H-${issueId}PASS`, approver: "op" });
+  ip.recordHumanApproval(runDir, pid, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${`H-${issueId}PASS`}`, approver: "op" }).d, approver: "op" });
   seedFindings(readLease(runDir).identity.projectRoot, [issueId]); // 交付 redesign：S5 消费 S4 并归结构＋FD 问题底稿
   return pid;
 };
@@ -61,7 +63,7 @@ const seedFindings = (root, issueIds) => {
   const r = spawnSync(PY.cmd, [...PY.args, "-c", py, JSON.stringify(files)], { encoding: "utf-8" });
   if (r.status !== 0) throw new Error(`seedFindings xlsx 失败：${r.stderr}`);
 };
-const confirm = (runDir, g, matter, tag) => humanConfirm(runDir, { stage: "S5", g, matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "selftest-op" });
+const confirm = (runDir, g, matter, tag) => syntheticGateConfirm(runDir, { stage: "S5", g, matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "selftest-op" }); // R1：合成可信通道（G6 自动解析精确绑定）
 
 const reviewCalls = [];
 const mkDeps = (root, cfg = {}) => {
@@ -101,7 +103,8 @@ const mkDeps = (root, cfg = {}) => {
       };
       return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify(receipt) };
     }
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const fakeOpen = async (runDir, opts = {}) => ({
     ctx: {}, cwd: opts.cwd, runDir, control: undefined,
@@ -135,7 +138,7 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   const pid = mkApproved(runDir, "ISS-1");
   const { deps, calls } = mkDeps(root);
   const r = await runFlow2S5(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
-  ok("listedOnly 返回获准包清单", r.listedOnly === true && r.approved.length === 1 && r.approved[0].packageId === pid && r.approved[0].packageRevision === 1 && r.approved[0].approval === "H-ISS-1PASS");
+  ok("listedOnly 返回获准包清单", r.listedOnly === true && r.approved.length === 1 && r.approved[0].packageId === pid && r.approved[0].packageRevision === 1 && r.approved[0].approval === ip.currentApproval(runDir, pid).d);
   ok("不产报告（中间稿/PPT 均不存在）", !existsSync(join(runDir, "中间稿", "审计发现.md")) && !existsSync(join(root, "analysis", "PPT汇报内容.md")));
   ok("零派发（查看草稿不出报告）", calls.dispatch.length === 0);
   ok("报告版本状态未建", !existsSync(join(runDir, "s5-report.json")));
@@ -157,7 +160,7 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   await runFlow2S5(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--report-order", "出报告"], deps).catch((e) => { err = e; });
   ok("可送审（未人工已审改）→ 拒", err && err.code === "REJECTED" && /无「人工已审改」/.test(err.message));
   // 批准后换版 → 旧批准失效 → 也算状态不够
-  ip.recordHumanApproval(runDir, r0.package.packageId, { d: "H-TMP1", approver: "op" });
+  ip.recordHumanApproval(runDir, r0.package.packageId, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-TMP1"}`, approver: "op" }).d, approver: "op" });
   ip.bumpIssueRevision(runDir, "ISS-1", { reason: "人改金额" }); // 批准清空、回编制
   let err2 = null;
   await runFlow2S5(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--report-order", "出报告"], deps).catch((e) => { err2 = e; });
@@ -178,7 +181,7 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   ok("G5 停点一次", reviewCalls.filter((c) => c.g === "G5").length === g5Before + 1);
   ok("审计发现中间稿+PPT 落盘", existsSync(join(runDir, "中间稿", "审计发现.md")) && existsSync(join(root, "analysis", "PPT汇报内容.md")));
   const verifyPrompt = calls.dispatch.find((d) => d.requestId.startsWith("flow2-s5:verify:"))?.prompt ?? "";
-  ok("J15 绑定：复核 prompt 含批准账与获准版本（机械装配后由复核绑定头承载）", verifyPrompt.includes("H-ISS-1PASS") && verifyPrompt.includes("ISS-1：v1/p1"));
+  ok("J15 绑定：复核 prompt 含批准账与获准版本（机械装配后由复核绑定头承载）", verifyPrompt.includes(ip.currentApproval(runDir, pid).d) && verifyPrompt.includes("ISS-1：v1/p1"));
   const tag0 = reportTagOf(runDir, [pid], 0);
   confirm(runDir, "G5", "报告批准", snapTagOf(runDir, pid));
   const r2 = await runFlow2S5(argv, deps);
@@ -186,7 +189,8 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   ok("G6 未确认 → awaitingCommunication（沟通≠批准）", r2.awaitingCommunication === true && /G6/.test(r2.guidance ?? ""));
   ok("G5 后重跑零重复起草（版本未变）", dispatchCount(calls, (r) => r.startsWith("flow2-s5:ppt:")) === 1 && dispatchCount(calls, (r) => r.startsWith("flow2-s5:rev:")) === 0);
   await sleep(3);
-  confirm(runDir, "G6", "报告沟通完成确认", tag0);
+  // A2：G6 绑定当前报告版本（批次位即报告版本）＋确切 G5 决定号
+  confirm(runDir, "G6", `报告沟通完成确认｜基于 G5 决定 ${listDecisions(runDir).find((d) => d.gate === "G5" && d.channel === "human")?.d}`, tag0);
   const r3 = await runFlow2S5(argv, deps);
   ok("G6 确认后整条链完成（ok+g6 账）", r3.ok === true && typeof r3.g6 === "string" && r3.reportRevision === tag0);
 }
@@ -215,13 +219,13 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   ip.recordReceipt(runDir, pid, { kind: "verifier", ok: true, fp: "v2", issueRevision: 2 });
   ip.recordReceipt(runDir, pid, { kind: "qa", ok: true, fp: "q2", issueRevision: 2 });
   ip.promoteToReviewable(runDir, pid);
-  ip.recordHumanApproval(runDir, pid, { d: "H-ISS-1REAPPR", approver: "op" });
+  ip.recordHumanApproval(runDir, pid, { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-ISS-1REAPPR"}`, approver: "op" }).d, approver: "op" });
   const r2 = await runFlow2S5(argv, deps);
   ok("旧报告版本作废留痕（obsolete 账）", readFileSync(join(runDir, "s5-report-obsolete.jsonl"), "utf-8").split(/\r?\n/).filter(Boolean).some((l) => JSON.parse(l).reportRevision === tagV1 && /作废/.test(JSON.parse(l).reason)));
   ok("按新获准版本重出（新 reportRevision + 二次装配 PPT）", r2.reportRevision !== tagV1 && r2.reportRevision.includes(":c0") === false && dispatchCount(calls, (r) => r.startsWith("flow2-s5:ppt:")) === 2);
   ok("重出后回到 G5 停线（awaitingClearance）", r2.review?.awaitingClearance === true);
   const lastVerify = calls.dispatch.filter((d) => d.requestId.startsWith("flow2-s5:verify:")).at(-1)?.prompt ?? "";
-  ok("新复核 prompt 绑新批准账与 v2/p2", lastVerify.includes("H-ISS-1REAPPR") && lastVerify.includes("ISS-1：v2/p2"));
+  ok("新复核 prompt 绑新批准账与 v2/p2", lastVerify.includes(ip.currentApproval(runDir, pid).d) && lastVerify.includes("ISS-1：v2/p2"));
   const oldDefect = dr.readDefects(runDir).defects.get(open[0].defectId);
   ok("旧报告作废不冒充质量验收，缺陷留原历史", JSON.stringify(oldDefect) === JSON.stringify(open[0]));
 }
@@ -246,7 +250,7 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   ok("内容版翻版后旧 G5 确认不命中 → 再停线（F03/E05）", r2.review?.awaitingClearance === true && r2.reportRevision === reportTagOf(runDir, [pid], 1));
   confirm(runDir, "G5", "报告批准", snapTagOf(runDir, pid));
   await sleep(3);
-  confirm(runDir, "G6", "报告沟通完成确认", reportTagOf(runDir, [pid], 1));
+  confirm(runDir, "G6", `报告沟通完成确认｜基于 G5 决定 ${listDecisions(runDir).filter((d) => d.gate === "G5" && d.channel === "human").at(-1)?.d}`, reportTagOf(runDir, [pid], 1)); // A2：绑定当前报告版本＋确切 G5 决定（取最新 G5）
   const r3 = await runFlow2S5(argv, deps);
   ok("新内容版 G5+G6 后完成", r3.ok === true && r3.reportRevision === reportTagOf(runDir, [pid], 1));
 }
@@ -286,7 +290,7 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   const r2 = await runFlow2S5(argv, deps);
   ok("早于 G5 的 G6 不认（仍 awaitingCommunication）", r2.review?.approved === true && r2.awaitingCommunication === true);
   await sleep(3);
-  confirm(runDir, "G6", "报告沟通完成确认", tag0);
+  confirm(runDir, "G6", `报告沟通完成确认｜基于 G5 决定 ${listDecisions(runDir).filter((d) => d.gate === "G5" && d.channel === "human").at(-1)?.d}`, tag0); // A2：绑定当前报告版本＋确切 G5 决定
   const r3 = await runFlow2S5(argv, deps);
   ok("晚于 G5 的 G6 认账 → 完成", r3.ok === true);
 }

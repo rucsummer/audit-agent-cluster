@@ -52,10 +52,11 @@ export function recordTelemetry(event, { runDir } = {}) {
     eventId: event.eventId, projectId: event.projectId ?? null, runId: event.runId ?? null,
     jobId: event.jobId ?? null, attemptId: event.attemptId ?? null, kind: event.kind,
     start, end, durationMs: end - start,
+    stage: event.stage ?? null, inputVersion: event.inputVersion ?? null, // 阶段/输入版本随事件（计量口径：job/attempt/阶段/输入版本四件套）
+    start, end, durationMs: end - start,
     usage: event.usage ?? null, cost: event.cost ?? null,
     ...(event.note ? { note: event.note } : {}),
   };
-  if (!runDir) return { ok: true, deduped: false, stored: false };
   const existing = readTelemetryLog(runDir);
   if (existing.some((e) => e.eventId === rec.eventId)) return { ok: true, deduped: true, stored: false };
   mkdirSync(runDir, { recursive: true });
@@ -232,4 +233,101 @@ export function onCaseComplete({ runDir, state, result, deps = {}, now } = {}) {
   const dispatchFn = deps.dispatchRetrospective ?? ((rd, p, opts) => dispatchRetrospective(rd, p, opts));
   const r = dispatchFn(runDir, payload, { now });
   return { ...r, payload };
+}
+
+// ── 第 0 步计量接线（2026-12-07 正确性整改批）：执行入口的真实埋点 + 运行级汇总报告 ──
+// 纪律：遥测是观察面不是业务闸——记录失败只告警，绝不阻断/改变业务路径（同 guardrails ③ 口径）。
+
+/** best-effort 登记：遥测写坏不挡主线（fail-open 仅限观察面；业务账仍 fail-closed）。 */
+export function noteTelemetry(event, { runDir } = {}) {
+  if (!runDir) return { ok: false, skipped: true };
+  try { return recordTelemetry(event, { runDir }); }
+  catch (e) { console.warn(`[telemetry] 登记失败（不挡主线）：${String(e?.message ?? e).slice(0, 140)}`); return { ok: false, reason: String(e?.message ?? e) }; }
+}
+
+/** 阶段从 jobId 前缀派生（flow2-sN:* → SN；其余 → other），报告分阶段口径用。 */
+export const stageOfJobId = (jobId) => {
+  const m = /^flow2-(s\d)/i.exec(String(jobId ?? ""));
+  return m ? m[1].toUpperCase() : "other";
+};
+
+const RATE_LIMIT_RE = /429|rate.?limit|too many request|限流/i;
+
+/**
+ * 派发计量单点（settleDispatch / S5 markConsumed 路径 / 各 dispatchJob 复用分支共用）：
+ * 一次派发落两条事件——排队（受理→开跑）与模型（开跑→落定）；复用命中只落零时长 cache-hit 事件。
+ * usage 在派发层不可取得（消息级 usage 由 guardrails ③ 落 budget-telemetry.jsonl，按 conversationId 对碰），
+ * 此处 usage 恒 null 而不填零——未知不填零。
+ */
+export function recordDispatchTelemetry(runDir, { jobId, attemptId = null, createdAt = null, startedAt = null, end = null, ok = null, status = null, note = "", reused = false, usage = null } = {}) {
+  if (!runDir || !jobId) return;
+  const stage = stageOfJobId(jobId);
+  const endMs = end ?? Date.now();
+  if (reused) {
+    noteTelemetry({ eventId: `cache:${jobId}${attemptId ? `@a${attemptId}` : ""}`, jobId, attemptId, kind: "model", stage, start: endMs, end: endMs, usage: null, note: `cache-hit（同号同参复用/快照恢复，零重派零双费）` }, { runDir });
+    return;
+  }
+  if (createdAt != null && startedAt != null && Number.isFinite(Date.parse(createdAt)) && startedAt >= Date.parse(createdAt)) {
+    noteTelemetry({ eventId: `queue:${jobId}${attemptId ? `@a${attemptId}` : ""}`, jobId, attemptId, kind: "wait", stage, start: Date.parse(createdAt), end: startedAt, note: "排队（受理→开跑）" }, { runDir });
+  }
+  if (startedAt != null && endMs >= startedAt) {
+    const bits = [status ?? (ok === true ? "done" : ok === false ? "failed" : null), note].filter(Boolean);
+    const text = bits.join("｜");
+    noteTelemetry({
+      eventId: `model:${jobId}${attemptId ? `@a${attemptId}` : ""}:${startedAt}`, jobId, attemptId, kind: "model", stage,
+      start: startedAt, end: endMs, usage,
+      note: `${RATE_LIMIT_RE.test(text) ? "429/限流｜" : ""}${text}`.replace(/｜$/, ""),
+    }, { runDir });
+  }
+}
+
+/** 预算遥测（guardrails ③ budget-telemetry.jsonl）聚合：usage 的真实来源。坏行跳过（观察面不 fail-closed）。 */
+export function readBudgetTelemetry(runDir) {
+  const p = join(runDir, "budget-telemetry.jsonl");
+  if (!existsSync(p)) return [];
+  return readFileSync(p, "utf-8").split(/\r?\n/).filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+}
+
+/**
+ * 运行级计量报告（A/B 对照与段决算用）：
+ * - 六维分账（summarizeTelemetry）＋ 墙钟（首事件 start → 末事件 end）与累计工时（各事件 durationMs 求和）分列；
+ * - 分阶段（jobId 前缀）、缓存命中（cache-hit 事件数）、重试（kind=retry，含重派原因）、失败（模型事件非 done）、
+ *   429/限流计数、人审等待（kind=human_review）分别报告；
+ * - usage 取自 budget-telemetry.jsonl（消息级真实差分）并标注口径：token 差分≠费用，费用未知不填零；
+ * - 失败及恢复开销全部在账（retry/failed 事件不从统计剔除）。
+ */
+export function summarizeRunTelemetry(runDir) {
+  const events = readTelemetryLog(runDir);
+  const summary = summarizeTelemetry(events);
+  const starts = events.map((e) => e.start), ends = events.map((e) => e.end);
+  const wallMs = events.length ? Math.max(...ends) - Math.min(...starts) : 0;
+  const workMs = events.reduce((s, e) => s + e.durationMs, 0); // 累计工时（并行段会大于墙钟，不相加原则只约束跨维费用）
+  const byStage = {};
+  for (const e of events) {
+    const st = e.stage ?? stageOfJobId(e.jobId);
+    byStage[st] ??= { count: 0, durationMs: 0 };
+    byStage[st].count++; byStage[st].durationMs += e.durationMs;
+  }
+  const cacheHits = events.filter((e) => /cache-hit/.test(e.note ?? ""));
+  const failures = events.filter((e) => e.kind === "model" && !/cache-hit/.test(e.note ?? "") && !/(^|｜)done(｜|$)/.test(e.note ?? ""));
+  const throttled = events.filter((e) => /429|限流/.test(e.note ?? ""));
+  const budget = readBudgetTelemetry(runDir);
+  const usage = budget.reduce((s, r) => ({ input: s.input + (r.input ?? 0), output: s.output + (r.output ?? 0), reasoning: s.reasoning + (r.reasoning ?? 0) }), { input: 0, output: 0, reasoning: 0 });
+  const stopReasons = {};
+  for (const r of budget) { const k = r.stopReason ?? "unknown"; stopReasons[k] = (stopReasons[k] ?? 0) + 1; }
+  return {
+    runDir,
+    wall: events.length ? { start: new Date(Math.min(...starts)).toISOString(), end: new Date(Math.max(...ends)).toISOString(), wallMs } : { wallMs: 0 },
+    workMs, // 累计工时（并行不归并）
+    kinds: summary.kinds, totals: summary.totals,
+    byStage,
+    cacheHits: { count: cacheHits.length, savedNote: "缓存命中＝未重派（首跑/缓存命中/崩溃续跑由本字段与 fresh 模型事件分列）" },
+    freshModelCalls: events.filter((e) => e.kind === "model" && !/cache-hit/.test(e.note ?? "")).length,
+    failures: { count: failures.length, events: failures.map((e) => ({ jobId: e.jobId, note: e.note ?? null, durationMs: e.durationMs })) },
+    throttled429: { count: throttled.length },
+    humanReview: summary.kinds.human_review,
+    usage: { ...usage, source: "budget-telemetry.jsonl（消息级差分）", note: "token 差分≠费用；费用未接计费模型，不估算不填零" },
+    stopReasons,
+    costUsd: null, costNote: "费用未知：未接计费模型（不估算、不填零）",
+  };
 }

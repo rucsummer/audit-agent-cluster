@@ -4,10 +4,11 @@
 //   B. durable 接线（runFlow2S2＋假 lightSummary）：台账 executor 回执/快照恢复不重派/旧格式快照兼容/
 //      失败落缺口不停线/主清单单写者无丢失。
 // 运行：node --test tests/s2-light-summary-test.mjs
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import { PY } from "../src/py-cmd.mjs";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -15,7 +16,8 @@ import {
   buildCorpusIndex, directResolve, summarizeMaterial, assembleCorpus, callTextModel,
   validateSummary, writerPrompt, LIGHT_SUMMARY_MODEL, CORPUS_CHAR_BUDGET,
 } from "../src/light-summary.mjs";
-import { runFlow2S2 } from "../scripts/flow2-s2.mjs";
+import { runFlow2S2, readSnapshotPath } from "../scripts/flow2-s2.mjs";
+import { corpusFingerprint } from "../src/light-summary.mjs";
 import { acquire } from "../src/control.mjs";
 import { getJob, listJobs } from "../src/job-ledger.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
@@ -210,6 +212,7 @@ const mkS2Fixture = (t, names) => {
     inspectOffice: async () => ({ ok: true, fake: true }),
     reviewDeliverable: (run, o) => realReview(run, o),
     now: () => Date.now(),
+    lightSummaryModel: "fixture-light", // R6：显式模型身份（不以 seam 存在推导）
     dispatch: null, // 下方包装后注入（新契约写手走 withWritingContract）
   };
   const PROG_ARR = [{ id: "P001", 事项名称: "采购订单与入库核对", 责任角色: "audit-scientist", 前置依赖: [], 风险依据: "夹具" }];
@@ -232,7 +235,8 @@ const mkS2Fixture = (t, names) => {
         writeFileSync(join(runDir, "中间稿", "附表.md"), APP_MD, "utf-8");
         return { status: "done", conversationId: "c-app", answer: "ans-plan" };
       }
-      throw new Error(`意外派发：${requestId}`);
+    { const _rb = handleReviewDispatch(agent, requestId, _prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   deps.dispatch = withWritingContract(handler, { root, runDir, programs: PROG_ARR });
   const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"];
@@ -243,9 +247,9 @@ const fakeLight = (calls, { failFor = new Set(), delayMs = 0, answerOf, skipFile
   calls.push({ itemId: item.itemId, jobId });
   if (delayMs) await delay(delayMs);
   if (failFor.has(item.itemId)) throw new Error("夹具注入：解析文本缺失");
-  const rel = `extracted/x/${item.itemId}.md`;
+  const rel = `fixture-parsed/x/${item.itemId}.md`; // A4：夹具解析产物落非语料目录（语料指纹跨 run 稳定，恢复幂等才可测）
   // C6：回执声明的解析产物指针须真实在盘非空——夹具同契约（skipFile 注入"指针不在盘"反例）
-  if (!skipFile) { mkdirSync(join(root, "extracted", "x"), { recursive: true }); writeFileSync(join(root, rel), `夹具解析文本：${item.name}`, "utf-8"); }
+  if (!skipFile) { mkdirSync(join(root, "fixture-parsed", "x"), { recursive: true }); writeFileSync(join(root, rel), `夹具解析文本：${item.name}`, "utf-8"); }
   return { text: answerOf ? answerOf(item) : summaryJson(item.itemId), model: "fixture-light", files: [{ rel, chars: 100, truncated: false }] };
 };
 
@@ -257,8 +261,9 @@ test("durable：轻量实读进 jobs.jsonl（executor/model/files 回执），�
   assert.equal(r.review?.awaitingClearance, true, "全链跑到 G1");
   assert.equal(calls.length, 3);
   for (const it of reg.list(f.root)) {
-    const jobId = `flow2-s2:read:${it.itemId}`;
-    const job = getJob(f.runDir, jobId);
+    const job = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it.itemId}:`)); // A4：身份带指纹后缀
+    assert.ok(job, `${it.itemId} 实读任务在册`);
+    const jobId = job.jobId;
     assert.equal(job.status, "done", `${jobId} 台账 done`);
     const rc = job.receipts.find((x) => x.gate === "dispatch" && x.status === "done");
     assert.equal(rc.executor, "light-summary");
@@ -269,7 +274,7 @@ test("durable：轻量实读进 jobs.jsonl（executor/model/files 回执），�
     const arc = it.receipts.analyzed[0];
     assert.equal(arc.jobId, jobId, "主清单回执挂实读 jobId（J05）");
     assert.equal(arc.executor, "light-summary");
-    const snap = JSON.parse(readFileSync(join(f.runDir, "flow2-s2-reads", `${it.itemId}.json`), "utf-8"));
+    const snap = JSON.parse(readFileSync(readSnapshotPath(f.runDir, jobId), "utf-8")); // R6：快照按任务身份命名
     assert.equal(snap.executor, "light-summary");
     assert.ok(snap.text.includes("定位摘要"));
   }
@@ -306,8 +311,9 @@ test("旧格式快照（agent 会话链产物，无 executor 字段）兼容恢�
   f.deps.lightSummary = fakeLight(calls);
   await runFlow2S2(f.argv, f.deps);
   const it0 = reg.list(f.root)[0];
-  const snapPath = join(f.runDir, "flow2-s2-reads", `${it0.itemId}.json`);
-  writeFileSync(snapPath, JSON.stringify({ text: summaryJson(it0.itemId, "旧会话链摘要：覆盖 2023 全年。"), conversationId: "c-old-agent" }, null, 2), "utf-8");
+  const job0 = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it0.itemId}:`));
+  const snapPath = readSnapshotPath(f.runDir, job0.jobId); // R6：快照按任务身份命名
+  writeFileSync(snapPath, JSON.stringify({ text: summaryJson(it0.itemId, "旧会话链摘要：覆盖 2023 全年。"), conversationId: "c-old-agent", corpusFp: corpusFingerprint(f.root).fp }, null, 2), "utf-8"); // 旧格式无 jobId/contentFp → 语料指纹兜底（仅旧 run）
   const ledgerPath = join(f.root, "资料清单", "主清单.json");
   const rec = JSON.parse(readFileSync(ledgerPath, "utf-8"));
   rec.items[0].status = "已到位";
@@ -333,7 +339,8 @@ test("轻量实读失败：job failed 留因、主清单不推进、缺口清单
   f.deps.lightSummary = fakeLight(calls, { failFor: new Set([failId]) });
   const r = await runFlow2S2(f.argv, f.deps);
   assert.equal(r.review?.awaitingClearance, true, "单件实读失败不停线");
-  const job = getJob(f.runDir, `flow2-s2:read:${failId}`);
+  const job = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${failId}:`)); // A4：身份带指纹后缀
+  assert.ok(job, "失败件任务在册");
   assert.equal(job.status, "failed");
   assert.ok(job.failReason.includes("轻量摘要失败"));
   const failed = reg.list(f.root).find((i) => i.itemId === failId);
@@ -369,7 +376,9 @@ test("夹具适配器：lightSummaryViaDispatch 路由回假 dispatch 的 read �
   };
   f.deps.lightSummary = lightSummaryViaDispatch(fakeDispatch);
   await runFlow2S2(f.argv, f.deps);
-  assert.deepEqual(seen, [{ agent: "doc-extractor", requestId: "flow2-s2:read:M-001" }]);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].agent, "doc-extractor");
+  assert.ok(seen[0].requestId.startsWith("flow2-s2:read:M-001:"), "路由回 read 分支（身份带指纹后缀）：" + seen[0].requestId); // A4
   assert.equal(reg.list(f.root)[0].status, "已分析");
 });
 
@@ -384,7 +393,7 @@ ${JSON.stringify({ itemId: item.itemId, summary: "", limits: "", done: true })}`
   f.deps.lightSummary = fakeLight([], { answerOf: emptySummary });
   const r = await runFlow2S2(f.argv, f.deps);
   assert.equal(r.review?.awaitingClearance, true, "单件登记被拒不收线");
-  assert.equal(getJob(f.runDir, `flow2-s2:read:${badId}`).status, "done", "契约层（done:true）过，登记面独立核验");
+  assert.equal(listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${badId}:`))?.status, "done", "契约层（done:true）过，登记面独立核验"); // A4：身份带指纹后缀
   assert.equal(reg.get(f.root, badId).status, "已到位", "空摘要不得冒充已读/已分析");
   const gapFile = readFileSync(join(f.root, "analysis", "资料缺口清单.md"), "utf-8");
   assert.ok(gapFile.includes("采购结算资料乙") && gapFile.includes("实读登记核验未过") && gapFile.includes("摘要为空"));
@@ -422,4 +431,169 @@ test("C6：P1 sidecar 合流——l2 有 parser_version/confidence 时随 analyz
   const it = reg.list(f.root)[0];
   assert.equal(it.status, "已分析");
   assert.deepEqual(it.receipts.analyzed[0].parser, [{ file: rel, parser_version: "mineru@2.5", pages: 12, confidence: 0.93 }]);
+});
+
+// ── A4 集成反例（2026-12-07 正确性整改）：崩溃窗口与快照对账 ──
+test("A4 崩溃窗口：job done 而结果快照缺失 → 明确对账报缺，不补造历史证明", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  const calls = [];
+  f.deps.lightSummary = fakeLight(calls);
+  await runFlow2S2(f.argv, f.deps);
+  const it = reg.list(f.root)[0];
+  const jobX = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it.itemId}:`));
+  rmSync(readSnapshotPath(f.runDir, jobX.jobId), { force: true }); // 快照缺失（R6：任务身份命名）
+  const ledgerPath = join(f.root, "资料清单", "主清单.json"); // 主清单回退（崩溃在登记前）
+  const rec = JSON.parse(readFileSync(ledgerPath, "utf-8"));
+  rec.items[0].status = "已到位"; rec.items[0].summary = null;
+  rec.items[0].receipts.read = []; rec.items[0].receipts.analyzed = [];
+  writeFileSync(ledgerPath, JSON.stringify(rec, null, 2), "utf-8");
+  const calls2 = [];
+  f.deps.lightSummary = fakeLight(calls2);
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(calls2.length, 0, "缺快照不重调模型（不赌一次）");
+  const gapFile = readFileSync(join(f.root, "analysis", "资料缺口清单.md"), "utf-8");
+  assert.ok(gapFile.includes("结果快照缺失") && gapFile.includes("不补造历史证明"), "缺口如实对账");
+  assert.equal(reg.list(f.root)[0].status, "已到位", "不标已分析（不补造）");
+});
+
+test("A4 坏快照：结果快照损坏 → 报坏快照对账（不猜内容）", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  f.deps.lightSummary = fakeLight([]);
+  await runFlow2S2(f.argv, f.deps);
+  const it = reg.list(f.root)[0];
+  const jobY = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it.itemId}:`));
+  writeFileSync(readSnapshotPath(f.runDir, jobY.jobId), "{ 这不是 JSON", "utf-8"); // R6：任务身份命名
+  const ledgerPath = join(f.root, "资料清单", "主清单.json");
+  const rec = JSON.parse(readFileSync(ledgerPath, "utf-8"));
+  rec.items[0].status = "已到位"; rec.items[0].summary = null;
+  rec.items[0].receipts.read = []; rec.items[0].receipts.analyzed = [];
+  writeFileSync(ledgerPath, JSON.stringify(rec, null, 2), "utf-8");
+  await runFlow2S2(f.argv, f.deps);
+  const gapFile = readFileSync(join(f.root, "analysis", "资料缺口清单.md"), "utf-8");
+  assert.ok(gapFile.includes("结果快照损坏"), "坏快照对账报缺");
+});
+
+test("A4 同名同长度换内容：选件可直解时内容变 → 新摘要任务身份真实重派（旧摘要不顶替）", async (t) => {
+  const f = mkS2Fixture(t, []);
+  mkdirSync(join(f.root, "extracted", "x"), { recursive: true });
+  writeFileSync(join(f.root, "extracted", "x", "台账.md"), "内容甲", "utf-8");
+  reg.demand(f.root, { name: "extracted/x/台账.md", status: "已到位" }); // 名称即路径（directResolve 直解）
+  const callsA = [];
+  f.deps.lightSummary = fakeLight(callsA);
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(callsA.length, 1);
+  const idV1 = callsA[0].jobId;
+  // 同名同长度换内容
+  writeFileSync(join(f.root, "extracted", "x", "台账.md"), "内容乙", "utf-8");
+  const ledgerPath = join(f.root, "资料清单", "主清单.json");
+  const rec = JSON.parse(readFileSync(ledgerPath, "utf-8"));
+  rec.items.find((i) => i.name === "extracted/x/台账.md").status = "已到位"; // 回退状态触发重跑该件
+  writeFileSync(ledgerPath, JSON.stringify(rec, null, 2), "utf-8");
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(callsA.length, 2, "选件内容变即真实重派（旧摘要不顶替）");
+  assert.notEqual(callsA[1].jobId, idV1, "新任务身份（新号）");
+});
+// ── R6：结果提交顺序／对账恢复／身份持久绑定（2026-12-08 复核整改）──
+const resetItemToArrived = (f, name) => {
+  const ledgerPath = join(f.root, "资料清单", "主清单.json");
+  const rec = JSON.parse(readFileSync(ledgerPath, "utf-8"));
+  const it = rec.items.find((i) => i.name === name);
+  it.status = "已到位"; it.summary = null; it.receipts.read = []; it.receipts.analyzed = [];
+  writeFileSync(ledgerPath, JSON.stringify(rec, null, 2), "utf-8");
+};
+const stripDoneLine = (runDir, jobId) => { // 夹具模拟崩溃：完成账未写（抹掉 done 账行，running 为最新态）
+  const p = join(runDir, "jobs.jsonl");
+  const lines = readFileSync(p, "utf-8").split(/\r?\n/).filter(Boolean);
+  const kept = lines.filter((l) => { try { const r = JSON.parse(l); return !(r.op === "job" && r.job?.jobId === jobId && r.job.status === "done"); } catch { return true; } });
+  writeFileSync(p, kept.join("\n") + "\n", "utf-8");
+};
+
+test("R6 对账恢复：结果快照在盘而完成账未写（崩溃窗口）→ 采快照补账，零重摘要、不永久卡死", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  const calls = [];
+  f.deps.lightSummary = fakeLight(calls);
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(calls.length, 1);
+  const it = reg.list(f.root)[0];
+  const job = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it.itemId}:`));
+  assert.ok(existsSync(readSnapshotPath(f.runDir, job.jobId)), "结果快照先于完成账在盘");
+  stripDoneLine(f.runDir, job.jobId); // 完成账未写（结果已存）
+  resetItemToArrived(f, "采购结算资料甲");
+  const calls2 = [];
+  f.deps.lightSummary = fakeLight(calls2);
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(calls2.length, 0, "孤儿快照对账恢复，零重摘要");
+  assert.equal(reg.list(f.root)[0].status, "已分析", "恢复后登记推进（不永久卡死）");
+});
+
+test("R6 身份稳定：无关语料增加不漂已有摘要任务身份（语义名＋执行侧自定位绑定）", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  const calls = [];
+  f.deps.lightSummary = fakeLight(calls);
+  await runFlow2S2(f.argv, f.deps);
+  const idV1 = calls[0].jobId;
+  // 无关资料增加（语料指纹变，但本件选件未变）
+  mkdirSync(join(f.root, "extracted", "unrelated"), { recursive: true });
+  writeFileSync(join(f.root, "extracted", "unrelated", "无关件.md"), "与本件无关", "utf-8");
+  resetItemToArrived(f, "采购结算资料甲");
+  const calls2 = [];
+  f.deps.lightSummary = fakeLight(calls2);
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(calls2.length, 0, "无关语料增加不重摘要");
+  const job = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:`) && j.status === "done");
+  assert.equal(job.jobId.replace(/-r\d+$/, ""), idV1.replace(/-r\d+$/, ""), "任务身份不漂（同号复用）");
+});
+
+test("R6 反例：绑定选件同名换内容 → 新任务身份真实重派；显式模型变化同样换新号", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  const calls = [];
+  f.deps.lightSummary = fakeLight(calls);
+  await runFlow2S2(f.argv, f.deps);
+  const idV1 = calls[0].jobId;
+  const it = reg.list(f.root)[0];
+  // 执行侧自定位绑定的选件（fixture-parsed）同名换内容
+  const bound = JSON.parse(readFileSync(join(f.runDir, "flow2-s2-reads", `identity-${it.itemId}.json`), "utf-8"));
+  assert.ok(bound.files.length, "执行侧选件已绑回身份账本");
+  writeFileSync(join(f.root, bound.files[0]), "换内容：同名异文", "utf-8");
+  resetItemToArrived(f, "采购结算资料甲");
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(calls.length, 2, "选件内容变真实重派");
+  assert.notEqual(calls[1].jobId.replace(/-r\d+$/, ""), idV1.replace(/-r\d+$/, ""), "新号");
+  // 显式模型身份变化 → 新号（不以 seam 存在推导）
+  resetItemToArrived(f, "采购结算资料甲");
+  f.deps.lightSummaryModel = "another-model";
+  await runFlow2S2(f.argv, f.deps);
+  assert.equal(calls.length, 3, "模型变化重派");
+  assert.notEqual(calls[2].jobId.replace(/-r\d+$/, ""), calls[1].jobId.replace(/-r\d+$/, ""), "模型变更新号");
+});
+
+test("R6：结果 hash 绑定进完成账（receipt.resultFp＝快照文本 sha256）", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  f.deps.lightSummary = fakeLight([]);
+  await runFlow2S2(f.argv, f.deps);
+  const it = reg.list(f.root)[0];
+  const job = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it.itemId}:`));
+  const rc = job.receipts.find((x) => x.gate === "dispatch" && x.status === "done");
+  const snap = JSON.parse(readFileSync(readSnapshotPath(f.runDir, job.jobId), "utf-8"));
+  assert.ok(rc.resultFp, "完成账带结果 hash");
+  assert.equal(rc.resultFp, snap.resultFp, "账/快照结果 hash 一致");
+});
+test("R9 重要1：复用分支验结果指纹——快照文本被篡改（resultFp 仍旧值）→ 拒绝采信报缺，不静默采信", async (t) => {
+  const f = mkS2Fixture(t, ["采购结算资料甲"]);
+  f.deps.lightSummary = fakeLight([]);
+  await runFlow2S2(f.argv, f.deps);
+  const it = reg.list(f.root)[0];
+  const job = listJobs(f.runDir).find((j) => j.jobId.startsWith(`flow2-s2:read:${it.itemId}:`));
+  const snapP = readSnapshotPath(f.runDir, job.jobId);
+  const snap = JSON.parse(readFileSync(snapP, "utf-8"));
+  snap.text = String(snap.text).replace("定位摘要", "篡改摘要"); // 改文本但保留旧 resultFp（模拟落盘后被外改）
+  writeFileSync(snapP, JSON.stringify(snap), "utf-8");
+  resetItemToArrived(f, "采购结算资料甲");
+  const calls2 = [];
+  f.deps.lightSummary = fakeLight(calls2);
+  await runFlow2S2(f.argv, f.deps);
+  const it2 = reg.list(f.root)[0];
+  assert.notEqual(it2.status, "已分析", "篡改快照（resultFp 失配）不采信为已分析");
+  const gapFile = readFileSync(join(f.root, "analysis", "资料缺口清单.md"), "utf-8");
+  assert.ok(/身份失配|快照/.test(gapFile), "复用分支 resultFp 失配报缺留痕");
 });

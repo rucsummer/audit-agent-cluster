@@ -1,5 +1,6 @@
 // C02 §6 报告复核严格收口契约测试：红灯全拒、空 checks 须完整 coverage、上游升版即失效、
 // 真实渲染组（真 py + 真 docx + 真机检）。夹具 tests/_artifacts/synthetic/c02/。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -136,10 +137,11 @@ function mkRun4Rpt() {
   ip.recordReceipt(runDir, "PKG-ISS-A", { kind: "verifier", ok: true });
   ip.recordReceipt(runDir, "PKG-ISS-A", { kind: "qa", ok: true });
   ip.promoteToReviewable(runDir, "PKG-ISS-A");
-  ip.recordHumanApproval(runDir, "PKG-ISS-A", { d: "DEC-1", approver: "op" });
+  const decD = syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: "合成包批准 DEC-1", approver: "op" }).d; // R1
+  ip.recordHumanApproval(runDir, "PKG-ISS-A", { d: decD, approver: "op" });
   writeFileSync(join(projectRoot, "deliverables", "审计报告.docx"), "# 报告\n\nISS-A 100.00 元。\n", "utf-8");
   const artifactBindings = [{ file: "deliverables/审计报告.docx", sha256: createHash("sha256").update(readFileSync(join(projectRoot, "deliverables", "审计报告.docx"))).digest("hex") }];
-  const reportInputs = { projectId: "P", runId: "R", subject: "S", periodStart: "2024-01-01", periodEnd: "2024-12-31", commitSeq: null, packages: [{ issueId: "ISS-A", issueRevision: 1, packageId: "PKG-ISS-A", packageRevision: 1, factsFp: ip.getPackage(runDir, "PKG-ISS-A") ? ip.readPackages(runDir).issues.get("ISS-A").factsFp : null, packVersionId: null, approvalRef: "DEC-1" }] };
+  const reportInputs = { projectId: "P", runId: "R", subject: "S", periodStart: "2024-01-01", periodEnd: "2024-12-31", commitSeq: null, packages: [{ issueId: "ISS-A", issueRevision: 1, packageId: "PKG-ISS-A", packageRevision: 1, factsFp: ip.getPackage(runDir, "PKG-ISS-A") ? ip.readPackages(runDir).issues.get("ISS-A").factsFp : null, packVersionId: null, approvalRef: decD }] };
   return { d, runDir, projectRoot, controlContext, artifactBindings, reportInputs };
 }
 const goodReverifyReceipt = (inputs, artifacts) => ({

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { RunLedger } from "./host.mjs";
 import { readLease } from "./control.mjs"; // 1.0.0 P1 flow-v2：流程版本从控制权租约身份读取（F03/F04 判定依据）
 import { listJobs } from "./job-ledger.mjs"; // 1.0.0 P1：发布检查读执行态任务账（F05），不读业务台账
+import { requireTrustedDecision, hashAuthorizationTarget } from "./human-authorization.mjs"; // A2：人工确认可信引用核验（伪造/错绑不计入清账）
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
@@ -208,20 +209,47 @@ export function detectFlow(runDir) {
 /** 人工确认入口（唯一人工通道）：操作员经 pi-ctl confirm-human/authorize 显式落账——
  *  channel:"human" 是本层对"人真的确认过"的机器可验表达；agent/模型路径落账一律 channel:"model"，
  *  二者在 checkpointCleared strict 判定里严格分流（F03：模型构造 approveText≠批准）。 */
-export function humanConfirm(runDir, { stage, g, matter, approver, materialVersion, text, type = "confirm", scope, expiresAt }, { alsoCheck = [] } = {}) {
+/** R1：可信绑定单源——记录侧（pi-ctl/合成夹具）与消费侧（verifyDecisionTrustedRef）必须用同一实现，
+ *  禁止各算各的。confirm 绑 动作×(段|门|事项)×(事项|材料版本|结构化 bindings)；blanket 绑 动作×范围×(范围|过期)。 */
+export function confirmTrustedBinding({ stage, g, matter, materialVersion, bindings } = {}) {
+  const st = stage ?? g ?? "";
+  const sortedBindings = bindings && typeof bindings === "object"
+    ? JSON.stringify(Object.fromEntries(Object.entries(bindings).sort(([a], [b]) => (a < b ? -1 : 1))))
+    : "";
+  return {
+    action: `gate-confirm:${g ?? stage ?? ""}`,
+    target: `${st}|${g ?? ""}|${matter ?? ""}`,
+    proposalHash: sha(`${matter ?? ""}|${materialVersion ?? ""}${sortedBindings ? `|${sortedBindings}` : ""}`),
+  };
+}
+export function blanketTrustedBinding({ scope, expiresAt } = {}) {
+  const sc = (scope ?? []).join(",");
+  return { action: "gate-authorize", target: sc, proposalHash: sha(`${sc}|${expiresAt ?? ""}`) };
+}
+
+export function humanConfirm(runDir, { stage, g, matter, approver, materialVersion, text, type = "confirm", scope, expiresAt, trustedRef, bindings }, { alsoCheck = [] } = {}) {
   const flowVersion = "flow-v2";
+  // R1：缺可信凭据的人工确认在记录侧即拒绝（fail-closed）——不以兼容旧账为由放行；
+  // 旧账保留历史，但消费侧 verifyDecisionTrustedRef 同样不认（不补造引用、不迁移新材料）。
+  if (!trustedRef) throw Object.assign(new Error("人工确认缺可信授权引用（trustedRef）——须经操作员可信通道（pi-ctl confirm-human/authorize）或显式合成测试通道落账"), { code: "TRUSTED_REF_REQUIRED" });
+  const binding = type === "blanket"
+    ? blanketTrustedBinding({ scope, expiresAt })
+    : confirmTrustedBinding({ stage, g, matter, materialVersion, bindings });
+  const v = requireTrustedDecision({ runDir, authorizationRef: { decisionId: trustedRef }, action: binding.action, targetHash: hashAuthorizationTarget(binding.target), proposalHash: binding.proposalHash });
+  if (!v.ok) throw Object.assign(new Error(`可信授权核验不过（${v.code}）：${v.reason}`), { code: v.code });
   const body = type === "blanket"
     ? `blanket 授权｜scope=${(scope ?? []).join("/")}｜expires=${expiresAt ?? "长期"}｜${text ?? ""}`
     : `${g ?? stage} 人工确认通过｜matter=${matter ?? ""}｜materials=${materialVersion ?? ""}｜${text ?? ""}`;
   const d = `H-${sha(body + approver + Date.now()).slice(0, 8).toUpperCase()}`;
-  return decide(runDir, { d, stage: stage ?? g, gate: g, text: body, channel: "human", flowVersion, type, approver, matter, materialVersion, scope, expiresAt }, { alsoCheck });
+  return decide(runDir, { d, stage: stage ?? g, gate: g, text: body, channel: "human", flowVersion, type, approver, matter, materialVersion, scope, expiresAt, trustedRef, ...(bindings ? { bindings } : {}) }, { alsoCheck });
 }
 
 /** blanket 授权查询：覆盖指定 gate、未过期、human 通道的授权记录（F04：测试运行的显式人工授权面） */
 export function findBlanketAuthorization(runDir, g, { now = Date.now() } = {}) {
   return listDecisions(runDir).find((r) =>
     r.channel === "human" && r.type === "blanket" && (r.scope ?? []).includes(g) &&
-    (!r.expiresAt || new Date(r.expiresAt).getTime() > now));
+    (!r.expiresAt || new Date(r.expiresAt).getTime() > now) &&
+    verifyDecisionTrustedRef(runDir, r)); // R1：blanket 同样须可信凭据（未经可信通道的批量授权不算）
 }
 
 /** F05 发布侧检查：送审候选/正式材料发布前断言——
@@ -238,4 +266,22 @@ export function assertPublishable({ runDir, outputClaim, generation, now = Date.
     if (bad) return { ok: false, reason: `阻断缺陷未决：${bad.jobId}（${bad.status}：${bad.blockReason ?? bad.failReason ?? ""}）不发布` };
   }
   return { ok: true };
+}
+
+/** R1：人工确认账的可信引用核验（fail-closed）——human 通道的决定必须携带 trustedRef，且授权账本里
+ *  有未撤销、动作/对象/批次指纹全对上的批准；缺凭据/伪造/错绑/撤销一律不计入清账。
+ *  旧账（无 trustedRef 的历史 human 记录）保留历史但不自动放行——新材料须重新经可信通道确认。
+ *  非 human 通道记录（flow-v1 模型默认账）由 strict 分流治理，本函数不改其语义。 */
+export function verifyDecisionTrustedRef(runDir, d) {
+  if (d?.channel !== "human") return true;
+  if (!d?.trustedRef) return false;
+  const binding = d.type === "blanket"
+    ? blanketTrustedBinding({ scope: d.scope, expiresAt: d.expiresAt })
+    : confirmTrustedBinding({ stage: d.stage, g: d.gate, matter: d.matter, materialVersion: d.materialVersion, bindings: d.bindings });
+  return requireTrustedDecision({
+    runDir, authorizationRef: { decisionId: d.trustedRef },
+    action: binding.action,
+    targetHash: hashAuthorizationTarget(binding.target),
+    proposalHash: binding.proposalHash,
+  }).ok;
 }

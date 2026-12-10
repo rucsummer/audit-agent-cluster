@@ -133,6 +133,7 @@ test("runFlow2S3：机读闸退件注记通用化——约定优先措辞在，O
         root: { id: "fake-root", commit: async (fn) => { const tx = { doc: async () => ({ receipts: [] }) }; await fn(tx); } },
         close: async () => {},
       }),
+      abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
       answerText: async (r, s) => s.answer ?? "",
       execProgram: async (run, spec) => {
         calls.push(spec);

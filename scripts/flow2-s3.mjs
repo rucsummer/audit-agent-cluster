@@ -16,8 +16,9 @@ import { join, resolve, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { openRun, answerText, findProgramTask, abandonRequest } from "../src/host.mjs";
-import { loadAgents } from "../src/agents.mjs";
+import { productionDeps, assertStageDeps, defaultExecProgram } from "../src/flow2-deps.mjs"; // A1：生产依赖工厂＋入口能力核验（默认执行单元单源随迁）
+import { recordDispatchTelemetry } from "../src/flow2-telemetry.mjs"; // 第 0 步计量：复用命中入账
+import { loadAgentsForRun } from "../src/agents.mjs"; // A4：角色解析读本 run 已验证岗位快照
 import { readLease, assertCanDispatch } from "../src/control.mjs";
 import { submitJob, transitionJob, getJob, readJobs, inputHash, orphanFamilyOf, readJobPayload, appendJobReceipt, inputVersion } from "../src/job-ledger.mjs";
 import * as xr from "../src/extraction-rework.mjs"; // Layer2 残余重提闭环（设计稿§4）：缺陷回执闸/稳定重提键/checkpoint/park账/重提率监控
@@ -49,40 +50,16 @@ const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? arg
 const argsAll = (argv, k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
 const need = (argv, k) => { const v = arg(argv, k); if (!v) throw new Error(`缺 --${k}`); return v; };
 
-/** 默认执行单元：durable program 任务（audit.program，host.mjs）。
- *  重挂优先：崩溃重启后任务账在会话库（权威现场），jobs.jsonl 是旁记账——会话库里有该 jobId 的
- *  活任务就等它落定（不 supersede、不新开会话，P10 白丢 45 分钟的根因在此修掉）；终了任务直接补账。 */
-const defaultExecProgram = async (run, spec) => {
-  const existing = await findProgramTask(run, spec.jobId, { liveOnly: false });
-  let taskId = existing?.task.id;
-  if (!taskId) {
-    taskId = await run.root.commit(
-      (tx) => tx.createTask(run.programTask, { jobId: spec.jobId, agent: spec.agent, prompt: spec.input + (spec.liveNote ?? ""), idleTimeoutMs: 45 * 60 * 1000 }, { ownership: { kind: "conversation", conversationId: run.root.id } }),
-      run.ctx,
-    );
-  }
-  (run._programTasks ??= new Map()).set(spec.jobId, taskId);
-  const rec = await run.harness.waitForTask(taskId, run.ctx);
-  const outcome = rec.state?.outcome ?? {};
-  if (outcome.status === "aborted") return { ok: false, settled: { status: "unanswered", reason: "aborted（fail-fast 或人工停止）" }, retries: 0 };
-  const result = outcome.result ?? {};
-  return { ok: result.status === "done", settled: { status: result.status ?? "error", reason: result.reason, detail: result.detail, conversationId: result.conversationId, answer: result.answer }, retries: result.retries ?? 0 };
-};
-
-const defaultDeps = () => ({
-  openRun, answerText, now: Date.now,
-  execProgram: defaultExecProgram,
-  findLiveProgramTask: (run, jobId) => findProgramTask(run, jobId, { liveOnly: true }),
-  abandonRequest, // gap①：resume 重派前收尸 running 孤儿（停旧会话），缺省真宿主；selftest 可注入假件
-});
+// 默认执行单元 defaultExecProgram 迁 src/flow2-deps.mjs（A1 装配单源，行为不变；上方 import 回迁）。
+const defaultDeps = () => productionDeps();
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 /** 程序责任角色 → 可派发 agent id。programs.json 的"责任角色"是人读复合串
  *  （如 "audit-scientist（finance）＋verifier"、"qa-gatekeeper＋人工"）——派发只取
  *  主责 agent（＋/全角括号前的首段），校验在册，落不了业务-analyst 兜底（试点实跑踩坑）。 */
-export const resolveAgent = (role) => {
+export const resolveAgent = (role, runDir) => {
   const primary = String(role ?? "").split(/[＋+（(]/)[0].trim();
-  const agents = loadAgents();
+  const agents = loadAgentsForRun(runDir); // A4：角色解析读本 run 已验证岗位快照
   // 兜底只应打到"空角色"场景；在册外的主责段在 S2 机读闸已拦，能漏到这里即上游有未过闸入口，告警显形不静默（评审 M5）
   if (primary && !agents[primary]) console.warn(`[s3] 责任角色主责段不在册（${primary}），兜底 business-analyst——须排查该 programs.json 是否绕过 S2 机读闸`);
   return agents[primary] ? primary : "business-analyst";
@@ -482,7 +459,7 @@ function execPrompt(program, analyzed, gaps = [], engineNote = null, relevanceTe
  *  retryNotes：定向重派注记（机读闸退件的正轨出路——只改被点程序的 prompt，哈希只对被点者变，
  *  其余程序零重跑；2026-10-25 P01-C6 缺 gap 字段被闸拒实案引入）。Map<programId, note>。 */
 /** 单元级派发提示词（提速第 4 条）：单元内容+所属程序背景+单元验收口径——与程序级同纪律（素材包、命名空间、回执 JSON）。 */
-export function buildUnitSpec(unit, program, analyzed, gaps = [], engineNote = null, retryNotes = new Map(), continuation = null) {
+export function buildUnitSpec(unit, program, analyzed, gaps = [], engineNote = null, retryNotes = new Map(), continuation = null, runDir = null) {
   const lines = [
     `当前为 flow-v2 S3 执行单元核查（提速第 4 条：程序步骤拆成可独立派发、独立验收的单元）。`,
     `单元：${unit.unitId}（所属程序 ${unit.programId}《${program.事项名称 ?? ""}》）。`,
@@ -500,7 +477,7 @@ export function buildUnitSpec(unit, program, analyzed, gaps = [], engineNote = n
   if (continuation) lines.push(continuation); // Layer2 断点续跑注记：进 prompt → 指纹变 → 新号真续跑（park 重派专用）
   const prompt = lines.join(String.fromCharCode(10));
   return {
-    jobId: `flow2-s3:exec:${unit.unitId}:${sha256(prompt).slice(0, 8)}`, agent: resolveAgent(program.责任角色), action: null,
+    jobId: `flow2-s3:exec:${unit.unitId}:${sha256(prompt).slice(0, 8)}`, agent: resolveAgent(program.责任角色, runDir), action: null,
     input: prompt,
     // gap①：引擎实表清单经 liveNote 派发时注入（defaultExecProgram 拼到 prompt 尾），不进 input/jobId 指纹——
     // 同单元跨 resume 表清单增减不再漂移 jobId（稳定 jobId＝hash(稳定任务定义)，设计稿 §4.4）。
@@ -508,7 +485,7 @@ export function buildUnitSpec(unit, program, analyzed, gaps = [], engineNote = n
   };
 }
 
-export function buildExecSpec(program, analyzed, gaps = [], retryNotes = new Map(), ns = null, engineNote = null, continuation = null) {
+export function buildExecSpec(program, analyzed, gaps = [], retryNotes = new Map(), ns = null, engineNote = null, continuation = null, runDir = null) {
   const lines = execPrompt(program, analyzed, gaps, null).split("\n"); // gap①：engineNote 移出任务指纹，经 liveNote 派发时注入（防 resume 哈希漂移孤儿双派）
   const note = retryNotes.get(program.id);
   if (note) lines.push(`【机读闸退件更正·只对本程序】${note}`);
@@ -516,7 +493,7 @@ export function buildExecSpec(program, analyzed, gaps = [], retryNotes = new Map
   if (continuation) lines.push(continuation); // Layer2 断点续跑注记（同 buildUnitSpec）
   const prompt = lines.join("\n");
   return {
-    jobId: `flow2-s3:exec:${program.id}:${sha256(prompt).slice(0, 8)}`, agent: resolveAgent(program.责任角色), action: null,
+    jobId: `flow2-s3:exec:${program.id}:${sha256(prompt).slice(0, 8)}`, agent: resolveAgent(program.责任角色, runDir), action: null,
     input: prompt,
     liveNote: engineNote ? `\n【引擎实表清单（派发时快照·供认表；易变上下文不进任务指纹）】ae.duckdb 已有——${engineNote}` : "", // gap①：同 buildUnitSpec，引擎清单派发时注入不进指纹
   };
@@ -754,7 +731,7 @@ async function execOnce(run, runDir, baseSpec, spec0, deps, { snapshot, holder, 
       const accepted = submitJob(runDir, spec);
       if (!accepted.ok) throw Object.assign(new Error(accepted.reason), { code: "REJECTED" });
       if (accepted.reused) {
-        if (accepted.job.status === "done") return { ok: true, reused: true, settled: null, text: "", specJobId: spec.jobId };
+        if (accepted.job.status === "done") { recordDispatchTelemetry(runDir, { jobId: spec.jobId, reused: true }); return { ok: true, reused: true, settled: null, text: "", specJobId: spec.jobId }; } // cache-hit 计量
         if (accepted.job.status === "failed") {
           throw Object.assign(new Error(`任务 ${spec.jobId} 已登记为 failed：${accepted.job.failReason ?? ""}`), { code: "FAILED" });
         }
@@ -973,7 +950,7 @@ function registerChecks(runDir, projectRoot, program, checks, jobId, reused, see
       if (!prev) {
         const gapText = typeof c.gap === "object" && c.gap ? [c.gap.缺什么 ?? "", c.gap.找谁要 ? `找谁要：${c.gap.找谁要}` : ""].filter(Boolean).join("｜") : String(c.gap ?? "");
         const d = reg.enqueueGap(projectRoot, { gap: c.gap, programId: program.id, checkId: c.checkId, source: "S3 核查缺口", agent: program.责任角色 }); // B 方案：登记待登记需求队列，scribe 消费落账（不直接 demand）
-        const accepted = submitJob(runDir, { jobId: gapJobId, agent: resolveAgent(program.责任角色), action: "collect-material", input: stampDispatchInput(runDir, `补齐资料：${gapText}（${program.id}/${c.checkId}）`) }); // agent 同 exec 口径走 resolveAgent：复合角色串原样落账会在解阻派发时抛"未知 agent"（评审 M3）
+        const accepted = submitJob(runDir, { jobId: gapJobId, agent: resolveAgent(program.责任角色, runDir), action: "collect-material", input: stampDispatchInput(runDir, `补齐资料：${gapText}（${program.id}/${c.checkId}）`) }); // agent 同 exec 口径走 resolveAgent：复合角色串原样落账会在解阻派发时抛"未知 agent"（评审 M3）
         if (accepted.ok && !accepted.reused) transitionJob(runDir, gapJobId, "blocked", { reason: `解阻条件：${gapText}` });
         rec.gapQueueId = d.gapId ?? null; // B 方案：登记队列号（scribe 消费后落账，itemId 由 scribe 侧定）
       }
@@ -1225,6 +1202,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
   const projectRoot = resolve(need(argv, "project-root")); // B6 路径守卫：入口一律绝对化，相对根双拼误报根治（问题清单第 22 条）
   const runDir = need(argv, "run-dir");
   assertHeldProjectLock(projectRoot, lockContext);
+  assertStageDeps("S3", deps); // A1：入口核验必需能力（execProgram/findLiveProgramTask/abandonRequest 缺了退化成盲重派仍存活旧写者）
   const caller = arg(argv, "caller") ?? "pi-main";
   const programsPath = arg(argv, "programs") ?? join(projectRoot, "deliverables", "programs.json");
 
@@ -1392,7 +1370,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
       let lastJob = null;
       for (const [suffix, label] of [["a", "前半"], ["b", "后半"]]) {
         const subId = `${pid}-${suffix}`;
-        const childSpec = execUnits ? buildUnitSpec({ ...p, unitId: subId }, program, analyzed, gapsOf(seen, pid), engineNote, retryNotes) : buildExecSpec(program, analyzed, gapsOf(seen, pid), retryNotes, nsShiftOf(projectRoot, p), engineNote);
+        const childSpec = execUnits ? buildUnitSpec({ ...p, unitId: subId }, program, analyzed, gapsOf(seen, pid), engineNote, retryNotes, null, runDir) : buildExecSpec(program, analyzed, gapsOf(seen, pid), retryNotes, nsShiftOf(projectRoot, p), engineNote, null, runDir);
         childSpec.input += `\n【截断拆半·你管${label}（编排器预分配子单元 ${subId}）】本单元上次产出超输出预算被截断（stopReason=length，等于没答）。把本单元要核的可枚举对象（文件/页/期次/行/条目，按名称或编号稳定排序）二分，你只覆盖${label}；在 logic 首句写明你覆盖的区间与对象数（如「第1-3期，共21页」），其余由并行子单元承担，不得越界补做。checks 的 checkId 一律以 ${subId}- 前缀起编（如 ${subId}-C1）；两半并起来必须等于原单元全覆盖，缺漏即缺陷。若本单元事实上不可枚举拆分，按 insufficient+gap 如实登记，禁止硬拆或编造覆盖。`;
         childSpec.jobId = `flow2-s3:exec:${subId}:${sha256(childSpec.input).slice(0, 8)}`;
         const cr = await dispatchJob(run, runDir, childSpec, deps, { snapshot: snap(`exec-${subId}`), holder });
@@ -1447,7 +1425,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
             continuation = xr.continuationNote(ck, { stale, repaired, round: pk.round });
             xr.appendParkRelease(runDir, pid, { via: "redispatch" });
           }
-          const spec = execUnits ? buildUnitSpec(p, programs.find((x) => x.id === p.programId), analyzed, gapsOf(seen, pid), engineNote, retryNotes, continuation) : buildExecSpec(p, analyzed, gapsOf(seen, pid), retryNotes, nsShiftOf(projectRoot, p), engineNote, continuation); // 单元模式初始派发同传注记（C11-OI-5 同纪律：注记不进 prompt 则 jobId 不变撞旧 done 复用，定向重派形同虚设）
+          const spec = execUnits ? buildUnitSpec(p, programs.find((x) => x.id === p.programId), analyzed, gapsOf(seen, pid), engineNote, retryNotes, continuation, runDir) : buildExecSpec(p, analyzed, gapsOf(seen, pid), retryNotes, nsShiftOf(projectRoot, p), engineNote, continuation, runDir); // 单元模式初始派发同传注记（C11-OI-5 同纪律：注记不进 prompt 则 jobId 不变撞旧 done 复用，定向重派形同虚设）
           let r = await dispatchJob(run, runDir, spec, deps, { snapshot: snap(`exec-${pid}`), holder }).catch(softToCorrection);
           // 回执校验失败自动更正重派（≤2 轮，2026-10-25 P01-C6/P05-C1 连续实案：执行 agent 漏必填字段，
           // 机读闸正确拦截——但整线停等+级联掐太亏；校验类退件是机械缺陷，自动带更正注记重派，判错类仍停线）：
@@ -1483,7 +1461,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
               return { program: prog, checks, jobId: r.specJobId, reused: r.reused }; // 单元模式：registerChecks 需要程序（.id），单元只有 unitId
             }
             const note = `${r.contractSoft ? `上一轮会话结束但没有最后一行 JSON 回执（已按未完成处理，未入账）——本次回复必须以一行 JSON 回执结尾。` : ""}机读闸退件更正（第 ${attempt}/2 轮自动重派）：${bad.reason}——逐条自查本程序全部 checks 的必填项（confirmed 的 subjectEntity/negativeImpact/consequenceEvidence/facts/evidence/trail/detailTables、confirmed 与 finding 的差异论断另加 benchmark 的 basis/source/ref/quote（折算类加 denominator，论断带金额的加 claims 逐条挂已登记证据）、refuted 的 exclusion/searchScope、insufficient 的 gap、finding 的 subjectEntity/negativeImpact/consequenceEvidence 另加 doubtBasis），齐全再回执；不要重复立案前轮已回结论。**基准不符（退件语以「基准闸 REFUSE」起头）不是补字段能了结的**：那是基准选错或基准拿不出权威出处，补格式只会再退一次——先回到合同／招标文件／投标文件／制度确定正确基准（折算分母取合同／招标一类约定口径——约定优先，不得以被审计单位自载数值替代、不得把约定口径降为备选；具体优先级按退件语与项目规则层口径），再按正确基准重算论断金额；卷内确实取不到权威约定的降 suspect 并写明该金额是敞口不是认定金额，取不到资料本身的降 insufficient 写 gap。**降级明示**：confirmed/finding 的三要件（negativeImpact＋consequenceEvidence）或成套（facts+evidence+trail/detailTables+benchmark）备不齐时，不要硬凑字段、不要编值——影响判不了改报 insufficient（gap 写明缺什么影响证据＋找谁要＋取证方向），查明无影响改报 refuted（exclusion 写「差异属实但问题不成立」，差异留痕不抹）；suspect 只属还没核查的初始态，已核查事项不得降 suspect 终局。「备不齐仍报 confirmed/finding」两轮不过即整线停等，比降级留痕代价大得多。finding 只给事实与证据与侦查轨迹都齐全的审计发现级事项用，confirmed 同理只给四件齐全者。`;
-            const retrySpec = execUnits ? buildUnitSpec(p, programs.find((x) => x.id === p.programId), analyzed, gapsOf(seen, pid), engineNote, new Map([[pid, `${note} #auto${attempt}`]]), continuation) : buildExecSpec(p, analyzed, gapsOf(seen, pid), new Map([[pid, `${note} #auto${attempt}`]]), nsShiftOf(projectRoot, p), engineNote, continuation);
+            const retrySpec = execUnits ? buildUnitSpec(p, programs.find((x) => x.id === p.programId), analyzed, gapsOf(seen, pid), engineNote, new Map([[pid, `${note} #auto${attempt}`]]), continuation, runDir) : buildExecSpec(p, analyzed, gapsOf(seen, pid), new Map([[pid, `${note} #auto${attempt}`]]), nsShiftOf(projectRoot, p), engineNote, continuation, runDir);
             r = await dispatchJob(run, runDir, retrySpec, deps, { snapshot: snap(`exec-${pid}`), holder }).catch(softToCorrection); // 单元模式重派也用单元提示词（修 undefined jobId：buildExecSpec 吃单元对象 unit.id=undefined）
           }
           // 三轮仍不过 → fail-closed 停线（真修不好，归人）

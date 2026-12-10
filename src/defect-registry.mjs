@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getPackage, readArtifactBinding } from "./issue-package.mjs";
 import { classifyDefectLayer } from "./defect-triage.mjs"; // 分流（2026-12-02）：销项闸同口径认提取层已核验项为非阻断
 import { readBoundJobResult } from "./job-ledger.mjs";
-import { listDecisions } from "./gates.mjs";
+import { listDecisions, verifyDecisionTrustedRef } from "./gates.mjs"; // R1：人工销项同样核验可信凭据
 import { isV3Run, submitIssueEvent } from "./issue-events.mjs"; // C03 §3.1：v3 模式缺陷业务状态经事件提交器
 import { readIssueView, rebuildProjections } from "./issue-view.mjs"; // v3 读=权威视图缺陷集；机制行仍留旧账文件（投影保留）
 import { canonicalJSON } from "./artifact-snapshot.mjs";
@@ -350,7 +350,7 @@ export function closeDefect(runDir, defectId, { objectVersion = null, resolution
     const text = String(decision?.text ?? "");
     const directive = text.startsWith(wrapper) ? text.slice(wrapper.length) : null;
     const closing = directive === `关闭缺陷 ${defectId}` || !!directive?.startsWith(`关闭缺陷 ${defectId}：`);
-    if (!decision || decision.channel !== "human" || decision.flowVersion !== "flow-v2" || decision.type !== "confirm" ||
+    if (!decision || decision.channel !== "human" || decision.flowVersion !== "flow-v2" || decision.type !== "confirm" || !verifyDecisionTrustedRef(runDir, decision) ||
         decision.gate != null || decision.stage !== cur.stage || !String(decision.approver ?? "").trim() || !exactTarget || !closing ||
         objectVersion == null || objectVersion !== currentVersion || decision.materialVersion !== currentVersion ||
         (decision.expiresAt && !(Date.parse(decision.expiresAt) > (now ?? Date.now()))) ||
@@ -431,7 +431,7 @@ function boundReceipts(runDir, projectRoot, packageId) {
  *  只刷新开放缺陷；已关闭不动（closedAtVersion 是历史结论）；批级对象（s4:batch）不刷（销项要覆盖全组的复核回执）。 */
 export function refreshObjectVersion(runDir, objectId, objectVersion, { now } = {}) {
   if (!objectId || !objectVersion) return { ok: false, reason: "refreshObjectVersion 须给非空 objectId/objectVersion" };
-  if (objectId.startsWith(`${BATCH}:`)) return { ok: true, updated: 0, skipped: "batch" };
+  if (objectId.startsWith(`${BATCH_PREFIX}:`)) return { ok: true, updated: 0, skipped: "batch" }; // 复核重要项修：原误写未定义变量 BATCH（必 ReferenceError 被上层静默吞，B8 刷新从未生效）
   const { defects } = readDefects(runDir);
   let updated = 0;
   for (const cur of defects.values()) {
@@ -483,6 +483,26 @@ export function listOpen(runDir, { stage, objectId, blocking } = {}) {
     (blocking === undefined || d.blocking === blocking));
 }
 
+/** R7：段级双复核（stageReview）现行版本复验闭合——已登记阻断缺陷不能只因本轮空失败数组被忽略；
+ *  闭合凭据＝当前版本 verifier+QA 双有效回执（coverage 原样回显、零阻断 fail），缺任一不闭合。
+ *  与 closeDefect 的人工裁定/包双回执路径并列，只供段级复核机器调用（不替复核岗下结论）。 */
+export function closeDefectByStageReview(runDir, defectId, { objectVersion, coverage, vReceipt, qReceipt, vJobId, qJobId, resolution, now, verifierReceiptOnly = false } = {}) {
+  const { defects, seq } = readDefects(runDir);
+  const cur = defects.get(defectId);
+  if (!cur) return { ok: false, reason: `未知 defectId=${defectId}` };
+  if (cur.status === "closed") return { ok: true, defect: cur, reused: true };
+  if (!isBlocking(cur)) return { ok: false, reason: "非阻断缺陷不经本路径" };
+  const v = verifierReceiptOnly
+    ? (vReceipt && vReceipt.done === true ? { ok: true } : { ok: false, reason: "verifier 回执缺 done:true（QA-only 模式仍须已落定 verifier 回执）" })
+    : validateVerificationReceipt(vReceipt, "verifier", coverage); // QA-only 段（S5）verifier 走更严报告契约，coverage 口径不同，只核回执落定与零阻断
+  const q = validateVerificationReceipt(qReceipt, "qa", coverage);
+  if (!v.ok || !q.ok) return { ok: false, reason: `现行版本复验回执无效：${v.reason ?? ""}${q.reason ?? ""}` };
+  if ((vReceipt.checks ?? []).some(isBlocking) || (qReceipt.fail_items ?? []).some(isBlocking))
+    return { ok: false, reason: "现行版本复验仍有阻断 fail——不闭合" };
+  const d = saveDefect(runDir, { ...cur, status: "closed", closedAtVersion: objectVersion,
+    history: [...cur.history, { at: nowIso(now), from: cur.status, to: "closed", note: resolution ?? "现行版本段级双复核通过闭合", vJobId, qJobId }], seq: seq + 1 }, { now });
+  return { ok: true, defect: d };
+}
 /** 质量通过与发布前的阻断断言（F01：执行完成≠质量通过）：
  *  存在阻断级未决缺陷 → {ok:false, reason}；低级别缺陷不阻断但随 listOpen 可见（D01）。 */
 export function assertNotBlocked(runDir, { stage, objectId } = {}) {

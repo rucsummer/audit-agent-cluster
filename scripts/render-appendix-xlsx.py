@@ -110,6 +110,20 @@ def main():
                 ws.append([ln.strip()])
         made = 1
     wb.save(out)
+    # 确定性渲染（A2 快照绑定前提）：zip 条目时间戳 + core.xml 的 dcterms:modified 一并钉平——
+    # openpyxl 保存时覆盖 wb.properties.modified（properties 钉法不够），须保存后整 zip 重写。
+    # 同输入同字节：resume 重渲染不漂移，批次快照跨 run 稳定（c11 测试侧 normalizeDocx 同款思路的生产落点）。
+    import zipfile, shutil, re as _re
+    tmp = out + ".tmp-pin"
+    with zipfile.ZipFile(out) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "docProps/core.xml":
+                data = _re.sub(rb"(dcterms:modified[^>]*>)[^<]+", rb"\g<1>1980-01-01T00:00:00Z", data)
+                data = _re.sub(rb"(dcterms:created[^>]*>)[^<]+", rb"\g<1>1980-01-01T00:00:00Z", data)
+            item.date_time = (1980, 1, 1, 0, 0, 0)
+            zout.writestr(item, data)
+    shutil.move(tmp, out)
     print(f"OK {out} sheets={made}")
 
 if __name__ == '__main__':

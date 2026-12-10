@@ -3,6 +3,7 @@
 // 覆盖：33+28 镜像夹具行数断言／机器列零暴露（主表状态人读词、路径/扩展名清零）／期间取值／
 // 拟索取理由逐字／摘要诚实占位／双登记附录全量／身份冲突不合并／不合格夹具被拦（fail-closed 不出厂）／
 // S1 不过闸→具体诊断＋预算内重派（≤2 轮）→预算用尽停线。
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
@@ -223,6 +224,7 @@ function s1Fixture(t, { renderBehavior, itemsByRequest }) {
   const deps = {
     openRun: async () => ({ close: async () => {} }),
     dispatch: async (run, agent, prompt, opts) => {
+      { const _rb = handleReviewDispatch(agent, opts.requestId, prompt); if (_rb) { calls.dispatch.push({ agent, prompt, requestId: opts.requestId }); return _rb; } } // A3 复核假回执
       calls.dispatch.push({ agent, prompt, requestId: opts.requestId });
       mkdirSync(join(root, "deliverables"), { recursive: true });
       writeFileSync(join(root, "deliverables", "审计通知书.docx"), Buffer.alloc(4096, 65));
@@ -251,7 +253,7 @@ test("S1 不过闸：带具体诊断预算内重派（hrc-r1），补正后过�
   });
   const result = await f.run();
   assert.equal(result.ok, true);
-  assert.equal(f.calls.dispatch.length, 2, "首派＋预算内返工一次");
+  assert.equal(f.calls.dispatch.filter((c) => String(c.requestId).startsWith("flow2-s1:notice-draft")).length, 2, "首派＋预算内返工一次（复核双岗不计入此口径）"); // A3
   assert.equal(f.calls.dispatch[1].requestId, "flow2-s1:notice-draft:hrc-r1");
   assert.match(f.calls.dispatch[1].prompt, /G7索取理由/, "具体诊断进派单");
   assert.match(f.calls.dispatch[1].prompt, /只改被点项/, "返工范围受限");

@@ -2,6 +2,7 @@
 // 必测三案：①commit 已落、兼容投影未更新时判门读者仍见同一新事实及旧批准失效；
 // ②旧复核排队后新事实提交，旧任务恢复读旧素材而不能批准新包（绑定解析在 issue-change 套件）；
 // ③截断尾事件不产生半个新版本。夹具自建自清于 tests/_artifacts/synthetic/c03/。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -74,9 +75,10 @@ test("v3 模式批准入账→后续 change 类事件使旧批准失效；curren
   assert.equal(comp.ok, true, comp.reason);
   assert.equal(ip.promoteToReviewable(runDir, "PKG-ISS-1").ok, true);
   assert.equal(ip.advanceTo(runDir, "PKG-ISS-1", "待人工").ok, true);
-  const ap = ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: "D-1", approver: "测试员" });
+  const apD = syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: "合成包批准 D-1", approver: "测试员" }).d; // R1：真实合成决定号
+  const ap = ip.recordHumanApproval(runDir, "PKG-ISS-1", { d: apD, approver: "测试员" });
   assert.equal(ap.ok, true);
-  assert.equal(ip.currentApproval(runDir, "PKG-ISS-1")?.d, "D-1");
+  assert.equal(ip.currentApproval(runDir, "PKG-ISS-1")?.d, apD);
   // change 事件：事实 100→80（完整新状态 + 旧批准失效列表，由 C03 applyIssueChange 产生的同型载荷）
   const view = readIssueView({ runDir });
   const issue = view.issues.get("ISS-1");

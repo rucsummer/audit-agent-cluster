@@ -7,6 +7,8 @@
 //   ③ 真实渲染：真跑仓内 render-plan-docx.py / render-appendix-xlsx.py / render-procedures-xlsx.py（python），
 //      改金额/程序后 Word、附表、程序明细的实际内容必须变——假 docx 不算数。
 // 用法：node --test tests/s2-final-files-v3.test.mjs
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
@@ -97,7 +99,7 @@ function fixture(t, { appFirst = APP_CLEAN, appRevised = APP_REVISED, writeUnits
         writeFileSync(appendix, /g1r\d/.test(requestId) ? appRevised : APP_CLEAN, "utf-8");
       } else if (requestId.startsWith("flow2-scribe:")) {
         return { status: "done", conversationId: "c-scribe", answer: JSON.stringify({ done: true }) };
-      } else throw new Error(`意外派发：${requestId}`);
+      } else { const _rb = handleReviewDispatch(agent, requestId, prompt); if (_rb) return { agent, ..._rb }; throw new Error(`意外派发：${requestId}`); } // A3 复核假回执
       return { status: "done", conversationId: `c-${requestId}`, answer: JSON.stringify({ done: true, gaps: [] }) };
   };
   const wrapped = withWritingContract(handler, {
@@ -112,7 +114,7 @@ function fixture(t, { appFirst = APP_CLEAN, appRevised = APP_REVISED, writeUnits
     root, runDir, appendix, events, reviewOpts,
     run: (extra = []) => runFlow2S2(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", ...extra], deps),
     renders: () => events.filter((e) => e.kind === "render"),
-    confirms: (tag) => humanConfirm(runDir, { stage: "S2", g: "G1", matter: `审计方案与程序确认｜批次 ${tag}`, approver: "op" }),
+    confirms: (tag) => syntheticConfirm(runDir, { stage: "S2", g: "G1", matter: `审计方案与程序确认｜批次 ${tag}`, approver: "op" }),
   };
 }
 
@@ -141,7 +143,7 @@ test("绑定：无批次标签的人工确认不再算批准；带标签确认�
   const r1 = await f.run();
   assert.equal(r1.review?.awaitingClearance, true);
   assert.match(String(r1.review.matterTag), /snap:/, "停线须告知须携带的批次标签");
-  humanConfirm(f.runDir, { stage: "S2", g: "G1", matter: "审计方案与程序确认", approver: "op" }); // 故意不带标签
+  syntheticConfirm(f.runDir, { stage: "S2", g: "G1", matter: "审计方案与程序确认", approver: "op" }); // 故意不带标签
   const r2 = await f.run();
   assert.notEqual(r2.review?.approved, true, "不带快照标签的旧式确认不得放行");
   f.confirms(r1.review.matterTag);

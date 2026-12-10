@@ -12,7 +12,7 @@ import { CodingTools, createBashTool, createEditTool, createReadTool, createWrit
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { loadProviderModels, parseModelRef } from "./models.mjs";
 import { trackModelActivity, modelActivitySnapshot } from "./model-activity.mjs"; // gap④ 根治：模型流式活动判活信号（两时钟），见该模块头注
-import { loadAgents } from "./agents.mjs";
+import { loadAgents, loadAgentsForRun } from "./agents.mjs"; // A4：loadAgentsForRun＝本 run 已验证岗位快照
 import { makePathGuard } from "./guard.mjs";
 import { makeGuardrails } from "./guardrails.mjs";
 import { Subagent, subagentTool } from "./subagent-tool.mjs"; // 复核委派工具（官方示例 22 移植）。作用：verifier 把"回源重算"这类会撑爆主会话的动作派给独立子会话执行，主会话只收结论。仅装配给 verifier。注意：光在 registry 声明不够，工具对象还须同时进入该 agent 的 tools 名单——运行时 filterTools 按名过滤，名字不在名单里模型就看不到它。
@@ -487,7 +487,7 @@ async function taskTimeoutMs(run, rec, fallback) {
     const agent = await conv.agent(run.ctx);
     const m = /^\[agent:\s*([^|]+?)\s*\|/.exec(agent?.instructions ?? "");
     if (m) {
-      const spec = loadAgents()[m[1]];
+      const spec = loadAgentsForRun(run.runDir)[m[1]];
       if (spec?.timeoutMs) return { timeoutMs: spec.timeoutMs, agent: m[1] };
     }
   } catch { /* 会话不可读 → 兜底 */ }
@@ -543,7 +543,7 @@ export async function armResumeTimeouts(run, { now = Date.now(), timeoutMs = 3_6
         seen.add(key);
         const { timeoutMs: taskMs, agent } = await taskTimeoutMs(run, rec, timeoutMs);
         const base = typeof rec.startedAt === "number" ? rec.startedAt : now;
-        const identity = { conversationId: rec.conversationId, requestId, agentName: program?.record.input.agent ?? agent ?? "?", startedAt: cp?.startedAt ?? base, deadlineAt: cp?.deadlineAt ?? base + taskMs, lastProgressAt: cp?.lastProgressAt ?? cp?.lastChangeAt ?? base, idleTimeoutMs: program?.record.input.idleTimeoutMs ?? loadAgents()[agent]?.idleTimeoutMs ?? IDLE_TIMEOUT_MS, ...(cp?.fired ? { firedBy: cp.fired } : {}) };
+        const identity = { conversationId: rec.conversationId, requestId, agentName: program?.record.input.agent ?? agent ?? "?", startedAt: cp?.startedAt ?? base, deadlineAt: cp?.deadlineAt ?? base + taskMs, lastProgressAt: cp?.lastProgressAt ?? cp?.lastChangeAt ?? base, idleTimeoutMs: program?.record.input.idleTimeoutMs ?? loadAgentsForRun(run.runDir)[agent]?.idleTimeoutMs ?? IDLE_TIMEOUT_MS, ...(cp?.fired ? { firedBy: cp.fired } : {}) };
         const conv = await run.harness.conversation(rec.conversationId, run.ctx);
         if (!conv || scope.stopped) continue;
         const descendants = await subtreeIds(reader, conv.id, run.ctx, true);
@@ -625,7 +625,7 @@ export const DispatchTask = defineTask({
 
 const dispatchLocks = new Map();
 export async function dispatch(run, agentName, prompt, { requestId, timeoutMs, idleTimeoutMs } = {}) {
-  const agents = loadAgents();
+  const agents = loadAgentsForRun(run.runDir); // A4：派发读快照（模型/工具/预算与 instructions 同源同版）
   const spec = agents[agentName];
   if (!spec) throw new Error(`未知 agent: ${agentName}（可选: ${Object.keys(agents).join(", ")}）`);
   // flow-v2 控制权断言（B01 唯一调度 / G05 停止后拒派 / 租约过期拒派）：仅当 pi-ctl bind 挂了
@@ -997,7 +997,7 @@ function makeProgramTask(runRef) {
           if (!gate.ok) throw new Error(`[control] 派发拒绝：${gate.reason}`);
         }
         const cp = task.state.checkpoint;
-        const spec = loadAgents()[task.input.agent] ?? {};
+        const spec = loadAgentsForRun(run.runDir)[task.input.agent] ?? {};
         // 会话的找/建/装配全走本任务自己的 commit（示例 23 的 tx.createConversation + configure 模式）。
         // 相位里调宿主级 root.commit/harness.createConversation 会击穿存储写（probe 实测 SessionFailed）——
         // 这是任务路径不复用 ensureDispatchConversation 的原因，两条路径共享的是 agentConfigFor。
@@ -1047,7 +1047,7 @@ function makeProgramTask(runRef) {
           return;
         }
         const base = cp.startedAt ?? cp.lastProgressAt ?? cp.lastChangeAt ?? Date.now();
-        const identity = { conversationId: conv.id, requestId: cp.requestId, agentName: task.input.agent, startedAt: base, deadlineAt: cp.deadlineAt ?? base + (task.input.timeoutMs ?? loadAgents()[task.input.agent]?.timeoutMs ?? 3_600_000), lastProgressAt: cp.lastProgressAt ?? cp.lastChangeAt ?? base, idleTimeoutMs: task.input.idleTimeoutMs ?? loadAgents()[task.input.agent]?.idleTimeoutMs ?? IDLE_TIMEOUT_MS, ...(cp.fired ? { firedBy: cp.fired } : {}) };
+        const identity = { conversationId: conv.id, requestId: cp.requestId, agentName: task.input.agent, startedAt: base, deadlineAt: cp.deadlineAt ?? base + (task.input.timeoutMs ?? loadAgentsForRun(run.runDir)[task.input.agent]?.timeoutMs ?? 3_600_000), lastProgressAt: cp.lastProgressAt ?? cp.lastChangeAt ?? base, idleTimeoutMs: task.input.idleTimeoutMs ?? loadAgentsForRun(run.runDir)[task.input.agent]?.idleTimeoutMs ?? IDLE_TIMEOUT_MS, ...(cp.fired ? { firedBy: cp.fired } : {}) };
         const submission = await conv.submit({ type: "input", content: cp.attempt === 0 ? task.input.prompt : continuePrompt(), requestId: cp.requestId }, context);
         const check = async (samples = {}) => {
           let checked;
@@ -1200,7 +1200,7 @@ export async function dispatchContinue(run, conversationId, agentName, prompt, {
   if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
   const conv = await run.harness.conversation(conversationId, ctx);
   const rid = requestId ?? `continue:${conversationId}:${Date.now()}`;
-  const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? loadAgents()[agentName]?.timeoutMs, idleTimeoutMs ?? loadAgents()[agentName]?.idleTimeoutMs); // gap④：契约 idleTimeoutMs 兜底
+  const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? loadAgentsForRun(run.runDir)[agentName]?.timeoutMs, idleTimeoutMs ?? loadAgentsForRun(run.runDir)[agentName]?.idleTimeoutMs); // gap④：契约 idleTimeoutMs 兜底
   try {
     await watchCompactionFailures(run, conv, { agentName, rid });
     await updateDeadline(run, identity, { evaluate: false });

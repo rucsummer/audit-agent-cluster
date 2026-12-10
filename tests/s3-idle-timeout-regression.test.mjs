@@ -127,22 +127,26 @@ if (!process.execArgv.includes("--experimental-test-module-mocks")) {
     return { dir, projectRoot, runDir, program, check, answer, state, run, argv, lockContext };
   }
 
+  // 两子测试共享同一 host mock 注册（cache:true 下后注册未必覆盖）——闭包一律读 currentFx 活动夹具，
+  // 防跨子测试污染（夹具 assert 仍逐调用核对当前 runDir/projectRoot，强度不减）。
+  let currentFx = null;
   async function loadEntry(t, fx) {
+    currentFx = fx;
     t.mock.module(hostUrl, {
       cache: true,
       namedExports: {
         ...realHost,
         openRun: async (runDir, options) => {
-          fx.state.opens.push({ runDir, options });
-          assert.equal(runDir, fx.runDir);
-          assert.deepEqual(options, { cwd: fx.projectRoot });
-          return fx.run;
+          currentFx.state.opens.push({ runDir, options });
+          assert.equal(runDir, currentFx.runDir);
+          assert.deepEqual(options, { cwd: currentFx.projectRoot });
+          return currentFx.run;
         },
         answerText: async (run, settled) => {
-          fx.state.answers.push({ run, settled });
-          assert.equal(run, fx.run);
+          currentFx.state.answers.push({ run, settled });
+          assert.equal(run, currentFx.run);
           assert.equal(settled.status, "done");
-          assert.equal(settled.answer, fx.answer);
+          assert.equal(settled.answer, currentFx.answer);
           return settled.answer;
         },
       },

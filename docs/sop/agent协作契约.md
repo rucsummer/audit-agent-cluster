@@ -11,7 +11,7 @@
 |---|---|
 | audit-scientist（finance） | **金额口径**：科目余额表、费用异常、计提/重分类/跨期确认、欠费金额重算 |
 | business-analyst | **业务实质**：抄表/考勤/POS/招商/面积业态，单价×用量、人头×工时、商户级比对——合同义务与 computable 以 contract-analyst 的 obligation.jsonl 为输入，不再自管合同台账/履约核对 |
-| contract-analyst | **条款层**：合同分类定位、义务抽取、checklist 机检判定——产出 obligation.jsonl＋computables＋分级核查报告；金额重算仍归 verifier，定性建议归 policy-checker（消费义务做制度比对） |
+| contract-analyst | **条款层**：合同分类定位、义务抽取、checklist 机检判定——产出 obligation.jsonl＋computables＋分级核查报告；金额重算仍归 verifier，制度依据对照归 policy-checker（消费义务做制度比对；定性归人） |
 | synthesis-analyst | **综合**：跨域合成、时间序列全景、分量测算、报告层文字（前置综合，定性归 policy-checker＋人） |
 
 协作八条：

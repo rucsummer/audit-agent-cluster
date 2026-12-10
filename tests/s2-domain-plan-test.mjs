@@ -2,6 +2,7 @@
 // 真身链路：S2 实读链后派 flow2-s2:domain-plan（plan-writer）→ analysis/s2-domain-plan.json →
 // deriveDomains 读研判域划分；研判失败/产物缺失/域数越界一律 GATE 停线，不套默认域表。
 // 用法：node --test tests/s2-domain-plan-test.mjs
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
@@ -74,7 +75,8 @@ function fixture(t, { scope = "2023 年度采购业务全流程。", planMode = 
         writeFileSync(join(runDir, "中间稿", "附表.md"), APP, "utf-8");
         return done(requestId, { done: true });
       }
-      throw new Error(`意外派发：${requestId}`);
+    { const _rb = handleReviewDispatch(agent, requestId, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const wrapped = withWritingContract(handler, { root, runDir, programs: PROG_ARR });
   deps.dispatch = async (run, agent, prompt, opts = {}) => { calls.push({ agent, prompt, requestId: opts.requestId }); return wrapped(run, agent, prompt, opts); };

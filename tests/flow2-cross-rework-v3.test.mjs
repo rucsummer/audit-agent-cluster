@@ -2,6 +2,8 @@
 // runFlow2Case resume 经 C05 consumeReadyJobs 实际执行返工任务（假 dispatch 内做上游再生）→
 // 结果消费（markConsumed）→ 重跑报缺段按新获准版本重出报告 → 人工销项决定 → closeDefect 销项证明。
 // 零模型：全部派发走假 host（pilot 同形夹具）；夹具自建自清于 tests/_artifacts/synthetic/c07/cross/。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -11,7 +13,7 @@ import { createHash } from "node:crypto";
 import { runFlow2Case } from "../src/flow2-case.mjs";
 import { acquire } from "../src/control.mjs";
 import { createControlContext } from "../src/control-context.mjs";
-import { humanConfirm } from "../src/gates.mjs";
+import { humanConfirm, listDecisions } from "../src/gates.mjs";
 import { listJobs, getJob } from "../src/job-ledger.mjs";
 import { reviewDeliverable as realReview } from "../src/review.mjs";
 import { lightSummaryViaDispatch } from "./s2-light-summary-fixture.mjs";
@@ -194,7 +196,7 @@ function makeDeps() {
       ip.recordReceipt(runDir, "PKG-ISS-2", { kind: "verifier", ok: true, fp: "v2", issueRevision: 2 });
       ip.recordReceipt(runDir, "PKG-ISS-2", { kind: "qa", ok: true, fp: "q2", issueRevision: 2 });
       ip.promoteToReviewable(runDir, "PKG-ISS-2");
-      ip.recordHumanApproval(runDir, "PKG-ISS-2", { d: "H-ISS-2REAPPR", approver: "op" });
+      ip.recordHumanApproval(runDir, "PKG-ISS-2", { d: syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: `合成包批准 ${"H-ISS-2REAPPR"}`, approver: "op" }).d, approver: "op" });
       return { agent, conversationId: `conv-${rid || "rework"}`, requestId: rid, status: "done", answer: JSON.stringify({ segment: "flow2-s5:rework", regenerated: "PKG-ISS-2@i2", done: true }) };
     }
     // scribe 门禁后归档任务：落 done（不让非终态 scribe 任务干扰消费对账）
@@ -203,7 +205,8 @@ function makeDeps() {
     }
     const fx = findingsAnswer({ requestId: rid, prompt, root: projectRoot }); // 交付 redesign：并归段共享夹具
     if (fx) return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify(fx) };
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const deps = {
     openRun: async (rd, opts = {}) => ({
@@ -251,6 +254,8 @@ function makeDeps() {
       }
       return { code: 0, text: "ok", out: "ok", err: "" };
     },
+    paperProbes: async () => [], // A1 必需能力桩（假探针零命中）
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
     hrcGate: async () => ({ gate: "S2-hrc", pass: true, exitCode: 0, findings: [], output: "fake-hrc" }),
     inspectOffice: async () => ({ ok: true, fake: true }), // 出厂件机检注假（真机检覆盖归 selftest/pilot）
     now: () => Date.now(),
@@ -259,7 +264,7 @@ function makeDeps() {
 }
 
 const eventsOf = () => readFileSync(join(runDir, "case-events.jsonl"), "utf-8").trim().split("\n").map(JSON.parse);
-const confirm = (g, matter) => humanConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter, approver: "c07-op" });
+const confirm = (g, matter) => syntheticGateConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter, approver: "c07-op" }); // R1
 const latestResult = (stage) => {
   const f = readdirSync(join(runDir, "case-results")).filter((x) => x.endsWith(`-${stage}.json`)).sort().pop();
   return JSON.parse(readFileSync(join(runDir, "case-results", f), "utf-8"));
@@ -276,7 +281,7 @@ test("跨段返工闭环：S5 复核缺陷→submitJob→consumeReadyJobs 执行
   // S1→G2
   let r = await drive("start");
   assert.equal(`${r.stage}/${r.state}`, "S1/waiting_human");
-  confirm("G2", "通知书与资料清单确认");
+  confirm("G2", `通知书与资料清单确认｜批次 ${latestResult("S1").result.review.matterTag}`); // A2：S1 批准绑定出厂件快照，确认携带现行批次标签
   // S2→G1（人审标签从段结果引用现取，绑定出厂件快照口径）
   r = await drive("resume");
   assert.equal(`${r.stage}/${r.state}`, "S2/waiting_human");
@@ -285,7 +290,7 @@ test("跨段返工闭环：S5 复核缺陷→submitJob→consumeReadyJobs 执行
   r = await drive("resume");
   assert.equal(`${r.stage}/${r.state}`, "S4/waiting_human");
   assert.equal(r.pending[0].gate, "G4");
-  confirm("G4", `问题清单与底稿联合确认｜批次 ${batchTag(runDir, ["PKG-ISS-1", "PKG-ISS-2"])}`);
+  confirm("G4", `问题清单与底稿联合确认｜批次 ${latestResult("S4").result.review.matterTag}`); // A2：G4 批准绑定 ISS 版本＋发现结构＋出厂件字节，确认携带现行批次标签（快照后缀含在内）
   // G4 后无明确报告指令 → 停等指令（报告指令是阶段链一环，不自动起草）
   r = await drive("resume");
   assert.equal(`${r.stage}/${r.state}`, "S5/waiting_human");
@@ -335,7 +340,7 @@ test("跨段返工闭环：S5 复核缺陷→submitJob→consumeReadyJobs 执行
   assert.ok(r.pending.some((p) => p.kind === "gate" && p.gate === "G6"), "G5 批准后等 G6（批准≠沟通）");
 
   // 人工销项决定 → resume 扫尾 closeDefect → 销项证明
-  humanConfirm(runDir, { stage: "S5", g: null, matter: crossDefect.defectId, materialVersion: crossDefect.objectVersion, text: `关闭缺陷 ${crossDefect.defectId}：跨段修正经新版 ${revAfter} 复验通过`, approver: "c07-op" });
+  syntheticConfirm(runDir, { stage: "S5", g: null, matter: crossDefect.defectId, materialVersion: crossDefect.objectVersion, text: `关闭缺陷 ${crossDefect.defectId}：跨段修正经新版 ${revAfter} 复验通过`, approver: "c07-op" });
   r = await drive("resume");
   const closed = dr.readDefects(runDir).defects.get(crossDefect.defectId);
   assert.equal(closed.status, "closed", "销项证明：缺陷状态 closed");
@@ -346,7 +351,9 @@ test("跨段返工闭环：S5 复核缺陷→submitJob→consumeReadyJobs 执行
 
   // G6 沟通确认 → 全案完成（archive/completed）
   await sleep(3);
-  confirm("G6", `报告沟通完成确认｜批次 ${tag}`);
+  // A2：G6 绑定当前报告版本＋确切 G5 决定号（不只比较时间）
+  const g5Decision = listDecisions(runDir).find((d) => d.gate === "G5" && d.channel === "human");
+  confirm("G6", `报告沟通完成确认｜报告版本 ${st5.reportRevision}｜基于 G5 决定 ${g5Decision.d}`);
   r = await drive("resume");
   assert.equal(r.state, "completed");
   assert.equal(r.stage, "archive");

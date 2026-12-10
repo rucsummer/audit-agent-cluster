@@ -217,8 +217,14 @@ function enrichMaterial(winner, other) {
     winner.origins = uniqueValues([...(winner.origins ?? []), { name: winner.name, source: winner.source, agent: winner.agent }]);
     winner.name = other.name;
   }
-  if (other.note && !(winner.note ?? "").includes(other.note)) winner.note = [winner.note, other.note].filter(Boolean).join("；");
+  // replaceNote（2026-12-08 真实项目 S1 返工实案）：返工意见的 note 是修正后完整表述，替换而非拼接——
+  // 缺省拼接保留多来源补充语义；显式 replaceNote:true 时旧 note 进 origins 快照不丢证据。
+  if (other.note && other.replaceNote) winner.note = other.note;
+  else if (other.note && !(winner.note ?? "").includes(other.note)) winner.note = [winner.note, other.note].filter(Boolean).join("；");
   for (const k of ["类型", "期间", "form", "source", "agent"]) if (!nonempty(winner[k]) && nonempty(other[k])) winner[k] = other[k];
+  // 返工修订显式给值时覆盖口径字段（2026-12-08 单时点裁定实案：期间收拢必须能改写旧值）；
+  // 只覆盖 类型/期间/form 三个口径字段，source/agent 是来源事实不由修订改写；旧值进 origins 快照。
+  if (other.replaceNote) for (const k of ["类型", "期间", "form"]) if (nonempty(other[k])) winner[k] = other[k];
   winner.links = mergeFields(winner.links, other.links);
   if (!winner.audience) winner.audience = other.audience ?? classifyAudience(winner.name, winner.note);
   // 完整来源快照保留被并项的摘要、回执与附加字段，不以显示名替代事实来源。
@@ -244,6 +250,13 @@ export function demand(projectRoot, item, { now } = {}) {
   // 全等只是候选，期间/类型/受众或事实冲突时保留独立条目；不以新需求提升已存状态。
   const incoming = { ...item, status: initial };
   let hit = rec.items.find((i) => !i.retired && safeToMerge(i, incoming));
+  // 修订认领（2026-12-08 单时点裁定实案）：replaceNote 显式修订按规范名认领唯一现役同名项——
+  // 期间收拢是"改这一项的口径"不是"新资料需求"，不走 compatibleContext 分裂；同名多项命中即歧义，
+  // 回落常规路径（宁分裂不猜并），由人审对账发现。
+  if (!hit && incoming.replaceNote) {
+    const sameName = rec.items.filter((i) => !i.retired && canonicalMaterialKey(i.name) === canonicalMaterialKey(incoming.name));
+    if (sameName.length === 1) hit = sameName[0];
+  }
   // 剔除决定不复活；明确 mergeInto 允许历史语义重定向，但不能跨显式期间/类型。
   if (!hit) {
     const retiredHit = rec.items.find((i) => i.retired && compatibleIdentity(i, incoming));

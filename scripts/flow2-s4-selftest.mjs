@@ -14,7 +14,9 @@
 //         有执行回执的 failed 拒自动重派（防重复执行）
 //   WP-C  候选 md 挪 analysis/（中间件）；主清单定稿渲染 deliverables/问题清单.xlsx 人读交付件，渲染失败 GATE 停线
 // 运行：node scripts/flow2-s4-selftest.mjs
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "../tests/synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "../tests/review-fake-dispatch.mjs"; // A3 复核假回执共享分支
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -72,7 +74,7 @@ const mkRun = (name, root) => {
   return runDir;
 };
 /** 人工确认须带当前批次标签：成员/版本一变旧确认不命中（E05/J11） */
-const confirm = (runDir, matter, tag) => humanConfirm(runDir, { stage: "S4", g: "G4", matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "selftest-op" });
+const confirm = (runDir, matter, tag) => syntheticConfirm(runDir, { stage: "S4", g: "G4", matter: tag ? `${matter}｜批次 ${tag}` : matter, approver: "selftest-op" }); // R1：合成可信通道
 const tagOf = (runDir) => batchTag(runDir, ip.listPackages(runDir).map((p) => p.packageId));
 
 const reviewCalls = [];
@@ -133,7 +135,8 @@ const mkDeps = (root, cfg = {}) => {
     }
     const fx = findingsAnswer({ requestId: rid, prompt, root }); // 交付 redesign：并归段共享夹具
     if (fx) return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify(fx) };
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const fakeAnswerText = async (run, settled) => settled.answer ?? "";
   const fakeOpen = async (runDir, opts = {}) => ({
@@ -151,7 +154,7 @@ const mkDeps = (root, cfg = {}) => {
     writeFileSync(out, "fake-render-placeholder", "utf-8");
     return { code: 0, text: "OK fake", out: "OK fake", err: "" };
   };
-  return { deps: { openRun: fakeOpen, dispatch: fakeDispatch, answerText: fakeAnswerText, abandonRequest: async () => "idle", reviewDeliverable: reviewSpy, now: () => Date.now(), spawnPy: fakeSpawnPy }, calls };
+  return { deps: { openRun: fakeOpen, dispatch: fakeDispatch, answerText: fakeAnswerText, abandonRequest: async () => "idle", reviewDeliverable: reviewSpy, now: () => Date.now(), spawnPy: fakeSpawnPy, paperProbes: async () => [] /* A1 必需能力桩（假探针零命中） */ }, calls };
 };
 const dispatchCount = (calls, pred) => calls.dispatch.filter((d) => pred(d.requestId)).length;
 // verify 任务按批次指纹命名（f130d12），判"验了谁"要看提示词内容而非 jobId
@@ -178,12 +181,13 @@ const verifyCallsOf = (calls) => calls.dispatch.filter((d) => d.requestId.starts
   ok("J08：两问题即时入册成套（首跑即建包）", ip.listPackages(runDir).length === 2);
   ok("J10：齐套全绿 → 两包可送审", ip.listPackages(runDir).every((p) => p.state === "可送审"));
   ok("归并编号 1 次 + 底稿按程序 1 批（两问题同程序 P01 合并，2026-10-24 打包制）", dispatchCount(calls, (r) => r.startsWith("flow2-s4:merge:")) === 1 && dispatchCount(calls, (r) => r.startsWith("flow2-s4:wp:")) === 1);
-  ok("verifier+qa 独立复核各一次", dispatchCount(calls, (r) => r.startsWith("flow2-s4:verify:") && !r.endsWith(":qa")) === 1 && dispatchCount(calls, (r) => r.endsWith(":qa")) === 1);
+  ok("verifier+qa 独立复核各一次", dispatchCount(calls, (r) => r.startsWith("flow2-s4:verify:") && !r.endsWith(":qa")) === 1 && dispatchCount(calls, (r) => r.startsWith("flow2-s4:verify:") && r.endsWith(":qa")) === 1);
+  ok("A3：并归段 FD 独立复核+QA 各一次（ISS 旧复核不替代 FD 新增内容复核）", dispatchCount(calls, (r) => r.startsWith("flow2-s4:review:") && !r.endsWith(":qa")) === 1 && dispatchCount(calls, (r) => r.startsWith("flow2-s4:review:") && r.endsWith(":qa")) === 1);
   ok("候选 md 挪出交付目录（analysis/ 中间件，2026-11-25 裁定）", existsSync(join(root, "analysis", "问题清单候选.md")) && !existsSync(join(root, "deliverables", "问题清单候选.md")));
   ok("问题清单.xlsx 出厂渲染落盘且非空（人读交付件）", calls.spawnPy.some((s) => s.script === "render-appendix-xlsx.py") && existsSync(join(root, "deliverables", "问题清单.xlsx")) && readFileSync(join(root, "deliverables", "问题清单.xlsx")).length > 0);
   ok("G4 送审件为 xlsx 而非候选 md（deliverables 只出 Word/Excel）", g4CallsA[0]?.files?.[0].endsWith(join("deliverables", "问题清单.xlsx")) && g4CallsA[0].files.every((f) => f.endsWith(".xlsx")));
 
-  confirm(runDir, "问题清单与底稿联合确认", tagOf(runDir));
+  confirm(runDir, "问题清单与底稿联合确认", r1.review?.matterTag ?? tagOf(runDir)); // A2：批次标签从段结果现取（含快照后缀）
   const r2 = await runFlow2S4(argv, deps);
   ok("人工确认后重跑通过（clearedBy=human）", r2.review?.approved === true && r2.review?.clearedBy === "human");
   ok("重跑零重复派发（同号同参复用）", dispatchCount(calls, (r) => r.startsWith("flow2-s4:merge:")) === 1 && dispatchCount(calls, (r) => r.startsWith("flow2-s4:wp:")) === 1);
@@ -195,9 +199,56 @@ const verifyCallsOf = (calls) => calls.dispatch.filter((d) => d.requestId.starts
   const r3 = await runFlow2S4(argv, deps);
   ok("追加问题即时入册（第三批）", ip.listPackages(runDir).length === 3 && ip.getPackage(runDir, "PKG-ISS-3")?.state === "可送审");
   ok("追加批 G4 再停一次（覆盖对账扩展，旧确认不命中新批）", r3.review?.awaitingClearance === true && reviewCalls.filter((c) => c.stage === "S4").length === g4CountBefore + 1);
-  confirm(runDir, "追加问题确认", tagOf(runDir));
+  confirm(runDir, "追加问题确认", r3.review?.matterTag ?? tagOf(runDir)); // A2
   const r4 = await runFlow2S4(argv, deps);
   ok("追加批人工确认后通过", r4.review?.approved === true);
+}
+
+// ══════════ 夹具 R7：FD 复核期间字节被改 → 复核后字节重核停线（G4 只用已复核版本）══════════
+{
+  console.log("夹具 R7：FD 复核期间文件被改 → 字节重核停线（不重捕新字节就视为已验）");
+  const root = mkProject("R7");
+  const runDir = mkRun("R7", root);
+  const issuesDir = join(root, "issues");
+  mkdirSync(issuesDir, { recursive: true });
+  writeFileSync(join(issuesDir, "frag-1.json"), JSON.stringify({ issueId: "ISS-1", ...FRAG(1000) }));
+  mkPack(root, "ISS-1");
+  const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--issues-dir", issuesDir];
+  const { deps } = mkDeps(root);
+  const origDispatch = deps.dispatch;
+  let mutated = false;
+  deps.dispatch = async (run, agent, input, opts = {}) => {
+    const rid = String(opts.requestId ?? "");
+    if (rid.startsWith("flow2-s4:review:s4_findings_batch") && !rid.endsWith(":qa") && !mutated) {
+      mutated = true; // 复核进行中篡改 FD 底稿字节（复核后重核必须发现）
+      appendFileSync(join(root, "analysis", "问题底稿", "问题底稿_FD-1_自测事项.xlsx"), "tamper");
+    }
+    return origDispatch(run, agent, input, opts);
+  };
+  let err = null;
+  const g4Before = reviewCalls.filter((c) => c.stage === "S4" && c.g === "G4").length;
+  await runFlow2S4(argv, deps).catch((e) => { err = e; });
+  ok("R7：复核后字节有变 → GATE 停线（现行版本未经复核不送 G4）", mutated && err && /复核后字节有变/.test(err.message));
+  ok("R7：未放行 G4 停点（字节重核先于送审）", reviewCalls.filter((c) => c.stage === "S4" && c.g === "G4").length === g4Before);
+}
+// ══════════ 夹具 P：FD 问题底稿出厂探针命中 → GATE 停线（A1 探针失败反例）══════════
+{
+  console.log("夹具 P：FD 出厂探针命中停线（A1：探针不再被静默跳过，命中即拦）");
+  const root = mkProject("P");
+  const runDir = mkRun("P", root);
+  const issuesDir = join(root, "issues");
+  mkdirSync(issuesDir, { recursive: true });
+  writeFileSync(join(issuesDir, "frag-1.json"), JSON.stringify({ issueId: "ISS-1", ...FRAG(1000) }));
+  mkPack(root, "ISS-1");
+  const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--issues-dir", issuesDir];
+  const { deps } = mkDeps(root);
+  // 只对 FD 问题底稿命中（ISS 核查底稿干净）：探针命中=出厂闸硬拦
+  deps.paperProbes = async (rootArg, abs) => String(abs).includes("问题底稿") ? [{ checkId: "INVALID-HRC", text: "探针命中：FD 底稿含违禁词" }] : [];
+  const g4Before = reviewCalls.filter((c) => c.stage === "S4").length;
+  let err = null;
+  try { await runFlow2S4(argv, deps); } catch (e) { err = e; }
+  ok("FD 出厂探针命中即 GATE 停线（半套不送审）", err?.code === "GATE" && /出厂探针命中/.test(String(err?.message)));
+  ok("探针命中后 G4 零调用（不送审）", reviewCalls.filter((c) => c.stage === "S4").length === g4Before);
 }
 
 // ══════════ 夹具 B：半套（scribe 缺清单行，J09）══════════
@@ -295,8 +346,8 @@ const verifyCallsOf = (calls) => calls.dispatch.filter((d) => d.requestId.starts
   mkPack(root, "ISS-1");
   const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--issues-dir", issuesDir];
   const { deps, calls } = mkDeps(root);
-  await runFlow2S4(argv, deps);
-  confirm(runDir, "首轮确认", tagOf(runDir));
+  const rE1 = await runFlow2S4(argv, deps);
+  confirm(runDir, "首轮确认", rE1.review?.matterTag ?? tagOf(runDir)); // A2
   await runFlow2S4(argv, deps);
   ok("首批准落定（人工已审改）", ip.getPackage(runDir, "PKG-ISS-1")?.state === "人工已审改");
   // 人审改动 ISS-1 金额 → 反馈箱
@@ -312,7 +363,7 @@ const verifyCallsOf = (calls) => calls.dispatch.filter((d) => d.requestId.starts
   ok("清单底稿同版再生（g4r1 归并 + wp 换版批派发），wp 批数=" + wpE, dispatchCount(calls, (r) => r.startsWith("flow2-s4:merge:g4r1:")) === 1 && wpE === 2);
   ok("换版后重验（新 verify 任务）", verifyCallsOf(calls).filter((d) => d.prompt.includes("ISS-1") && d.prompt.includes("（v2）")).length === 1);
   ok("再生成后回到可送审", pkg.state === "可送审");
-  confirm(runDir, "换版后确认", tagOf(runDir));
+  confirm(runDir, "换版后确认", r2.review?.matterTag ?? tagOf(runDir)); // A2
   const r3 = await runFlow2S4(argv, deps);
   ok("新包人工确认后通过（新批准绑定新 packageRevision，E05）", r3.review?.approved === true && ip.currentApproval(runDir, "PKG-ISS-1")?.packageRevision === pkg.packageRevision);
 }
@@ -385,10 +436,38 @@ const verifyCallsOf = (calls) => calls.dispatch.filter((d) => d.requestId.starts
   const jr1 = listJobs(runDir).find((j) => j.jobId === `${baseId()}-r1`);
   ok("旧号保持 failed 原留痕（终态不可逆）+ r1 换号重派在册", j1?.status === "failed" && /硬超时/.test(j1?.failReason ?? "") && jr1?.status === "done");
   ok("merge 不重复派发", dispatchCount(calls, (r) => r.startsWith("flow2-s4:merge:")) === 1);
-  confirm(runDir, "恢复后再确认", tagOf(runDir));
+  confirm(runDir, "恢复后再确认", r2.review?.matterTag ?? tagOf(runDir)); // A2
   const r3 = await runFlow2S4(argv, deps);
   ok("确认后通过", r3.review?.approved === true);
   ok("再重跑沿 supersede 链复用 r1（不无限开新轮）", dispatchCount(calls, (r) => r === `${baseId()}-r1`) === 1 && dispatchCount(calls, (r) => r === `${baseId()}-r2`) === 0);
+}
+
+// ══════════ 夹具 Q：FD 来源映射正确但金额错——并归段独立复核拦下，不进 G4（A3 集成反例）══════════
+{
+  console.log("夹具 Q：FD 复核拦金额错误（A3）");
+  const root = mkProject("Q");
+  const runDir = mkRun("Q", root);
+  const issuesDir = join(root, "issues");
+  mkdirSync(issuesDir, { recursive: true });
+  writeFileSync(join(issuesDir, "frag-1.json"), JSON.stringify({ issueId: "ISS-1", ...FRAG(1000) }));
+  mkPack(root, "ISS-1");
+  const argv = ["--project-root", root, "--run-dir", runDir, "--caller", "pi-main", "--issues-dir", issuesDir];
+  const { deps } = mkDeps(root);
+  const inner = deps.dispatch;
+  deps.dispatch = async (run, agent, prompt, opts = {}) => {
+    const rid = opts.requestId ?? "";
+    if (agent === "verifier" && String(rid).startsWith("flow2-s4:review:")) {
+      const cov = JSON.parse(prompt.split("\n").find((l) => l.startsWith("验收对象版本：")).slice("验收对象版本：".length));
+      return { agent, conversationId: "c-fdq", requestId: rid, status: "done", answer: JSON.stringify({ checks: [{ checkId: "V-FD-1", level: "P0", text: "FD-1 金额与获准包不符（记录额 1000 vs 底稿 900）" }], coverage: cov, done: true }) };
+    }
+    return inner(run, agent, prompt, opts);
+  };
+  const g4Before = reviewCalls.filter((c) => c.stage === "S4").length;
+  let err = null;
+  try { await runFlow2S4(argv, deps); } catch (e) { err = e; }
+  ok("FD 金额/公式错误被并归段独立复核拦下（GATE，不进 G4）", err?.code === "GATE" && /并归段独立复核/.test(String(err?.message ?? "")));
+  ok("FD 复核拦截后 G4 零调用", reviewCalls.filter((c) => c.stage === "S4").length === g4Before);
+  ok("阻断缺陷登记在册（stage S4，归口底稿写手）", [...dr.readDefects(runDir).defects.values()].some((d) => d.checkId === "V-FD-1" && d.stage === "S4"));
 }
 
 // ══════════ 夹具 H：内部质量事项分流（T0b/C2-11）——不编底稿、归口缺陷、白名单回退 ══════════

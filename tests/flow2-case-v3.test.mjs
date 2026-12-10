@@ -1,8 +1,10 @@
 // C07 整案控制（方案 §11/§3.3）：runFlow2Case 四动作 + case-state.json/事件账 + 控制上下文门禁。
 // 夹具自建自清于 tests/_artifacts/synthetic/c07/。零模型：可写动作用合成依赖另案驱动（见 cross-rework 测试）。
+import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
+import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 // （dirname 供假 spawnPy 落件）
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -142,7 +144,8 @@ function makeDeps(projectRoot, runDir, extra = {}) {
       return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify({ segment: "flow2-s2", plan: join(run.runDir, "中间稿", "审计方案.md").replace(/\\/g, "/"), programs: "deliverables/programs.json", gaps: [], done: true }) };
     }
     if (extra[rid]) return extra[rid](run, agent, prompt, opts);
-    throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
+    { const _rb = handleReviewDispatch(agent, rid, prompt); if (_rb) return { agent, ..._rb }; } // A3 复核假回执
+
   };
   const deps = {
     openRun: async (rd, opts = {}) => ({
@@ -155,6 +158,7 @@ function makeDeps(projectRoot, runDir, extra = {}) {
       programs: [{ id: "P001", 事项名称: "保证金收退核对", 责任角色: "business-analyst", 前置依赖: [], 风险依据: "M-001" }],
       unitsOf: () => [{ unitId: "P001-U1", programId: "P001", 所属程序名称: "保证金收退核对", 前置依赖: [], 输入素材: "合同台账与银行流水", 验收口径: "逐笔勾稽一致", 产物: "核对明细" }],
     }),
+    abandonRequest: async () => "none", // A1 必需能力桩（假收尸）
     lightSummary: lightSummaryViaDispatch(fakeDispatch), // 实读链轻量摘要 seam：路由回假 dispatch 的 read 分支
     answerText: async (run, settled) => settled.answer ?? "",
     reviewDeliverable: async (run, opts) => realReview(run, opts),
@@ -210,7 +214,10 @@ test("resume 推进：G2 人工确认后过 S1 进 S2 停 G1（阶段依赖链�
   const controlContext = leaseAndCtx(runDir, projectRoot);
   const { deps } = makeDeps(projectRoot, runDir);
   await runFlow2Case({ projectRoot, runDir, action: "start", controlContext, deps, budget: { maxMs: 600000 } });
-  humanConfirm(runDir, { stage: "S1", g: "G2", matter: "通知书与资料清单确认", approver: "测试员甲" });
+  // A2：S1 批准绑定出厂件快照——人工确认须携带现行批次标签（从段结果引用现取，与人读停线指引同源）
+  const s1File = readdirSync(join(runDir, "case-results")).filter((x) => x.endsWith("-S1.json")).sort().pop();
+  const s1Tag = JSON.parse(readFileSync(join(runDir, "case-results", s1File), "utf-8")).result.review.matterTag;
+  syntheticConfirm(runDir, { stage: "S1", g: "G2", matter: `通知书与资料清单确认｜批次 ${s1Tag}`, approver: "测试员甲" });
   const r = await runFlow2Case({ projectRoot, runDir, action: "resume", controlContext, deps, budget: { maxMs: 600000 } });
   assert.equal(r.stage, "S2");
   assert.equal(r.state, "waiting_human");

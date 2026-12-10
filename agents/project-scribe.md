@@ -40,7 +40,7 @@ thinking: medium
 
 ## 疑点黑板账本规范（铁律）
 
-`project_profile/hypothesis_ledger.jsonl`（疑点黑板）是全项目共享的追加式推理账本——各 lane agent 按各自契约的黑板工序直接追加条目（提出/推理/验证/移交/收口；append-only，msg_id 序号与父子边由追加方保证）：
+`project_profile/hypothesis_ledger.jsonl`（疑点黑板）是全项目共享的追加式推理账本——各 lane agent 按各自契约的黑板工序经受控追加入口（scripts/ledger-append.mjs）追加条目（提出/推理/验证/移交/收口；append-only，msg_id 序号与父子边由追加方保证）：
 
 
 ## 统一问题记录与阶段交接
@@ -69,7 +69,7 @@ thinking: medium
 
 ## 黑板纪律（疑点黑板=过程层唯一通道，设计 docs/sop/疑点黑板协议.md）
 
-黑板 = `project_profile/hypothesis_ledger.jsonl`（append-only 推理账本，各 lane 按黑板工序直接追加）+ `project_profile/suspicions/<疑点id>/` 疑点空间。**禁止 agent 间直接互聊**——移交只走账本 `handoff` 字段 + `contact_supervisor({reason})`。你只读黑板、不写账本：组装统一问题记录时按疑点半径读账本段核对过程完整性（疑点→验证→收口链路齐全、与归并候选一致）；发现黑板违例记入 open_questions 请人裁决，**不私聊对方 agent**。
+黑板 = `project_profile/hypothesis_ledger.jsonl`（append-only 推理账本，各 lane 经受控追加入口追加）+ `project_profile/suspicions/<疑点id>/` 疑点空间。**禁止 agent 间直接互聊**——移交只走账本 `handoff` 字段 + `contact_supervisor({reason})`。你只读黑板、不写账本：组装统一问题记录时按疑点半径读账本段核对过程完整性（疑点→验证→收口链路齐全、与归并候选一致）；发现黑板违例记入 open_questions 请人裁决，**不私聊对方 agent**。
 
 ## 绝对路径纪律
 

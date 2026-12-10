@@ -9,7 +9,7 @@ import { validateLedgerEntry, appendLedgerEntry } from "../scripts/ledger-append
 import { freshnessCheck } from "../scripts/scribe-freshness-check.mjs";
 
 test("ledger-append schema 校验：合法条目过、缺字段/非法 type 拒写", () => {
-  const ok = { author: "audit-scientist", type: "提出", suspicion_id: "SUSP-1", msg_id: "m1", timestamp: "2026-11-08T19:00:00Z", claim: "某疑点" };
+  const ok = { author: "audit-scientist", type: "提出", suspicion_id: "H-SUSP1", msg_id: "H-SUSP1-001", timestamp: "2026-11-08T19:00:00Z", claim: "某疑点" };
   assert.equal(validateLedgerEntry(ok).ok, true, "合法提出条目过闸");
   assert.equal(validateLedgerEntry({ ...ok, type: "胡写" }).ok, false, "非法 type 拒");
   assert.equal(validateLedgerEntry({ ...ok, claim: "" }).ok, false, "缺 claim 拒");
@@ -20,7 +20,7 @@ test("ledger-append schema 校验：合法条目过、缺字段/非法 type 拒�
 test("ledger-append 落盘：合规写入、不合规不落", () => {
   const t = mkdtempSync(join(tmpdir(), "ledger-"));
   try {
-    const ok = { author: "a", type: "提出", suspicion_id: "SUSP-1", msg_id: "m1", timestamp: "2026-11-08T19:00:00Z", claim: "x" };
+    const ok = { author: "a", type: "提出", suspicion_id: "H-SUSP1", msg_id: "H-SUSP1-001", timestamp: "2026-11-08T19:00:00Z", claim: "x" };
     assert.equal(appendLedgerEntry(t, ok).ok, true, "合规写入");
     assert.equal(appendLedgerEntry(t, { ...ok, type: "非法" }).ok, false, "不合规不落盘");
   } finally {
