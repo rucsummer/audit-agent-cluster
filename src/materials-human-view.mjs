@@ -6,7 +6,7 @@
 import { displayStatus } from "./materials-registry.mjs";
 import { cleanDisplay } from "./human-language.mjs";
 
-export const SUMMARY_PLACEHOLDER = "待S2实读后补"; // S1 诚实占位：分析未跑，摘要不得空白假象
+export const SUMMARY_PLACEHOLDER = "待分析后补充"; // S1 诚实占位：分析未跑，摘要不得空白假象（业务语言，禁内部阶段代号——实测复核 P2 修）
 export const HUMAN_GATE_CODE = "MATERIALS_HUMAN_GATE";
 // 契约十列（与《输出物格式契约》§② 一致；itemId 机读尾列＝末列，机器全量投影退附录 sheet）
 export const LIST_HEADERS = ["序号", "资料名称(原始文件)", "类型", "期间/口径", "到位状态", "摘要", "已分析", "关联程序/疑点", "备注", "itemId"];
@@ -267,7 +267,7 @@ export function materialsHumanGate({ items, mainGrid, detailGrid, appendixGrid }
   for (const r of detailProvided) {
     const { g, src } = rowSource(r);
     const want = cleanDisplay((g ? g.summary : src?.summary) || "") || SUMMARY_PLACEHOLDER;
-    if (!nonempty(r[5])) add("G6摘要诚实", `文件明细第${r[0]}行`, "已提供摘要不得空白假象：S1 未分析须标「待S2实读后补」");
+    if (!nonempty(r[5])) add("G6摘要诚实", `文件明细第${r[0]}行`, "已提供摘要不得空白假象：S1 未分析须标「待分析后补充」");
     else if (String(r[5]) !== String(want)) add("G6摘要诚实", `文件明细第${r[0]}行`, `摘要应为「${String(want).slice(0, 40)}…」或占位，实际不符`);
   }
   // G7 拟索取理由（主表拟索取区）

@@ -114,7 +114,10 @@ async function callerAgentName(api, c) {
 }
 
 export function makeContactSupervisorTool(runDir, agentName) {
-  const feedbackDir = join(runDir, "feedback");
+  // runDir 绝对化（2026-12-11 实案：相对 runDir 使 authorizeFinalPath 的 resolve(projectRoot, target)
+  // 二次拼接出 runs/<run>/runs/<run>/feedback/… 触发 PATH_ESCAPES_ROOT，移交全灭）：工具创建时钉绝对根。
+  const absRunDir = resolve(runDir);
+  const feedbackDir = join(absRunDir, "feedback");
   const file = join(feedbackDir, "handoff.jsonl");
   return defineTool({
     name: "contact_supervisor",
@@ -139,7 +142,7 @@ export function makeContactSupervisorTool(runDir, agentName) {
       try {
         mkdirSync(feedbackDir, { recursive: true });
         // C04 底层文件访问层：写前最终路径裁决（与钩子层同一规则；调用即复核，写的是裁决返回的规范路径）
-        const gate = authorizeFinalPath({ target: file, action: "write", projectRoot: runDir, writeRoots: [feedbackDir] });
+        const gate = authorizeFinalPath({ target: file, action: "write", projectRoot: absRunDir, writeRoots: [feedbackDir] });
         if (!gate.ok) throw new Error(`最终路径策略拒绝（${gate.code}）：${gate.reason}`);
         appendFileSync(gate.path, JSON.stringify(rec, null, 0) + "\n", "utf-8");
       } catch (e) {

@@ -31,32 +31,21 @@ ROLE_CN = {
     "business-analyst": "业务实质分析岗",
     "audit-scientist": "数据分析岗",
 }
-# 审计禁机器词→人话（与 tools/human_readable_check.py AUDIT_BANNED_TERMS 同文（同表对齐））。
-AUDIT_TERM_SUB = [
-    ("零命中", "未查出"), ("不在卷", "未提供"), ("在卷无", "已提供资料中无"), ("无卷内", "资料中无"),
-    ("偏离行", "不符记录"), ("勾稽", "核对"), ("闭合", "核实完整"), ("兜底", "保障"),
-    ("留痕", "留存记录"), ("矩阵", "对照表"), ("命中", "查出"), ("字段", "栏目"), ("输入", "录入"),
-    ("卷内", "资料中"), ("在卷", "已提供资料中"), ("照录", "原文核对"),
-    ("所载", "记录"), ("表载", "表中记录"), ("自载", "记录"), ("记载", "记录"),
-]
-
-
+# 人读化归写作阶段，渲染层保逐字（DR-CE411B17/V-05 实案：渲染层盲替换损伤验收口径——
+# "DH-?\d[\w-]*" 的 \w 含中文贪吃后缀词丢"分母"；"记载→记录"等盲替制造"记录记录"叠词；
+# 同单元附表 T14 逐字完整而本载体损伤＝载体间不一致）。与 render-appendix-xlsx.py 同口径：
+# 单元格逐字照录 units.json/programs.json（SoT），仅角色名转中文岗名；禁机器词由写作闸在源头治。
 def human_role(role):
     import re as _re
     return _re.sub(r"[A-Za-z0-9_-]+", lambda m: ROLE_CN.get(m.group(0), m.group(0)), str(role or ""))
 
 
 def human_text(text):
-    """人读语言净化：禁机器词替换＋文件格式名去除（编号 M-/P- 作为清单交叉引用保留，对齐旧版合格交付包）。"""
-    s = str(text or "")
-    for bad, good in AUDIT_TERM_SUB:
-        s = s.replace(bad, good)
+    """逐字照录 SoT（V-05 裁定）：渲染层不改写实质文本，载体间一致性由数据保证。
+    唯一例外＝岗名映射（HUMAN_ROLE_RULE 强制，DR-C00D231D）：文本内英文岗名转中文岗名，其余逐字。"""
     import re as _re
-    s = _re.sub(r"\.(jsonl?|xlsx|docx|csv|md)\b", "", s)  # 格式名不进人读件
-    s = _re.sub(r"(?<![第0-9０-９一二两三四五六七八九十百千万零])([0-9０-９]+|[一二两三四五六七八九十百千万零]+)\s*行", r"\1条", s)  # N行→N条
-    s = _re.sub(r"(?<![A-Za-z0-9_])OS-?\d[\w-]*", "相关事项", s)  # DH 内部案件码
-    s = _re.sub(r"\bD-0\d+\b", "相关事项", s)
-    return s.strip()
+    s = str(text or "").strip()
+    return _re.sub(r"[A-Za-z0-9_-]+", lambda m: ROLE_CN.get(m.group(0), m.group(0)), s)
 
 def load(root):
     progs = json.loads((root / "deliverables" / "programs.json").read_text(encoding="utf-8"))

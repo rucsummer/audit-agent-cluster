@@ -59,7 +59,7 @@ test("到位状态走 STATUS_DISPLAY 映射（拟索取如实呈现）", async (
     assert.equal(rows[1][stCol], "已提供", "已到位→已提供（已提供区在前，一物理文件一行）");
     assert.equal(rows[2][stCol], "已提供", "已分析→已提供");
     assert.equal(rows[3][stCol], "拟索取", "拟索取如实呈现（拟索取区在后）");
-    assert.equal(rows[1][5], "待S2实读后补", "S1 未分析摘要诚实占位，不得空白假象");
+    assert.equal(rows[1][5], "待分析后补充", "S1 未分析摘要诚实占位，不得空白假象");
     assert.equal(rows[2][5], "已通读", "已分析摘要照录");
     const app = sheets["机器附录"];
     assert.deepEqual(app.slice(1).map((r) => r[9]), ["M-001", "M-002", "M-003"], "机器附录保留主清单原序全量投影");

@@ -243,7 +243,7 @@ export const WRITE_ALLOWLIST = {
   // O3 集成修（2026-12-01）：O3 新增方面节（方案-第三章/aNN.md）与基底独立部件（附表-base-<key>.md，
   // data/cov/matrix/policy 四件归 section-writer）同属 write-only 部件，白名单随部件落点扩齐——
   // 合并时 P1-c 收敛名单只含 T13，O3 新部件被自家写闸拒（fresh run appbase:cov/data 实案）。
-  "section-writer": ["中间稿/附表-t13/", "中间稿/方案-第三章/", "中间稿/附表-base-"],
+  "section-writer": ["中间稿/附表-t13/", "中间稿/附表-t13-drafts/", "中间稿/方案-第三章/", "中间稿/附表-base-"], // drafts＝leaf map 片段落点（2026-12-11 白名单 bug：41 任务被拦实案）
 };
 
 const norm = (t) => String(t).replaceAll("\\", "/").toLowerCase();

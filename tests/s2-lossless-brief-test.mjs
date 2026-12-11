@@ -170,8 +170,8 @@ test("路径写根：extraWriteRoots 修 runDir/中间稿 PATH_ESCAPES_ROOT；se
   assert.equal(authorizeFinalPath({ target: draft, action: "write", ...pol }).ok, true, "登记草稿区后中间稿写放行");
   // deniedRoots 仍优先（control.json 禁写）
   assert.equal(authorizeFinalPath({ target: join(runDir, "control.json"), action: "write", ...pol }).ok, false, "宿主权威账仍禁写");
-  // section-writer 写白名单：本角色部件落点（T13 目录＋O3 方面节目录＋O3 基底部件文件前缀）
-  assert.deepEqual(WRITE_ALLOWLIST["section-writer"], ["中间稿/附表-t13/", "中间稿/方案-第三章/", "中间稿/附表-base-"]);
+  // section-writer 写白名单：本角色部件落点（T13 目录＋leaf map 片段 drafts 目录＋O3 方面节目录＋O3 基底部件文件前缀）
+  assert.deepEqual(WRITE_ALLOWLIST["section-writer"], ["中间稿/附表-t13/", "中间稿/附表-t13-drafts/", "中间稿/方案-第三章/", "中间稿/附表-base-"]);
   assert.equal(allowlistReason("section-writer", draft), undefined, "本角色部件目录放行");
   assert.equal(allowlistReason("section-writer", join(runDir, "中间稿", "方案-第三章", "a01.md")), undefined, "O3 方面节放行");
   assert.equal(allowlistReason("section-writer", join(runDir, "中间稿", "附表-base-cov.md")), undefined, "O3 基底部件放行");

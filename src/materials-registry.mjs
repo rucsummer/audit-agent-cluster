@@ -66,7 +66,7 @@ export function gapToMaterial(gap, { programId, checkId, source, default类型 =
     const who = String(gap.找谁要 ?? "").trim();
     if (nm) {
       const name = 期间 && !nm.includes(期间) ? `${nm}（${期间}）` : nm;
-      const note = [detail, who ? `找谁要：${who}` : "", `${programId ?? ""}${checkId ?? ""}`.replace(/^-|-$/g, "")].filter(Boolean).join("｜");
+      const note = [detail, who ? `找谁要：${who}` : "", `${programId ?? ""}${checkId ?? ""}`.replace(/^-|-$/g, "")].filter(Boolean).join("、"); // 人读件禁全角竖线（同 DR-7597C9D6：缺口备注进人读表）
       return { name, 类型, 期间, note };
     }
   }

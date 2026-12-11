@@ -314,7 +314,7 @@ What each directory is for, when to open it, and which file is the single source
 - Optional: a Jupyter server + `jupyter-mcp-server` for the `audit-scientist` agent
 - Optional: a MinerU-compatible parsing endpoint for scanned documents (`MINERU_API_BASE`)
 
-**Status**: 1.0.1, extracted from production internal-audit practice. Runnable, but expect rough edges. Documentation is primarily Chinese; code comments are Chinese.
+**Status**: 1.0.6, extracted from production internal-audit practice. Runnable, but expect rough edges. Documentation is primarily Chinese; code comments are Chinese.
 
 ---
 

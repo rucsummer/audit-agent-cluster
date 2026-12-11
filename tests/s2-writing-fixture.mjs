@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { PLAN_ASPECT_MARKER, APP_BASE_GROUPS } from "../scripts/flow2-s2.mjs";
+import { leafDraftAbs } from "../src/t13-leaf-decompose.mjs"; // 叶子拆合夹具：map 草稿片段落盘路径
 
 const defaultUnit = (p) => ({
   unitId: `${p.id}-U1`, programId: p.id, 所属程序名称: p.事项名称, 前置依赖: [],
@@ -147,6 +148,22 @@ export function withWritingContract(fakeDispatch, { root, runDir, programs, unit
       mkdirSync(join(runDir, "中间稿"), { recursive: true });
       writeFileSync(join(runDir, "中间稿", `附表-base-${key}.md`), partText(group ? group.tables : [1]), "utf-8");
       return { status: "done", conversationId: `c-${rid}`, text: JSON.stringify({ segment: "flow2-s2-app-base-part", key, tables: group ? group.tables.length : 1, done: true }) };
+    }
+    // ── 叶子拆合派单（feat/t13-leaf-decompose）：map 写单元草稿片段，reduce 写最终节（与单遍同产物语义）──
+    if (rid.startsWith("flow2-s2:t13:leaf:")) {
+      const parts = rid.split(":"); // flow2-s2:t13:leaf:<pid>:map:<unitId>:<hash> | :reduce:<hash>
+      const pid = parts[3];
+      if (parts[4] === "map") {
+        const unitId = parts[5];
+        const file = leafDraftAbs(runDir, pid, unitId);
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, `## ${unitId} 草稿\n\n- 核查思路：本单元方向核对。\n- 验收口径：全量逐条有结论与依据。\n`, "utf-8");
+        return { status: "done", conversationId: `c-${rid}`, text: JSON.stringify({ segment: "flow2-s2-t13-leaf-map", pid, unitId, done: true }) };
+      }
+      mkdirSync(join(runDir, "中间稿", "附表-T13"), { recursive: true });
+      const p = progs.find((x) => x.id === pid);
+      writeFileSync(join(runDir, "中间稿", "附表-T13", `${pid}.md`), sections ? sections(pid) : (p ? defaultSection(p) : defaultSection({ id: pid, 事项名称: pid })), "utf-8");
+      return { status: "done", conversationId: `c-${rid}`, text: JSON.stringify({ segment: "flow2-s2-t13-leaf-reduce", pid, done: true }) };
     }
     if (rid.startsWith("flow2-s2:t13:")) {
       const pids = batchPids(prompt);

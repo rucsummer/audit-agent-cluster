@@ -122,6 +122,8 @@ const MANIFEST = [
   { name: "correctness-r7-acceptance-chain", mode: "tap", file: "tests/correctness-r7-acceptance-chain.test.mjs", origin: "CORRECTNESS-R1" }, // R7：统一验收链——历史阻断缺陷现行版本复验闭合/回执无效不闭合/版本换号旧回执不冒充（QA-only 含 S5 形）
   { name: "correctness-r8-cleanup", mode: "tap", file: "tests/correctness-r8-cleanup.test.mjs", origin: "CORRECTNESS-R1" }, // R8：py-spawn 终止确认退出（killConfirmed/killUnconfirmed 显形，不按名全局杀）＋人审计量按版本/轮次/决定身份去重
   { name: "correctness-r9-review-fixes", mode: "tap", file: "tests/correctness-r9-review-fixes.test.mjs", origin: "CORRECTNESS-R1" }, // R9：独立聚焦复核裁出 1阻断+4重要项修复反例（stream防崩/复用resultFp/S5QA作用域闭合/BATCH_PREFIX/guard组合旁路）
+  { name: "correctness-f1-realtest-followups", mode: "tap", file: "tests/correctness-f1-realtest-followups.test.mjs", origin: "CORRECTNESS-R1" }, // F1：三件实测后续根因修（agg inline结论防上下文溢出/S1占位语去内部代号/域粒度禁mega域）
+  { name: "t13-leaf-decompose", mode: "tap", file: "tests/t13-leaf-decompose.test.mjs", origin: "MERGE-T13-LEAF" }, // T13 叶子写手 map-reduce 动态拆合（超密程序收敛，feat/t13-leaf-decompose 712ce3c 并入，补注册）
 ];
 
 function parseArgs(argv) {

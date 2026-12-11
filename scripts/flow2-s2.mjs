@@ -42,6 +42,7 @@ import { captureArtifactSnapshot } from "../src/artifact-snapshot.mjs"; // C01�
 import { inflateRawSync } from "node:zlib"; // C01：Office 机检真实读取 docx/xlsx（zip 部件）
 import { unitAnswerFirstMisses, unitBenchmarkMisses, proposalAnswerFirstMisses, unitGateCriteriaLines } from "../src/benchmark-gate.mjs"; // gold 基准闸 S2 侧（2026-11-25）：答案前置禁令＋OS-07 折算口径合同÷22 优先；判据数据供 brief inline（P1-c）
 import { assembleWriterBrief, stopLines, inlineRulesFor, extractDenominatorFacts, isConversionText, denominatorFactLines } from "../src/writer-brief.mjs"; // P1-c lossless brief：写手派单装配（闸判据作为数据＋规则 inline＋stop/blocked）
+import { partitionDensePrograms, runT13LeafPool, DENSE_UNIT_THRESHOLD } from "../src/t13-leaf-decompose.mjs"; // 叶子写手动态拆合（feat/t13-leaf-decompose）：超密程序 map-reduce，出口契约不变
 
 const arg = (argv, k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
 const argsAll = (argv, k) => argv.flatMap((a, i) => (a === `--${k}` ? [argv[i + 1]] : []));
@@ -311,7 +312,7 @@ export function domainPlanPrompt({ projectRoot, facts, userNote, analyzed, polic
       ? `② 制度库：bash 运行 python ${TOOLS_DIR}/kb_search.py "主题关键词" --dirs ${POLICY_KB_DIR}，取审计期间有效、主体适用的制度条款作分域依据。`
       : "② 制度库未配置（环境变量 AUDIT_POLICY_KB_DIR）：本域仅按行业事项库与项目资料研判，制度依据缺失如实留痕，不得编造制度条款。",
     `每次检索的检索词／范围／命中摘要（或零命中）逐条写入产物「检索留痕」。`,
-    `研判原则（纲领）：风险导向——域对应被审计单位自身控制可能失效的业务环节；主体限定——只划被审计单位自身控制职责，供应商等第三方内部控制不立域；义务驱动——域面须覆盖制度／合同义务面。域之间不重叠、合起来覆盖审计范围；怎么分、分几个由你据本项目判断，不套固定模板。`,
+    `研判原则（纲领）：风险导向——域对应被审计单位自身控制可能失效的业务环节；主体限定——只划被审计单位自身控制职责，供应商等第三方内部控制不立域；义务驱动——域面须覆盖制度／合同义务面。域之间不重叠、合起来覆盖审计范围；怎么分、分几个由你据本项目判断，不套固定模板。**域粒度（实测教训）：每域聚焦一条业务链／一个控制环节，不要把多个独立环节（如治理制度＋IT资产＋安全运维）合成一个超大域——域过宽会致下游分域分析上下文膨胀、跨域聚合部件超上下文失败；宁可多分几个聚焦域（2—8 内），不合 mega 域。**`,
     RISK_WEIGHT_LINE,
     `产出：write 落 ${join(projectRoot, DOMAIN_PLAN_REL)}（覆盖写），结构：`,
     `{"auditType":{"类型":"","判断依据":"从项目背景与资料形态推断的依据"},"domains":[{"域名":"","覆盖业务环节":"","风险依据":"itemId 或制度条款","风险权重":"核心／辅助","分域理由":"为什么这么分、为什么是这个权重"}],"检索留痕":[{"检索词":"","范围":"","命中":"命中摘要或零命中"}]}。JSON 必须可解析。`,
@@ -614,7 +615,7 @@ export function projectT14Md(units, programs) {
   const rows = [["单元号", "所属程序", "单元内容", "前置依赖", "所需素材", "验收口径", "产物"]]; // 表头人读化：机读源字段「输入素材」含禁词「输入」，投影层改业务语言（值照录）
   for (const p of programs ?? []) {
     for (const u of (byProg.get(String(p.id)) ?? []).sort((a, b) => unitSeq(a) - unitSeq(b))) {
-      rows.push([u.unitId, u.programId, u.单元内容, (u.前置依赖 ?? []).join("、"), u.输入素材, u.验收口径, u.产物]);
+      rows.push([u.unitId, u.programId, humanReadableRole(u.单元内容), (u.前置依赖 ?? []).join("、"), humanReadableRole(u.输入素材), humanReadableRole(u.验收口径), humanReadableRole(u.产物)]); // 岗名映射强制（HUMAN_ROLE_RULE）：文本内英文岗名转中文，其余逐字（DR-C00D231D 实案）
     }
   }
   return `## T14 执行单元拆分\n\n${pipeTable(rows)}`;
@@ -626,7 +627,7 @@ export function projectT15Md(domains, domainPlan, domainDocs = new Map()) {
   const rows = [["域名", "覆盖业务环节", "风险权重", "风险依据", "分域理由"]];
   for (const d of domains ?? []) {
     const e = domainPlan?.domains?.find((x) => String(x?.域名 ?? "").trim() === d);
-    if (e) rows.push([d, e.覆盖业务环节, e.风险权重 || "未标注", e.风险依据, e.分域理由]);
+    if (e) rows.push([d, e.覆盖业务环节, e.风险权重 || "未标注", humanReadableRole(e.风险依据), humanReadableRole(e.分域理由)]);
     else {
       const risks = domainDocs.get(d)?.风险研判 ?? [];
       const basis = [...new Set(risks.map((r) => String(r?.依据 ?? "").trim()).filter(Boolean))].join("、") || "未标注";
@@ -892,7 +893,11 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       ...(domains.length ? [`审计域划分（${domainPlan ? "AI 研判产物" : "审计范围显式链条（人工指定）"}）：`, ...domains.map((d) => `- ${d}`)] : []),
       `已定稿程序清单（编号/事项名称禁漂移）：${HUMAN_ROLE_RULE}`,
       ...progLines,
-      `分域分析产物（T9/T11 的原料，逐一 read，全量视野）：`,
+      `分域分析结论（全量 inline 紧凑切片，T9 金额汇总/T11 方法取舍的跨域对账原料；结论限长保实质、数字带分母，依据留 itemId＋关键短语，全文见域文件可选择性 read）：`,
+      ...[...domainDocs.values()].flatMap((d) => (d?.分析结论 ?? []).map((c) => `- 【${d.domain}】${String(c.结论 ?? "").slice(0, 400)}（依据 ${String(c.依据 ?? "").slice(0, 150)}）`)),
+      `分域风险研判（全量 inline 紧凑切片，风险点×依据线索，限长防上下文膨胀）：`,
+      ...[...domainDocs.values()].flatMap((d) => (d?.风险研判 ?? []).map((r) => `- 【${d.domain}】${String(r.风险点 ?? "").slice(0, 200)}（依据 ${String(r.依据 ?? "").slice(0, 200)}；权重 ${r.风险权重 ?? "未标注"}）`)),
+      `域产物文件路径（inline 结论已够跨域对账——**不要逐一全读域文件：8 域合计数十万字会超上下文致任务失败（实测 agg done:false 根因）**；仅对存疑结论选择性 read 单个域文件核实）：`,
       ...domainFiles.map((f) => `- ${f}`),
       `已实读资料定位摘要：`,
       ...analyzedLines,
@@ -901,6 +906,7 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       `（跨域金额/口径异常逐条汇总，数字带分母，异常挂依据 itemId；pipe 表）`,
       `## T11 方法取舍对账与执行口径`,
       `（方法库取舍纪律/方法编号 AM-xx 的对账与执行口径，跨域对账；pipe 表）`,
+      `**分步写产物（治单轮超长生成撞 maxTokens 截断——实测 agg 单轮推理＋输出≈10万 token 被截断 done:false，社区同款通病）**：第一步只构思并 write ## T9 节落盘 ${outAbs}；第二步 read 回该文件、追加 ## T11 节后 write 整件。每步聚焦一节、独立一轮生成，**禁单轮一次性构思＋生成两节大表**；每节 pipe 表只列实质异常/取舍要点（数字带分母、挂依据 itemId），不铺陈全量明细。两节齐备且自查无截断后才回执 done:true。`,
       APP_BASE_HARD_RULES,
       `回执最后一行 JSON：{"segment":"flow2-s2-app-base-part","key":"${group.key}","tables":${tables.length},"done":true}`,
     ].join("\n");
@@ -916,6 +922,7 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
     specLines = [
       `## T2—T6 关键数据照录：每表一张 pipe 表，共 5 节（## T2 …／## T3 …／## T4 …／## T5 …／## T6 …，节标题据本项目关键数据据实命名）。把分域分析结论/风险研判里的关键数据（金额/单价/数量/期间/基准条款）**照录**成表，数字必带分母，保留限定语与依据 itemId；不重新计算、不编造、不掩码证件号。`,
       `五节按本项目关键数据类别灵活组织（如结算单关键记载/单价基准对照/人员交叉/服务量台账/约定基准条款），每节一张 pipe 表＋一句分母说明。`,
+      `**分步写（治单轮写5表撞 maxTokens 截断——实测 data 单轮 done:false 连败，与 agg 同族通病）**：先 write ## T2 节落盘 ${outAbs}；再 read 回该文件、追加 ## T3 节后 write 整件；依此 T4→T5→T6 逐表追加。**每轮只构思＋生成新增的一表**，已写节 read 回照抄不重构思，禁单轮一次性构思＋生成5表。每表 pipe 表只照录实质关键数据（数字带分母、挂依据 itemId），不铺陈全量。五节齐备且自查无截断后才回执 done:true。`,
     ];
   } else if (group.key === "cov") {
     inputs.push(`已定稿程序清单（T10 缺口影响映射按此对齐）：${HUMAN_ROLE_RULE}`, ...progLines);
@@ -947,6 +954,7 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       inputs.push(`分域风险研判（全量，T7 风险×程序覆盖原料）：`, ...riskLines);
       specLines = [
         `## T7 风险点与程序覆盖对照表：每条域风险点一行——风险点/依据/风险权重/覆盖程序编号（照抄 programs.json，按合并来源与风险依据对应）/覆盖说明（pipe 表）；未覆盖风险如实标缺口，不硬凑。`,
+        `**分步写（治 T7 大表撞 maxTokens 截断——实测 matrix7 stopReason=length 部件未落盘，与 agg 同族）**：先 write 表头＋首批风险行（约前 1/3）落盘 ${outAbs}；再 read 回该文件、追加其余风险行后 write 整件，行多可再分一轮。**每轮只构思＋生成新增行**，已写行 read 回照抄不重构思，禁单轮构思＋生成全表。每风险点一行（覆盖程序编号照抄 programs.json），未覆盖如实标缺口。全表齐备且自查无截断后才回执 done:true。`,
       ];
     } else {
       inputs.push(`分域程序候选（紧凑切片：域/事项名称/风险权重/责任角色，T8 合并来源对照原料）：${JSON.stringify(compactCandidates(domainDocs), null, 1)}`);
@@ -972,7 +980,9 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       `部件受理闸（机检，拼接前复查）：文件含且仅含本部件节号 ${tList}（## T<号> 节头），每节非空；缺号/写他节即不合格回修。整件拼接须 T1—T12 各恰一次（闭合闸）。`,
       ...COMPLETION_CRITERIA_LINES,
     ],
-    ownedPaths: [`产物文件：${outAbs}`, `写入方式：write 工具覆盖写本部件这一个文件；只许写上面这一个文件。write 参数必须是单个完整 JSON 对象：全部正文都在 content 字符串值内，闭合括号后禁止再输出任何字符（长表也一次写完整 JSON，不要中途闭合后续写）。`],
+    ownedPaths: [`产物文件：${outAbs}`, (group.key === "data" || group.key === "matrix7")
+      ? `写入方式：分步 write 覆盖写本部件这一个文件——先 write 首批节/行落盘，再 read 回该文件追加后续节/行后 write 整件（每轮只构思新增部分，治单轮超长生成撞 maxTokens 截断）；只许写上面这一个文件。每次 write 参数仍必须是单个完整 JSON 对象：全部正文都在 content 字符串值内，闭合括号后禁止再输出任何字符。`
+      : `写入方式：write 工具覆盖写本部件这一个文件；只许写上面这一个文件。write 参数必须是单个完整 JSON 对象：全部正文都在 content 字符串值内，闭合括号后禁止再输出任何字符（长表也一次写完整 JSON，不要中途闭合后续写）。`],
     outputSpec: [...specLines, APP_BASE_HARD_RULES],
     acceptance: [`回执最后一行 JSON：{"segment":"flow2-s2-app-base-part","key":"${group.key}","tables":${tables.length},"done":true}——tables＝本部件节数。`],
     stop: stopLines("write（写产物 md 件，唯一写通道）＋ contact_supervisor（受阻移交）"),
@@ -1139,7 +1149,7 @@ function writeGapFile(projectRoot, gaps) {
       `## 一、资料缺口建议（待人工确认）`,
       ``,
       ...proposals.map((g, i) => {
-        const meta = [g.类型, g.期间 ? `期间：${g.期间}` : ""].filter(Boolean).join("｜");
+        const meta = [g.类型, g.期间 ? `期间：${g.期间}` : ""].filter(Boolean).join("、"); // 人读件禁全角竖线（DR-7597C9D6 实案：缺口清单 18 处机扫 ERROR）
         return `${i + 1}. 《${g.name}》${meta ? `（${meta}）` : ""}——${g.reason}；找谁要：${g.next ?? "被审计单位（确认后列入资料清单索取，或经访谈补证）"}；影响程序：${g.影响程序 || "待执行阶段对应"}。`;
       }),
       ``,
@@ -1161,7 +1171,7 @@ export function registerConfirmedGaps(projectRoot, planGaps, { decision } = {}) 
   const out = [];
   for (const g of planGaps) {
     if (g.kind !== "资料缺口建议") continue;
-    const note = [`G1确认缺口（${decision ?? "通过"}）`, g.reason, g.next ? `找谁要：${g.next}` : "", g.影响程序 ? `影响程序：${g.影响程序}` : ""].filter(Boolean).join("｜");
+    const note = [`G1确认缺口（${decision ?? "通过"}）`, g.reason, g.next ? `找谁要：${g.next}` : "", g.影响程序 ? `影响程序：${g.影响程序}` : ""].filter(Boolean).join("、"); // 人读件禁全角竖线（同 DR-7597C9D6：登记备注进资料清单人读表）
     const r = reg.demand(projectRoot, { name: g.name, 类型: g.类型, 期间: g.期间, source: GAP_DEMAND_SOURCE, note });
     out.push({ name: g.name, itemId: r.item?.itemId ?? null, ok: r.ok, reused: !!r.reused });
   }
@@ -1743,10 +1753,12 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
     let unitMisses = [...s2UnitsClosureGate(units, programs, counts), ...s2UnitBenchmarkGate(units), ...s2UnitLengthGate(units)];
     let reworkResults = [];
     if (unitMisses.length) {
-      writeFileSync(join(runDir, "flow2-s2-bench-gate.txt"), `执行单元闸缺项（第 1 轮，闭合闸＋基准闸＋长度预算闸）\n${unitMisses.join("\n")}\n`, "utf-8");
-      console.error(`[flow2-s2] 执行单元闸 ${unitMisses.length} 项缺 → 退件回修按批定向重派（全量明细 ${join(runDir, "flow2-s2-bench-gate.txt")}）`);
+      let pendingMisses = unitMisses;
+      for (let round = 1; round <= 2 && pendingMisses.length; round++) { // 实测后续：长度回修给 2 轮（1 轮常删不够），轮次进指纹防同号复用
+      writeFileSync(join(runDir, "flow2-s2-bench-gate.txt"), `执行单元闸缺项（第 ${round} 轮，闭合闸＋基准闸＋长度预算闸）\n${pendingMisses.join("\n")}\n`, "utf-8");
+      console.error(`[flow2-s2] 执行单元闸 ${pendingMisses.length} 项缺 → 退件回修按批定向重派（第${round}轮，全量明细 ${join(runDir, "flow2-s2-bench-gate.txt")}）`);
       const byBatch = new Map();
-      for (const m of unitMisses) {
+      for (const m of pendingMisses) {
         const pid = missProgramId(m);
         const j = pid ? expandByPid.get(pid) : null;
         if (!j) throw Object.assign(new Error(`执行单元闸 FAIL：缺项无法归程序/批（${m.slice(0, 120)}）——须人工裁定`), { code: "GATE" });
@@ -1756,19 +1768,19 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
       const reworkJobs = [...byBatch.entries()].map(([idx, ms]) => {
         const j = expandJobs[idx];
         const missText = ms.join("\n");
-        const fp = createHash("sha256").update(missText + j.fp).digest("hex").slice(0, 8);
+        const fp = createHash("sha256").update(missText + j.fp + `:r${round}`).digest("hex").slice(0, 8);
         const fileRel = unitsFixBatchFileRel(idx, fp);
         const base = unitExpandPrompt({ projectRoot, facts: facts.facts, items: itemsOf(expandBatches[idx]), fileAbs: join(projectRoot, fileRel) });
         return {
-          idx, fileRel, jobId: `flow2-s2:units:rework:b${String(idx).padStart(2, "0")}:${fp}`,
-          input: `${base}\n\n**退件回修（执行单元闸，机器可判，须清零）**：上轮本批单元缺以下项：\n${missText}\n\n修正办法：**答案前置命中**——把结果数值从单元任务／单元内容／验收口径里删掉；验收口径只写「须产出什么＋须满足什么结构／覆盖／对账要求」，数值留给执行产出（阈值、总体规模、覆盖率要求、基准本身如「每月 22 天」属输入侧事实，可以写）。**折算口径命中**——折算分母按 OS-07 取合同／招标文件约定（优先级：合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30）；约定分母不得写成「备选／参照」，同一程序内各单元分母必须统一；**用肯定句引「折算分母事实」节的条款号＋原文写明合同分母**（如「按合同第4.2(3)条每天费用标准＝整月费用标准/22，每月按22天折算」），单元正文不复述「台账／应出勤天数／实际出勤天数／出勤天数」等禁词字样（机读闸按字样扫描，否定句复述也会退件）；卷内取不到约定文件的，把该单元改成资料缺口去索取。**长度预算命中**——精简措辞至预算内，验收口径只写结构/覆盖契约。**闭合命中**——按闸明细补齐单元/修正命名与依赖。重写本批全部单元（整批替换，不是补丁），原子写入新独立批文件（路径见派单），不得复用旧文件；${PROGRAMS_REL} 与其他批文件不动。`,
+          idx, fileRel, jobId: `flow2-s2:units:rework:b${String(idx).padStart(2, "0")}:r${round}:${fp}`,
+          input: `${base}\n\n**退件回修（执行单元闸，第${round}轮，机器可判，须清零）**：上轮本批单元缺以下项：\n${missText}\n\n修正办法：**答案前置命中**——把结果数值从单元任务／单元内容／验收口径里删掉；验收口径只写「须产出什么＋须满足什么结构／覆盖／对账要求」，数值留给执行产出（阈值、总体规模、覆盖率要求、基准本身如「每月 22 天」属输入侧事实，可以写）。**折算口径命中**——折算分母按 DH-07 取合同／招标文件约定（优先级：合同明确约定＞自然日 30＞计薪天数 21.75＞默认 30）；约定分母不得写成「备选／参照」，同一程序内各单元分母必须统一；**用肯定句引「折算分母事实」节的条款号＋原文写明合同分母**（如「按合同第4.2(3)条每天费用标准＝整月费用标准/22，每月按22天折算」），单元正文不复述「台账／应出勤天数／实际出勤天数／出勤天数」等禁词字样（机读闸按字样扫描，否定句复述也会退件）；卷内取不到约定文件的，把该单元改成资料缺口去索取。**长度预算命中**——必须实质删减到达标：删修饰语/重复风险依据/长篇论述，验收口径只写结构/覆盖契约（一两句），交付前自己数字数，每单元全部文字字段合计严格 ≤${UNIT_MAX_CHARS} 字符，超一字即再删。**闭合命中**——按闸明细补齐单元/修正命名与依赖。重写本批全部单元（整批替换，不是补丁），原子写入新独立批文件（路径见派单），不得复用旧文件；${PROGRAMS_REL} 与其他批文件不动。`,
         };
       });
       const reworkPool = await runPool(reworkJobs.map((j) => ({ id: `b${j.idx}`, agent: "unit-writer", job: j })), {
         concurrency: WRITE_CONCURRENCY, perAgentCap: WRITE_CONCURRENCY,
         worker: async ({ job }) => {
           try {
-            const snap = join(unitSnapDir, `b${job.idx}-rework.json`);
+            const snap = join(unitSnapDir, `b${job.idx}-rework-r${round}.json`);
             const r = await dispatchJob(run, runDir, { jobId: job.jobId, agent: "unit-writer", action: null, input: job.input, outputClaim: job.fileRel }, deps, { snapshot: snap });
             const answer = parseJsonTail(r.reused ? readFileSync(snap, "utf-8") : r.text) ?? {};
             return { status: "done", idx: job.idx, reused: r.reused, byProgram: answer.byProgram ?? {}, fileRel: job.fileRel };
@@ -1781,10 +1793,11 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
       composeUnits(new Map(reworkResults.map((r) => [r.idx, r.fileRel])));
       try { units = JSON.parse(readFileSync(unitsAbs, "utf-8"))?.units ?? []; } catch { units = []; }
       for (const r of reworkResults) for (const [pid, n] of Object.entries(r.byProgram ?? {})) counts[pid] = Number(n);
-      const still = [...s2UnitsClosureGate(units, programs, counts), ...s2UnitBenchmarkGate(units), ...s2UnitLengthGate(units)];
-      if (still.length) {
-        writeFileSync(join(runDir, "flow2-s2-bench-gate.txt"), `执行单元闸缺项（自动退件回修 1 轮后仍缺）\n${still.join("\n")}\n`, "utf-8");
-        throw Object.assign(new Error(`执行单元闸 FAIL（自动退件回修 1 轮后仍缺 ${still.length} 项，全量明细 flow2-s2-bench-gate.txt）：${still.slice(0, 5).join("；")}${still.length > 5 ? `（另有 ${still.length - 5} 条）` : ""}——须人工裁定是改单元还是先补基准来源（合同／招标文件条款）`), { code: "GATE" });
+      pendingMisses = [...s2UnitsClosureGate(units, programs, counts), ...s2UnitBenchmarkGate(units), ...s2UnitLengthGate(units)];
+      }
+      if (pendingMisses.length) {
+        writeFileSync(join(runDir, "flow2-s2-bench-gate.txt"), `执行单元闸缺项（自动退件回修 2 轮后仍缺）\n${pendingMisses.join("\n")}\n`, "utf-8");
+        throw Object.assign(new Error(`执行单元闸 FAIL（自动退件回修 2 轮后仍缺 ${pendingMisses.length} 项，全量明细 flow2-s2-bench-gate.txt）：${pendingMisses.slice(0, 5).join("；")}${pendingMisses.length > 5 ? `（另有 ${pendingMisses.length - 5} 条）` : ""}——须人工裁定是改单元还是先补基准来源（合同／招标文件条款）`), { code: "GATE" });
       }
       console.log(`[flow2-s2] 执行单元闸退件回修后清零，继续`);
     }
@@ -1898,24 +1911,28 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
       }
       if (secMissJobs.length) {
         secReworked = true;
-        const rwPool = await runPool(secMissJobs.map(({ j }) => ({ id: `a${j.idx}`, agent: "section-writer", job: j })), {
-          concurrency: WRITE_CONCURRENCY, perAgentCap: WRITE_CONCURRENCY,
-          worker: async ({ job }) => {
-            const ms = planSectionMisses(readFileSync(job.abs, "utf-8"), job.aspect);
-            const missText = ms.join("\n");
-            const fp = createHash("sha256").update(missText + job.jobId).digest("hex").slice(0, 8);
-            const input = `${job.input}\n\n**退件回修（方面节受理闸，机器可判，须清零）**：上轮本节缺以下项：\n${missText}\n\n修正办法：节头首行逐字照抄「${job.aspect.节头}」；覆盖本方面全部程序（编号或事项名称）；粗写方向精简至预算内（≤${PLAN_SECTION_MAX_CHARS} 字/≤${PLAN_SECTION_MAX_LINES} 非空行），保审计实质。重写本节文件。`;
-            try {
-              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: `flow2-s2:plan:sec:rework:a${String(job.idx).padStart(2, "0")}:${fp}`, agent: "section-writer", action: null, input, outputClaim: job.abs, acceptGate: job.gate }, deps, { snapshot: join(secSnapDir, `a${job.idx}-rework.json`) }));
-              return { status: "done", idx: job.idx, reused: r.reused };
-            } catch (e) { return { status: "failed", idx: job.idx, reason: e.message }; }
-          },
-        });
-        const rwFailed = rwPool.results.filter((x) => x.status !== "done");
-        if (rwFailed.length) throw Object.assign(new Error(`方案方面节回修失败（${rwFailed.map((x) => `a${x.idx}：${x.reason}`).join("；")}）——须人工裁定`), { code: "GATE" });
-        for (const { j } of secMissJobs) {
-          const ms = planSectionMisses(readFileSync(j.abs, "utf-8"), j.aspect);
-          if (ms.length) throw Object.assign(new Error(`方案方面节受理闸 FAIL（自动回修 1 轮后仍缺）：${ms.join("；")}——须人工裁定`), { code: "GATE" });
+        let pending = secMissJobs;
+        for (let round = 1; round <= 2 && pending.length; round++) { // 实测后续：长度回修给 2 轮（1 轮常删不够），轮次进指纹防同号复用
+          const rwPool = await runPool(pending.map(({ j }) => ({ id: `a${j.idx}`, agent: "section-writer", job: j, round })), {
+            concurrency: WRITE_CONCURRENCY, perAgentCap: WRITE_CONCURRENCY,
+            worker: async ({ job, round }) => {
+              const ms = planSectionMisses(readFileSync(job.abs, "utf-8"), job.aspect);
+              const missText = ms.join("\n");
+              const fp = createHash("sha256").update(missText + job.jobId + `:r${round}`).digest("hex").slice(0, 8);
+              const input = `${job.input}\n\n**退件回修（方面节受理闸，第${round}轮，机器可判，须清零）**：上轮本节缺以下项：\n${missText}\n\n修正办法：节头首行逐字照抄「${job.aspect.节头}」；覆盖本方面全部程序（编号或事项名称）。**若超长度预算：必须实质删减到达标，不是微调——删修饰语/与前章及他方面重复的风险叙述/逐条明细/机械操作步骤/阈值表，每程序压缩到一行概述（编号＋事项名称＋风险依据＋粗写方向），编号与核心风险依据保留；交付前自己数字数，正文严格 ≤${PLAN_SECTION_MAX_CHARS} 字符且非空行 ≤${PLAN_SECTION_MAX_LINES} 行，超一字即再删。**重写本节文件。`;
+              try {
+                const r = await slots.run(() => dispatchJob(run, runDir, { jobId: `flow2-s2:plan:sec:rework:a${String(job.idx).padStart(2, "0")}:r${round}:${fp}`, agent: "section-writer", action: null, input, outputClaim: job.abs, acceptGate: job.gate }, deps, { snapshot: join(secSnapDir, `a${job.idx}-rework-r${round}.json`) }));
+                return { status: "done", idx: job.idx, reused: r.reused };
+              } catch (e) { return { status: "failed", idx: job.idx, reason: e.message }; }
+            },
+          });
+          const rwFailed = rwPool.results.filter((x) => x.status !== "done");
+          if (rwFailed.length) throw Object.assign(new Error(`方案方面节回修失败（${rwFailed.map((x) => `a${x.idx}：${x.reason}`).join("；")}）——须人工裁定`), { code: "GATE" });
+          pending = pending.filter(({ j }) => planSectionMisses(readFileSync(j.abs, "utf-8"), j.aspect).length);
+        }
+        if (pending.length) {
+          const ms = pending.flatMap(({ j }) => planSectionMisses(readFileSync(j.abs, "utf-8"), j.aspect));
+          throw Object.assign(new Error(`方案方面节受理闸 FAIL（自动回修 2 轮后仍缺）：${ms.join("；")}——须人工裁定`), { code: "GATE" });
         }
       }
       const planPartsReused = skelRes.reused && !skelReworked && secResults.every((x) => x.reused) && !secReworked;
@@ -1948,7 +1965,12 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
       return { key: group.key, group, input, abs, gate, agent: group.agent, jobId: `flow2-s2:appbase:${group.key}:${createHash("sha256").update(input + (group.fullView ? domContents : "")).digest("hex").slice(0, 8)}` };
     });
     // T13 批量派单（P1-c，不变）：每写手领一批程序，逐程序写节文件；输入含本批 units 切片——units 回修换版→指纹变→新写手→重拼接
-    const t13Batches = batchPrograms(programs, UNIT_WRITER_BATCH);
+    // 叶子拆合分流（feat/t13-leaf-decompose）：超密程序（单元≥4）走 map-reduce，其余保持批量单遍——
+    // 分流只改执行过程不改程序编号，出口契约/受理闸/回修环全复用。
+    const unitsOfPid = (pid) => units.filter((u) => String(u?.programId) === String(pid));
+    const { densePrograms, normalPrograms } = partitionDensePrograms(programs, unitsOfPid, Number(process.env.AUDIT2_T13_DENSE_THRESHOLD) || DENSE_UNIT_THRESHOLD);
+    const denseItems = densePrograms.map((p) => ({ program: p, units: unitsOfPid(p.id), sources: sourcesOf(p) }));
+    const t13Batches = batchPrograms(normalPrograms, UNIT_WRITER_BATCH);
     const t13Jobs = t13Batches.map((b) => {
       const items = b.programs.map((p) => ({ program: p, units: units.filter((u) => String(u?.programId) === String(p.id)), sources: sourcesOf(p) }));
       const input = t13SectionPrompt({ projectRoot, runDir, facts: facts.facts, items });
@@ -1976,7 +1998,23 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
             } catch (e) { return { status: "failed", key: job.key, reason: e.message }; }
           },
         }),
-        runPool(t13Jobs.map((j) => ({ id: `b${j.idx}`, agent: "section-writer", job: j })), {
+        (async () => {
+          // 叶子管线（map 扇出→barrier→reduce）与 base 并行；完成后再派 t13 批池——
+          // 超密程序伪批条目挂 reduce jobId（已 done），批池派到走同号同参复用零模型；
+          // 受理闸/定向回修环对伪批条目同判据生效。串行前置会吃掉 base 的并行窗口（A/B 仿真实证）。
+          const leafEntries = await runT13LeafPool({
+            run, runDir, denseItems, facts: facts.facts, deps, slots, dispatchJob,
+            gateOf: (p, abs) => {
+              const misses = t13SectionMisses(p, abs);
+              if (misses.length) throw Object.assign(new Error(`附表 T13 机读闸 FAIL：${misses.join("；")}`), { code: "GATE" });
+            },
+            maxChars: T13_SECTION_MAX_CHARS, maxLines: T13_MAX_LINES,
+            discipline: BENCH_DISCIPLINE_LINES, roleRule: HUMAN_ROLE_RULE, rulesDir: DEFAULT_RULES_DIR,
+          });
+          for (const e of leafEntries) {
+            t13Jobs.push({ idx: t13Jobs.length, pids: [e.pid], absList: [e.abs], input: e.input, jobId: e.jobId, gate: e.gate });
+          }
+          return runPool(t13Jobs.map((j) => ({ id: `b${j.idx}`, agent: "section-writer", job: j })), {
           concurrency: WRITE_CONCURRENCY, perAgentCap: WRITE_CONCURRENCY,
           worker: async ({ job }) => {
             try {
@@ -1984,7 +2022,8 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
               return { status: "done", idx: job.idx, reused: r.reused };
             } catch (e) { return { status: "failed", idx: job.idx, reason: e.message }; }
           },
-        }),
+          });
+        })(),
       ]);
       const baseFailed = basePool.results.filter((x) => x.status !== "done");
       if (baseFailed.length) throw Object.assign(new Error(`附表基底部件投影失败（${baseFailed.map((x) => `${x.key}：${x.reason}`).join("；")}）——整件不拼接不送审`), { code: "GATE" });
@@ -2025,25 +2064,35 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
       }));
       if (t13MissJobs.length) {
         t13Reworked = true;
-        const rwPool = await runPool(t13MissJobs.map((j) => ({ id: `b${j.idx}`, agent: "section-writer", job: j })), {
+        let pending = t13MissJobs;
+        for (let round = 1; round <= 2 && pending.length; round++) { // 实测后续：长度回修给 2 轮，轮次进指纹防同号复用
+        const rwPool = await runPool(pending.map((j) => ({ id: `b${j.idx}`, agent: "section-writer", job: j, round })), {
           concurrency: WRITE_CONCURRENCY, perAgentCap: WRITE_CONCURRENCY,
-          worker: async ({ job }) => {
+          worker: async ({ job, round }) => {
             const ms = job.pids.flatMap((pid) => {
               const p = programs.find((x) => String(x.id) === pid);
               return p ? t13SectionMisses(p, t13SectionAbs(runDir, pid)) : [];
             });
             const missText = ms.join("\n");
-            const fp = createHash("sha256").update(missText + job.jobId).digest("hex").slice(0, 8);
-            const input = `${job.input}\n\n**退件回修（T13 受理闸，机器可判，须清零）**：上轮本批以下节不合格：\n${missText}\n\n修正办法：每节首行节头逐字＝「### P程序号 事项名称」；含「核查思路」与「验收口径」两要素；**每节正文 ≤${T13_SECTION_MAX_CHARS} 字符、非空行 ≤${T13_MAX_LINES} 行，每要素一行（或一张小 pipe 表），精简措辞保实质，禁散文膨胀、不重复风险依据全文**；编号辨析/误认风险/三方核验等实质关注点保留，细节留执行阶段。重写本批全部节文件（整批替换），只写本批节文件。`;
+            const fp = createHash("sha256").update(missText + job.jobId + `:r${round}`).digest("hex").slice(0, 8);
+            // 回修收敛强化（融合 main 6a762b2 逐要素字数预算＋只重写命中节＋留余量，与本分支 2 轮循环）：
+            // 整批替换会连带重写已合格节引入新超额（P15 两轮 1890→1948 实案），故只重写命中节。
+            const hitPids = job.pids.filter((pid) => {
+              const p = programs.find((x) => String(x.id) === pid);
+              return p && t13SectionMisses(p, t13SectionAbs(runDir, pid)).length;
+            });
+            const input = `${job.input}\n\n**退件回修（T13 受理闸，第${round}轮，机器可判，须清零）**：上轮本批以下节不合格：\n${missText}\n\n修正办法：每节首行节头逐字＝「### P程序号 事项名称」；含「核查思路」与「验收口径」两要素；**每节正文目标 ≤${T13_SECTION_MAX_CHARS - 100} 字符（硬上限 ${T13_SECTION_MAX_CHARS}，留余量防贴线）、非空行 ≤${T13_MAX_LINES} 行**。逐要素字数预算：风险依据 ≤150 字（只留制度名+条款号+关键短语，禁照抄条款全文与台账数字铺陈）、目标 ≤80 字、核查思路 ≤450 字、验收口径 ≤350 字、其余要素各 ≤80 字一行；超预算先删修饰从句与重复表述，编号辨析/误认风险/三方核验等实质关注点保留要点短语，细节留执行阶段。**只重写上述命中节文件（${hitPids.join("、")}），本批其余已合格节一字不动**。`;
             try {
-              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: `flow2-s2:t13:b${String(job.idx).padStart(2, "0")}:rework:${fp}`, agent: "section-writer", action: null, input, outputClaim: job.absList[0], outputClaims: job.absList.slice(1), acceptGate: job.gate }, deps));
+              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: `flow2-s2:t13:b${String(job.idx).padStart(2, "0")}:rework:r${round}:${fp}`, agent: "section-writer", action: null, input, outputClaim: job.absList[0], outputClaims: job.absList.slice(1), acceptGate: job.gate }, deps));
               return { status: "done", idx: job.idx, reused: r.reused };
             } catch (e) { return { status: "failed", idx: job.idx, reason: e.message }; }
           },
         });
         const rwFailed = rwPool.results.filter((x) => x.status !== "done");
         if (rwFailed.length) throw Object.assign(new Error(`附表 T13 回修失败（${rwFailed.map((x) => `b${x.idx}：${x.reason}`).join("；")}）——须人工裁定`), { code: "GATE" });
-        for (const j of t13Jobs) j.gate(); // 复查全批（含未回修批），仍缺即停线
+        pending = pending.filter((j) => j.pids.some((pid) => { const p = programs.find((x) => String(x.id) === pid); return p && t13SectionMisses(p, t13SectionAbs(runDir, pid)).length; }));
+        }
+        if (pending.length) for (const j of t13Jobs) j.gate(); // 2轮仍缺→复查全批停线（闸判据不减）
       }
       // 拼接（条件）：基底/T13 全复用且整件在盘→不重拼（保 HRC/G1 返工成果）；否则从部件拼接。
       const baseReused = basePool.results.every((x) => x.reused) && !baseReworked;
@@ -2210,7 +2259,7 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
           `4. 验收口径——每条程序的验收口径是合格契约（结构/覆盖要求），不预填结果数值（答案前置禁令）。`,
           `不复核：核查结论（S3 才发生）、底稿（S4 的事）。`,
           `验收对象版本：${JSON.stringify(s2Coverage)}`,
-          `必须读取当前保存件逐项核对，原样回显 coverage；缺对象/版本失配不能通过。回复最后一行 JSON：`,
+          `必须读取当前保存件逐项核对，原样回显 coverage；缺对象/版本失配不能通过。**coverage 必须是数组**：照下方示例数组逐字回显（每对象一条），不得把整个数组包成一个对象、不得增删条目（DR-E1A17DA4 实案：交成对象判没复核）。回复最后一行 JSON：`,
           `{"checks":[{"checkId":"V-01","level":"P0","text":"…"}],"coverage":${JSON.stringify(s2Coverage)},"done":true}（无 fail 给 checks 空数组，仍须完整 coverage 和 done）`,
         ].join("\n"),
         qaPrompt: [
