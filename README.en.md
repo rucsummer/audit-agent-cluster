@@ -115,7 +115,21 @@ Two measured upstream defects (the lazy-materialisation path, duplicated replay 
 
 ### 2. Document parsing
 
-The parser probes the text layer first; if absent, it dispatches to a vision model (the Qwen-VL / GLM-4V class), optionally through MinerU for complex tables. Output is self-checked, failures re-extracted, and uncertain fields are marked abstain rather than guessed. Tabular data goes into a Jupyter kernel for full-population recomputation with pandas/DuckDB. Extraction accuracy is the precondition for everything downstream.
+The parsing pipeline is organized as classification → two engine layers → two quality-gate layers.
+
+Classification and routing: born-digital PDFs are extracted from the text layer with PyMuPDF at zero model cost; office documents go through MarkItDown with a fallback chain, and xlsx/xls files over 5 MB take a fast path that reads cells directly; scans and images enter the vision engine matrix; corrupted, encrypted and other types are marked skipped.
+
+Scans and images are split into two orthogonal layers:
+
+- **Parsing layer (L1+)** produces structured markdown. An optional MinerU service (about 13 s/page measured) is used when configured; if unreachable it falls back automatically to a local PaddleOCR-VL engine as the offline backup. When disabled, the comprehension layer extracts directly.
+- **Comprehension layer (L2)** produces semantic-field JSON. With parsing enabled, a text model reads the L1 markdown into fields; with parsing disabled, a vision model extracts directly through a multi-level fallback chain (whole volume → batches → single page).
+
+Quality gates come in two layers:
+
+- **Layer 1** (on by default for every run): each parsed table passes deterministic internal-anchor validation — total-versus-item reconciliation, identifier check digits, sequence continuity, per-row product identities, unit sanity — all executed as deterministic code rather than LLM self-assessment. Failed tables trigger bounded high-DPI/rotation re-extraction; if still failing, fields are marked abstain/low_confidence for human review instead of silently landing in the corpus.
+- **Layer 2** (closed loop during verification): when verification finds an extraction disagreeing with its source, the affected page/table/coordinates are re-extracted precisely, then re-validated by an independent second pass; unresolved cases go to manual entry within bounded rounds.
+
+Operationally, the manifest resumes by file fingerprint, repaired artefacts are protected from re-parsing by default, outputs are written atomically, sources stay read-only, and every field carries a source_ref lineage (source file, extraction channel, page/batch) for downstream traceability. Extraction accuracy is the precondition for everything downstream.
 
 ### 3. Dispatch and scoped authority
 
