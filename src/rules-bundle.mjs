@@ -6,13 +6,14 @@
 // 边界：本模块只保证"快照与 manifest 逐字节一致"，不负责规则源本身的正确性；
 // rulesInjectionFor 禁止读活文件（读了就等于绕过快照，漂移会重新混入）。
 import { readFileSync, readdirSync, existsSync, mkdirSync, openSync, fsyncSync, writeSync, closeSync, renameSync, statSync } from "node:fs";
-import { join, dirname, basename, extname } from "node:path";
+import { join, dirname, basename, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
 export const BUNDLE_DIR = "rules-bundle";
 
 const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
+const COMMON_RULES = "docs/sop/审计共同底线.md";
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 // 与 job-ledger inputHash 同截断口径（16 位hex）：bundleHash 要进派单 input 与其并列对账
@@ -46,8 +47,8 @@ function collectSources() {
       sources.push({ key: `agents/${f}`, src: abs });
     }
   }
-  // ② 规则文档：rulesInjectionFor 注入 instructions 尾段的两份全文，措辞改动直接改产出口径
-  for (const rel of ["docs/sop/审计问题通用规则.md", "docs/sop/交付物写作规范.md"]) {
+  // ② 共同底线默认注入，详细规则按任务读取；全部同版冻结。
+  for (const rel of [COMMON_RULES, "docs/sop/审计问题通用规则.md", "docs/sop/交付物写作规范.md"]) {
     sources.push({ key: rel, src: join(REPO_ROOT, rel) });
   }
   // ③ 跨仓工具脚本：xlsx 底稿生成与人读检查的行为定义在仓外脚本里，脚本改 = 工具行为改，
@@ -161,8 +162,8 @@ export function rulesBundleStamp(runDir) {
   return `\n[rules-bundle: ${manifest.versionTag} #${bundleHashOf(manifest.files)}]`;
 }
 
-// 从快照（禁止读活文件）渲染 instructions 尾段注入文本；无快照返回 ""
-export function rulesInjectionFor(runDir, agentName) {
+// 从快照渲染规则提示；旧快照及无 read 的岗位保留详细规则内联。
+export function rulesInjectionFor(runDir, agentName, canRead = false) {
   const manifest = readManifest(runDir);
   if (!manifest) return "";
   const filesDir = join(runDir, BUNDLE_DIR, "files");
@@ -176,6 +177,22 @@ export function rulesInjectionFor(runDir, agentName) {
   if (agentName === "working-paper-writer" || agentName === "report-writer") {
     docs.push("docs/sop/交付物写作规范.md");
   }
+  const hasCommonRules = manifest.files.some((file) => file.key === COMMON_RULES);
+  if (hasCommonRules && canRead) {
+    const references = [...docs];
+    if (["project-scribe", "qa-gatekeeper"].includes(agentName)) {
+      references.push("docs/sop/交付物写作规范.md");
+    }
+    const rules = references.map((key) => {
+      readSnap(key);
+      return "- " + resolve(filesDir, ...key.split("/")).replaceAll("\\", "/");
+    });
+    const heading = "\n\n---\n## 规则快照（" + manifest.versionTag + " #" + bundleHashOf(manifest.files) + "）";
+    return heading + "\n\n" + readSnap(COMMON_RULES) +
+      "\n\n## 按需规则\n在作出相关审计判断或编写、复核人读件之前，用 read 读取相应详细规则。以本 run 的冻结文件为准；不能读取时如实报告受阻，不能自行猜测规则。\n" +
+      rules.join("\n");
+  }
   const sections = docs.map((key) => `### ${basename(key)}\n\n${readSnap(key)}`);
+  if (hasCommonRules) sections.unshift(readSnap(COMMON_RULES));
   return `\n\n---\n## 规则快照注入（${manifest.versionTag} #${bundleHashOf(manifest.files)}）\n以下规则文本取自本 run 的规则快照（rules-bundle/），与 bundleHash 绑定；运行期间以快照为准，不以仓内活文件为准。\n\n${sections.join("\n\n")}`;
 }

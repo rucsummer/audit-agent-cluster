@@ -744,9 +744,8 @@ function agentConfigFor(run, agentName, spec, rid) {
     model: spec.model,
     thinkingLevel: spec.thinkingLevel,
     extensions: { add: [...(SUBAGENT_AGENTS.has(agentName) ? [Subagent] : [])] }, // 写白名单不在这里叠加（扩展按名取 registry，会话级实例会被丢弃）——由 registry 的 PathGuard 按派发抬头识别岗位；Subagent 装配给 verifier/两分析岗——回源重算与疑点深挖派子会话，防主会话膨胀
-    // 规则全文放尾段：系统提示词前缀稳定才能命中前缀缓存（实测结论：前缀稳定才命中缓存）。
-    // 内容只从 runDir/rules-bundle/ 快照渲染——新建与崩溃重建的派单会话吃进的都是 openRun 时冻结的那份。
-    instructions: `[agent: ${agentName} | dispatch: ${rid}]\n${spec.instructions}${defaultReads}${rulesInjectionFor(run.runDir, agentName)}`,
+    // 规则从冻结快照渲染；无 read 的岗位保留全文内联。
+    instructions: `[agent: ${agentName} | dispatch: ${rid}]\n${spec.instructions}${defaultReads}${rulesInjectionFor(run.runDir, agentName, spec.tools.includes("read"))}`,
     tools: [...spec.tools.map((t) => TOOL_OBJECTS[t]).filter(Boolean), ...nativeTools, ...(SUBAGENT_AGENTS.has(agentName) ? [subagentTool] : [])],
     cwd: run.cwd,
   };

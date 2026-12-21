@@ -26,6 +26,7 @@ ok("manifest 含岗位契约（agents/working-paper-writer.md）与一级子目�
   keys.includes("agents/working-paper-writer.md") && keys.includes("agents/audit-scientist/audit-scientist.md"));
 ok("manifest 排除 README.md 与 _retired/", !keys.some((k) => k.includes("README") || k.includes("_retired")));
 ok("manifest 含两份规则文档", keys.includes("docs/sop/审计问题通用规则.md") && keys.includes("docs/sop/交付物写作规范.md"));
+ok("manifest 冻结共同底线", keys.includes("docs/sop/审计共同底线.md"));
 ok("manifest 含外部工具与 skill（external/）", keys.includes("external/xlsx_workpaper.py") && keys.includes("external/human_readable_check.py") && keys.filter((k) => k.startsWith("external/SKILL")).length === 2);
 ok("两个 SKILL.md 碰撞已用短哈希区分", keys.filter((k) => k.startsWith("external/SKILL")).every((k) => /SKILL(-[a-f0-9]{8})?\.md/.test(k)));
 ok("files 按 key 排序", keys.every((k, i) => i === 0 || keys[i - 1] < k));
@@ -50,6 +51,26 @@ ok("wp-writer 注入含两份文档全文", injWp.includes(commonRule) && injWp.
 ok("report-writer 注入含两份文档全文", injRp.includes(commonRule) && injRp.includes(writingRule));
 ok("verifier 注入只含通用规则、不含写作规范", injVf.includes(commonRule) && !injVf.includes(writingRule));
 ok("注入头部带快照身份（versionTag + bundleHash）", injWp.includes(r1.versionTag) && injWp.includes(r1.bundleHash));
+const common = readFileSync(join(t, BUNDLE_DIR, "files", "docs", "sop", "审计共同底线.md"), "utf-8").trim();
+const onDemandWriter = rulesInjectionFor(t, "report-writer", true);
+const onDemandVerifier = rulesInjectionFor(t, "verifier", true);
+ok("read 岗位默认收到共同底线及冻结路径，详细规则按需读取",
+  onDemandWriter.includes(common) && onDemandWriter.includes("rules-bundle/files/docs/sop/交付物写作规范.md") &&
+  onDemandWriter.includes("rules-bundle/files/docs/sop/审计问题通用规则.md") &&
+  !onDemandWriter.includes(commonRule) && !onDemandWriter.includes(writingRule));
+ok("核查岗位按需读取通用规则", onDemandVerifier.includes("审计问题通用规则.md") && !onDemandVerifier.includes(writingRule));
+ok("无 read 的写手继续收到详细规则全文", rulesInjectionFor(t, "section-writer", false).includes(commonRule));
+ok("人读件复核岗位获得写作规范冻结路径", rulesInjectionFor(t, "qa-gatekeeper", true).includes("rules-bundle/files/docs/sop/交付物写作规范.md"));
+
+const legacy = mkdtempSync(join(tmpdir(), "rules-bundle-legacy-"));
+const legacyBundle = ensureRulesBundle(legacy);
+const legacyManifest = legacyBundle.manifest;
+legacyManifest.files = legacyManifest.files.filter((file) => file.key !== "docs/sop/审计共同底线.md");
+rmSync(join(legacy, BUNDLE_DIR, "files", "docs", "sop", "审计共同底线.md"));
+writeFileSync(join(legacy, BUNDLE_DIR, "manifest.json"), JSON.stringify(legacyManifest));
+ok("旧快照继续通过核对并按旧口径内联详细规则",
+  verifyRulesBundle(legacy).ok && rulesInjectionFor(legacy, "report-writer", true).includes(writingRule));
+rmSync(legacy, { recursive: true, force: true });
 
 // ③ 篡改一个快照文件 → verify 报 mismatch 且 ensure 拒（ok:false，不静默重建）
 const target = join(t, BUNDLE_DIR, "files", "agents", "verifier.md");
