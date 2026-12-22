@@ -91,6 +91,9 @@ async function start(f, rid = "request", extra = {}) {
   const convId = await until(async () => (await f.run.root.commit((tx) => tx.scanConversations({ ownerTaskId: anchor.id }, 1), f.run.ctx)).items[0]?.id);
   const conv = await f.run.harness.conversation(convId, f.run.ctx);
   await until(() => f.clock.timers.size >= 2);
+  const recurring = [...f.clock.timers.values()].filter((timer) => timer.interval);
+  assert.equal(recurring.length, 1, "子树发现与期限检查共用一个兜底定时器");
+  assert.equal(recurring[0].ms, 30000, "统一兜底每 30 秒执行，不再保留 5 秒全树扫描");
   await pause(50);
   return { p, conv, rid };
 }

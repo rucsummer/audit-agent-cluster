@@ -9,17 +9,24 @@ import { makeGuardrails } from "../src/guardrails.mjs";
 const api = (convId = "c1") => ({ conversationId: convId });
 const conv = "c1";
 
-test("beforeTool：同参连刷到第 4 次阻断，换参数不拦", () => {
+test("beforeTool：合法重读不拦；副作用同参第 4 次阻断，换参数不拦", () => {
   const gr = makeGuardrails({ runDir: mkdtempSync(join(tmpdir(), "gr-")) });
   const beforeTool = gr.guardrails.hooks[0].handlers.beforeTool;
-  const call = { name: "search_files", arguments: { pattern: "保证金" } };
+  for (const name of ["read", "xlsx_read", "search_files", "read_parsed", "ae_query"]) {
+    const readCall = { name, arguments: { sample: "synthetic" } };
+    for (let i = 0; i < 5; i++) assert.equal(beforeTool(readCall, api(conv)), undefined, `${name} 允许复核重读`);
+  }
+  const call = { name: "write", arguments: { path: "analysis/结果.md", text: "同一内容" } };
   assert.equal(beforeTool(call, api(conv)), undefined);
   assert.equal(beforeTool(call, api(conv)), undefined);
   assert.equal(beforeTool(call, api(conv)), undefined);
   const blocked = beforeTool(call, api(conv));
-  assert.ok(blocked?.block?.includes("空转"), "第 4 次应判定空转阻断");
-  assert.equal(beforeTool({ name: "search_files", arguments: { pattern: "结算单" } }, api(conv)), undefined, "换参数不拦");
+  assert.ok(blocked?.block?.includes("空转"), "副作用动作第 4 次应判定空转阻断");
+  assert.equal(beforeTool({ name: "write", arguments: { path: "analysis/结果.md", text: "不同内容" } }, api(conv)), undefined, "换参数不拦");
   assert.equal(beforeTool(call, api("c2")), undefined, "别的会话独立计数");
+  const unknown = { name: "custom_tool", arguments: {} };
+  for (let i = 0; i < 3; i++) assert.equal(beforeTool(unknown, api(conv)), undefined);
+  assert.ok(beforeTool(unknown, api(conv))?.block?.includes("空转"), "未知工具按可能有副作用处理");
 });
 
 test("afterTool：超阈值落盘留路径+头部，小件原样放行", () => {
