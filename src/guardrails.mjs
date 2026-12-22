@@ -1,6 +1,6 @@
 // 护栏扩展（2026-11-13 用户裁定）：pi-durable 钩子承载四件——
 // ①工具响应超限落盘（afterTool：上下文只留路径+头部，治 context rot）
-// ②重复动作检测（beforeTool：同工具同参数连刷 N 次判定空转，阻断）
+// ②重复副作用检测（beforeTool：写入/执行/派发同参连刷 N 次判定空转；合法重读不阻断）
 // ③预算分账遥测（afterResponse：usage.reasoning 分账+stopReason 落账，截断一眼见因）
 // ④回执强契约（onYield：登记过的派发缺 JSON 尾行→引擎侧强制续一次，不悄悄落空）
 // 全部机制层、零业务语义；state 随 run 内存活，遥测落 runDir/budget-telemetry.jsonl。
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { defineExtension, hook, ToolTask, GenerationTask } from "@earendil-works/pi-durable";
 
 const textOf = (result) => (result?.output ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
+const READ_ONLY_TOOLS = new Set(["read", "xlsx_read", "search_files", "read_parsed", "ae_query"]);
 
 export function makeGuardrails({ runDir, offloadThreshold = 20000, repeatCap = 3 } = {}) {
   const state = { repeat: new Map(), receiptConvs: new Set(), continued: new Set(), offloadN: 0 };
@@ -36,8 +37,9 @@ export function makeGuardrails({ runDir, offloadThreshold = 20000, repeatCap = 3
             return { ...result, output: [{ type: "text", text: `${head}\n\n[护栏：该工具返回 ${text.length} 字符超阈值 ${offloadThreshold}，全文已落盘 ${fp}——按需分段读，勿一次性回拉]` }] };
           } catch { return undefined; } // 落盘失败放行原样（护栏不造新故障）
         },
-        // ②重复动作检测
+        // ②重复副作用检测：只读复核可重读；未知工具按有副作用处理，避免误放。
         beforeTool: (call, api) => {
+          if (READ_ONLY_TOOLS.has(call.name)) return undefined;
           const key = `${call.name}:${createHash("sha256").update(JSON.stringify(call.arguments ?? {})).digest("hex").slice(0, 12)}`;
           const m = state.repeat.get(api.conversationId) ?? new Map();
           const n = (m.get(key) ?? 0) + 1;

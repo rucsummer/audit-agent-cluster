@@ -30,23 +30,21 @@ const MEANINGFUL = new Set([
 
 function prune() {
   if (registry.size <= MAX_ENTRIES) return;
-  const idle = [...registry.values()].filter((e) => e.inFlight === 0).sort((a, b) => a.lastActivityAt - b.lastActivityAt);
+  const idle = [...registry.values()].filter((e) => e.inFlight === 0).sort((a, b) => a.lastByteAt - b.lastByteAt);
   for (const e of idle) { if (registry.size <= MAX_ENTRIES) break; registry.delete(e.sid); }
 }
 
 function beginRequest(sid, model, options) {
   let entry = registry.get(sid);
   if (!entry) {
-    entry = { sid, inFlight: 0, lastByteAt: 0, lastActivityAt: 0, lastMeaningfulAt: 0, reasoningTokens: 0, lastReasoningProgressAt: 0, reasoningModel: false };
+    entry = { sid, inFlight: 0, lastByteAt: 0, lastMeaningfulAt: 0, reasoningTokens: 0, reasoningModel: false };
     registry.set(sid, entry);
     prune();
   }
   entry.inFlight++;
   // reasoning 模型专用更长 stale floor（hermes per-model floor）：模型能力 reasoning 且本次思考未关。
   entry.reasoningModel = !!model?.reasoning && options?.reasoning !== "off";
-  const now = Date.now();
-  entry.lastByteAt = now; // 请求发起即计一次活动（覆盖等响应头阶段，与 stream.timeoutMs 同口径）
-  entry.lastActivityAt = now;
+  entry.lastByteAt = Date.now(); // 请求发起即计一次活动（覆盖等响应头阶段，与 stream.timeoutMs 同口径）
   return { entry, ended: false };
 }
 
@@ -59,14 +57,12 @@ function endRequest(token) {
 function recordEvent(token, ev) {
   const entry = token.entry;
   const now = Date.now();
-  entry.lastActivityAt = now;
   entry.lastByteAt = now; // 事件蕴含字节已到达（faux/自定义 provider 无 HTTP 时由此喂 socket 钟）
   if (MEANINGFUL.has(ev.type)) entry.lastMeaningfulAt = now;
   // reasoning_tokens 增长即进展（OpenClaw PR#145850）：content 隐藏/为空时它仍涨＝模型在推进。
   const r = ev.partial?.usage?.reasoning;
   if (typeof r === "number" && r > entry.reasoningTokens) {
     entry.reasoningTokens = r;
-    entry.lastReasoningProgressAt = now;
     entry.lastMeaningfulAt = now;
   }
   if (ev.type === "done" || ev.type === "error") endRequest(token);
@@ -80,7 +76,7 @@ function byteTrackingFetch(token, origFetch) {
     entry.lastByteAt = Date.now(); // 响应头到达
     if (!res.body) return res;
     const ts = new TransformStream({
-      transform(chunk, ctrl) { entry.lastByteAt = Date.now(); entry.lastActivityAt = Date.now(); ctrl.enqueue(chunk); },
+      transform(chunk, ctrl) { entry.lastByteAt = Date.now(); ctrl.enqueue(chunk); },
     });
     const wrapped = new Response(res.body.pipeThrough(ts), { status: res.status, statusText: res.statusText, headers: res.headers });
     try { Object.defineProperty(wrapped, "url", { value: res.url }); } catch { /* url 只读兜底 */ }
@@ -128,7 +124,7 @@ export function trackModelActivity(models) {
 export function modelActivitySnapshot(sessionId) {
   const e = registry.get(sessionId);
   if (!e) return undefined;
-  return { inFlight: e.inFlight, lastByteAt: e.lastByteAt, lastActivityAt: e.lastActivityAt, lastMeaningfulAt: e.lastMeaningfulAt, reasoningTokens: e.reasoningTokens, lastReasoningProgressAt: e.lastReasoningProgressAt, reasoningModel: e.reasoningModel };
+  return { inFlight: e.inFlight, lastByteAt: e.lastByteAt, lastMeaningfulAt: e.lastMeaningfulAt, reasoningTokens: e.reasoningTokens, reasoningModel: e.reasoningModel };
 }
 
 /** 测试/诊断用：清空 registry（隔离用例）。生产路径不调用。 */

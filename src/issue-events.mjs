@@ -4,7 +4,7 @@
 // 崩溃语义：只有完整落盘（write+fsync 成功）的 commit 生效；半截尾行不生效、不删除、不静默重建，
 // 读取时标 truncated 并保留坏片段字节数供修复。
 // 幂等：operationId 为业务去重键——同 ID 同内容返回 duplicate，同 ID 异内容抛 CHANGE_OPERATION_CONFLICT。
-import { appendFileSync, existsSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, openSync, writeSync, fsyncSync, closeSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { canonicalJSON } from "./artifact-snapshot.mjs"; // C01：递归键序稳定序列化（单一实现，不各算各的）
@@ -92,25 +92,6 @@ function lockHolderAlive(lockPath) {
 }
 
 /** 单写者短锁（wx 原子创建；活者持锁有限等待，死锁留痕接管）。 */
-async function withLock(runDir, fn) {
-  const lock = join(runDir, LOCK_FILE);
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    try {
-      writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: "wx" });
-      break;
-    } catch (e) {
-      if (e.code !== "EEXIST") fail("EVENTS_LOCK_ERROR", `事件账写锁创建失败：${e.message}`);
-      if (!lockHolderAlive(lock)) { try { unlinkSync(lock); } catch { /* 下轮重试 */ } continue; }
-      if (Date.now() > deadline) fail("EVENTS_LOCK_BUSY", "事件账写锁争用（活写者持有）——单写者约束，不并发写账");
-      await new Promise((r) => setTimeout(r, 25));
-    }
-  }
-  try { return await fn(); }
-  finally { try { unlinkSync(lock); } catch { /* 留痕待清理，不偷锁 */ } }
-}
-
-/** 同步版单写者锁（供同步调用方；与异步版同文件互斥口径）。 */
 function withLockSync(runDir, fn) {
   const lock = join(runDir, LOCK_FILE);
   const spinUntil = Date.now() + 5000;
@@ -167,10 +148,4 @@ export function submitIssueEvent({ runDir, type, operationId, payload, payloadRe
     } finally { closeSync(fd); }
     return { duplicate: false, event };
   });
-}
-
-/** 追加原始行（仅测试/修复工具用；生产代码不得调） */
-export function _appendRawLineForRepair(runDir, line) {
-  mkdirSync(runDir, { recursive: true });
-  appendFileSync(pathOf(runDir), line, "utf-8");
 }

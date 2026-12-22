@@ -53,7 +53,6 @@ export function recordTelemetry(event, { runDir } = {}) {
     jobId: event.jobId ?? null, attemptId: event.attemptId ?? null, kind: event.kind,
     start, end, durationMs: end - start,
     stage: event.stage ?? null, inputVersion: event.inputVersion ?? null, // 阶段/输入版本随事件（计量口径：job/attempt/阶段/输入版本四件套）
-    start, end, durationMs: end - start,
     usage: event.usage ?? null, cost: event.cost ?? null,
     ...(event.note ? { note: event.note } : {}),
   };

@@ -941,8 +941,8 @@ async function monitorDeadline(run, conv, identity, active, onSettled = async ()
     else await retire();
     if (!scope.stopped) {
       await scope.track(scan());
-      scope.timer(setInterval(() => { scope.track(check()).catch((e) => console.error(`[host] 期限检查失败: ${String(e?.message ?? e).slice(0, 200)}`)); }, 30_000));
-      scope.timer(setInterval(() => { scope.track(scan()).catch((e) => console.error(`[host] 子树期限扫描失败: ${String(e?.message ?? e).slice(0, 200)}`)); }, 5_000));
+      // 已知会话由 LiveDoc 事件驱动；30 秒统一兜底既发现后建子会话，也检查期限，不再每 5 秒重复扫全树。
+      scope.timer(setInterval(() => { scope.track(Promise.all([scan(), check()])).catch((e) => console.error(`[host] 期限兜底检查失败: ${String(e?.message ?? e).slice(0, 200)}`)); }, 30_000));
       scope.timer(setTimeout(() => { scope.track(check()).catch(() => {}); }, Math.max(budget.deadlineAt - Date.now(), 0)));
     }
     return { scope, check, get budget() { return budget; } };
