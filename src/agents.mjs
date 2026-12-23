@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseModelRef } from "./models.mjs";
+import { contextWindowOf, parseModelRef } from "./models.mjs";
 
 const TOOL_MAP = { read: "read", write: "write", edit: "edit", replace: "edit", bash: "bash", contact_supervisor: "contact_supervisor", jupyter: "jupyter", json_write: "json_write" };
 
@@ -58,10 +58,12 @@ export function loadAgents(agentsDir = fileURLToPath(new URL("../agents/", impor
          unwired.length ? `未接线字段=${unwired.join(",")}` : ""].filter(Boolean).join("；") +
         "——生效字段仅 name/description/model/thinking/timeoutMs/idleTimeoutMs/tools(映射后)/defaultReads/正文");
     }
+    const model = parseModelRef(meta.model ?? process.env.AUDIT_DEFAULT_MODEL ?? "default/qwen-max");
     agents[name] = {
       name,
       description: meta.description ?? "",
-      model: parseModelRef(meta.model ?? process.env.AUDIT_DEFAULT_MODEL ?? "default/qwen-max"),
+      model,
+      contextWindow: contextWindowOf(model),
       thinkingLevel: meta.thinking ?? "high", // 缺省 high；现网 medium 降档清单：verifier、working-paper-writer、qa-gatekeeper、report-writer、project-scribe、section-writer（批次演变见 git log；三方一致性由 tests/contract-hygiene.mjs 机检，基线变更须在 README 基线节登记）
       timeoutMs: Number(meta.timeoutMs ?? 3_600_000),
       // gap④：每岗空闲看门狗阈值（ms）——长思考岗（底稿写手/复核）思考期 content 为空、pi.live 不更新，

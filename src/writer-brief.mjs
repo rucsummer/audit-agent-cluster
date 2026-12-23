@@ -60,10 +60,14 @@ export function assembleWriterBrief(brief) {
 }
 
 /** 停止与受阻指令（通用模板，调用方传工具面描述）：第一动作无歧义＋受阻不探索。 */
-export function stopLines(toolFace) {
+export function stopLines(toolFace, { canRead = false } = {}) {
   return [
-    `工具面：${toolFace}。没有 read/bash/检索工具——不要尝试读文件、跑命令、探索环境；本 brief 没给的就是本任务不需要的。`,
-    `第一动作＝按「输出格式与写入方式」直接产出内容并写入「产物落点」。不读 SOP/playbook/闸源码/规则文件/旧项目参照——所需规则与判据已全文在本 brief。`,
+    canRead
+      ? `工具面：${toolFace}。只读明确列出的本次附表原料和自身部件，无 bash/检索工具。`
+      : `工具面：${toolFace}。没有 read/bash/检索工具——不要尝试读文件、跑命令、探索环境；本 brief 没给的就是本任务不需要的。`,
+    canRead
+      ? "第一动作＝查原料目录并按需读取，按「输出格式与写入方式」完成本部件。"
+      : `第一动作＝按「输出格式与写入方式」直接产出内容并写入「产物落点」。不读 SOP/playbook/闸源码/规则文件/旧项目参照——所需规则与判据已全文在本 brief。`,
     `brief 缺关键输入、指令自相矛盾、落点不可写、工具连续报错：不猜测、不绕路——contact_supervisor 移交（写明缺什么/卡在哪），回执 done:false 写明受阻原因。诚实受阻好过假装完成。`,
   ];
 }

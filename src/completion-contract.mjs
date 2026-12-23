@@ -18,7 +18,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readLease } from "./control.mjs";
-import { readJobs, transitionJob, getJob, appendJobReceipt } from "./job-ledger.mjs";
+import { predispatchViolation } from "./predispatch.mjs";
+import { readJobs, transitionJob, getJob, appendJobReceipt, inputHash } from "./job-ledger.mjs";
 import { recordDispatchTelemetry, noteTelemetry } from "./flow2-telemetry.mjs"; // 第 0 步计量：派发/重试事件单点（best-effort 观察面，不挡业务）
 import { parseJsonTail } from "./trailing-json.mjs";
 
@@ -181,6 +182,7 @@ export function settleDispatch(runDir, spec, { sessionOk, text = "", settled = {
 export function contractError(res) {
   if (res.kind === "business-gate" && res.gateError) return res.gateError; // 业务闸具体诊断原样上抛（code=GATE），不被契约错误包裹
   const msg = res.message ?? res.reason ?? "派发未完成";
+  if (res.kind === "predispatch") return Object.assign(new Error(`${msg}｜修正派单后再试，未消耗模型`), { code: res.code ?? "PREDISPATCH" });
   return Object.assign(new Error(res.kind === "contract-violation" && res.retry ? `${msg}｜处置：${res.retry.why}` : msg), { code: res.kind === "contract-violation" ? CONTRACT_ERROR_CODE : "FAILED", ...(res.retry ? { retry: res.retry } : {}) });
 }
 
@@ -225,7 +227,16 @@ export function chainViolations(runDir, baseJobId) {
 /** 换号重派循环：exec(spec, {attempt, startedAt}) → 落账结果；违约且可重试 → accept(baseSpec) 换新号再跑。
  *  accept＝既有恢复受理（acceptExecWithRecovery：违约 job 无 dispatch-done 回执 → supersede 换 -rN）。
  *  返回 exec 的落账结果＋最终 spec；停线原因在 retry.why。 */
-export async function withContractRetry({ runDir, baseSpec, accept, exec, policy, now = Date.now }) {
+export async function withContractRetry({ runDir, baseSpec, accept, exec, policy, finalPath, now = Date.now }) {
+  const prior = getJob(runDir, baseSpec.jobId);
+  const reuse = prior?.status === "done" && prior.agent === baseSpec.agent &&
+    prior.inputHash === inputHash(baseSpec.input) &&
+    claimsOf(baseSpec).every((claim) => !claimViolation(claim, { runDir, dispatchedAt: chainDispatchedAt(runDir, baseSpec.jobId) }));
+  const pre = reuse ? null : await predispatchViolation(baseSpec, undefined, { runDir, finalPath });
+  if (pre) {
+    noteTelemetry({ eventId: `predispatch:${baseSpec.jobId}`, jobId: baseSpec.jobId, kind: "retry", start: now(), end: now(), note: `派单前核对拦下（未发模型）：${pre.reason}` }, { runDir });
+    return { ok: false, kind: "predispatch", code: pre.code, jobId: baseSpec.jobId, spec: baseSpec, reason: pre.reason, message: `${pre.reason}｜${baseSpec.jobId}` };
+  }
   const kinds = chainViolations(runDir, baseSpec.jobId).map((p) => p.key); // 既往（跨运行）违约，按链序
   const priorMs = chainViolations(runDir, baseSpec.jobId).reduce((s, p) => s + p.ms, 0);
   let spec = accept(baseSpec);

@@ -56,13 +56,14 @@ const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
 /** 程序责任角色 → 可派发 agent id。programs.json 的"责任角色"是人读复合串
  *  （如 "audit-scientist（finance）＋verifier"、"qa-gatekeeper＋人工"）——派发只取
- *  主责 agent（＋/全角括号前的首段），校验在册，落不了业务-analyst 兜底（试点实跑踩坑）。 */
+ *  主责执行岗须在本次冻结岗位目录中，缺失或越权由人工纠正。 */
 export const resolveAgent = (role, runDir) => {
-  const primary = String(role ?? "").split(/[＋+（(]/)[0].trim();
+  const primary = typeof role === "string" ? role.split(/[＋+（(；;]/)[0].trim() : "";
   const agents = loadAgentsForRun(runDir); // A4：角色解析读本 run 已验证岗位快照
-  // 兜底只应打到"空角色"场景；在册外的主责段在 S2 机读闸已拦，能漏到这里即上游有未过闸入口，告警显形不静默（评审 M5）
-  if (primary && !agents[primary]) console.warn(`[s3] 责任角色主责段不在册（${primary}），兜底 business-analyst——须排查该 programs.json 是否绕过 S2 机读闸`);
-  return agents[primary] ? primary : "business-analyst";
+  if (!["audit-scientist", "contract-analyst", "business-analyst"].includes(primary) || !Object.hasOwn(agents, primary)) {
+    throw Object.assign(new Error(`责任角色主责执行岗无效或未登记：${primary || "空"}，请核对程序清单与本次岗位`), { code: "GATE" });
+  }
+  return primary;
 };
 
 /** 回执解析（B1 归一化第 12 类，2026-11-19）：先取末行 JSON；若它是「receiptFile 指针」

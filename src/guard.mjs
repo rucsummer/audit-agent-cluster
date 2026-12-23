@@ -198,6 +198,7 @@ export async function callingAgentName(api, context) {
   return /^\[agent:\s*([^\s|\]]+)/.exec(instructions)?.[1];
 }
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
+import { join, relative, resolve } from "node:path";
 import { authorizeFinalPath } from "./final-path-policy.mjs"; // C04：最终路径裁决（注册表钩子层与参数/底层共用同一规则）
 
 export const FORBIDDEN_PATTERNS = [
@@ -207,7 +208,7 @@ export const FORBIDDEN_PATTERNS = [
 ];
 
 // 只禁写、放行读（①的另一半）：审计原件区可读禁写（只读红线）。
-export const FORBIDDEN_WRITE_ONLY = ["extracted_archives/"];
+export const FORBIDDEN_WRITE_ONLY = ["extracted_archives/", "中间稿/附表-base-原料/"];
 
 // ② 全员写保护前缀（项目根相对 或 绝对路径中的目录段；审计资料只读红线）
 export const WRITE_PROTECTED_PREFIXES = ["extracted/", "project_profile/"];
@@ -312,6 +313,27 @@ export function allowlistReason(agentName, target) {
     : `拦截：${agentName} 为只读复核角色，写权限收敛至 ${allow.join("、")}（评审 M9）→ ${target}`;
 }
 
+/** The same static write checks are used by dispatch preflight and the actual tool hook. */
+export function writeFaceReason(agentName, target) {
+  return guardReason(target) ?? protectedWriteReason(target) ?? allowlistReason(agentName, target) ?? approvalWriteReason(target) ?? manifestWriteReason(target);
+}
+
+/** A section writer may read only generated appendix sources and its appendix part files. */
+export function sectionWriterReadReason(target, runDir, projectRoot) {
+  if (typeof target !== "string" || !runDir) return "拦截：附表写手缺少运行目录或读取位置";
+  const mid = join(resolve(runDir), "中间稿");
+  try {
+    const verdict = authorizeFinalPath({ target, action: "read", projectRoot: projectRoot ?? resolve(runDir), readRoots: [mid] });
+    if (!verdict.ok) return `拦截：附表写手读取受限（${verdict.reason}）`;
+    const tail = relative(mid, verdict.path).replaceAll("\\", "/");
+    if (/^附表-base-(?:data|matrix7|matrix8)\.md$/.test(tail) ||
+        /^附表-base-原料\/(?:data|matrix7|matrix8)-[a-f0-9]{64}\.md$/.test(tail)) return undefined;
+  } catch (error) {
+    return `拦截：附表写手读取路径非法（${error.message}）`;
+  }
+  return "拦截：附表写手只能读取本次运行生成的附表原料及部件";
+}
+
 /** ⑤审批面写拦截：批准/清账/反馈箱/待办，agent 工具一律禁写（B05/F03） */
 export function approvalWriteReason(target) {
   if (!target) return undefined;
@@ -364,7 +386,7 @@ function finalPathReason(finalPath, action, target) {
 /** 构造过程闸扩展。③④按调用方岗位生效：显式传 agentName 则固定该岗，否则每次调用时从会话派发抬头取。
  *  pi-durable 的会话只存扩展名、按名回 registry 取实例，会话级另装的同类扩展不会生效——岗位必须调用时现取。
  *  options.finalPath（C04）：makeRunPathPolicy 产物，装配方负责给根；不给则不启用最终路径裁决。 */
-export function makePathGuard(agentName, { finalPath } = {}) {
+export function makePathGuard(agentName, { finalPath, runDir } = {}) {
   return defineExtension({
     name: agentName ? `path-guard:${agentName}` : "path-guard",
     hooks: [
@@ -375,18 +397,19 @@ export function makePathGuard(agentName, { finalPath } = {}) {
           const who = async () => agentName ?? await callingAgentName(api, context);
           if (name === "write" || name === "edit") {
             const target = args.path ?? args.file_path ?? args.filePath;
-            const reason = guardReason(target) ?? protectedWriteReason(target) ?? allowlistReason(await who(), target) ?? approvalWriteReason(target) ?? manifestWriteReason(target) ?? finalPathReason(finalPath, "write", target);
+            const reason = writeFaceReason(await who(), target) ?? finalPathReason(finalPath, "write", target);
             return reason ? { block: reason } : undefined;
           }
           if (name === "read") {
             const target = args.path ?? args.file_path ?? args.filePath;
-            const reason = guardReadReason(target) ?? finalPathReason(finalPath, "read", target);
+            const caller = await who();
+            const reason = guardReadReason(target) ?? finalPathReason(finalPath, "read", target) ??
+              (caller === "section-writer" ? sectionWriterReadReason(target, runDir, finalPath?.projectRoot) : undefined);
             if (reason) return { block: reason };
             // P2a 软引导（不硬拦）：非提取岗 read 原始 PDF/扫描件 → console.warn 提示优先 read_parsed（解析复用层）。
             // 不硬拦的原因：bash 绕行已知接受（解析复用方案 §3 差距表——硬拦只会逼 agent 绕路）；
             // doc-extractor 是解析产层、读原件是本职，豁免。判定用 .pdf 后缀（.md 是解析文本不误报）。
             if (typeof target === "string" && /\.pdf$/i.test(target)) {
-              const caller = await who();
               if (caller !== "doc-extractor") {
                 console.warn(`[guard] ${caller ?? "未识别岗"} read 原始 PDF/扫描件（${target}）——感知结构化内容优先 read_parsed（l1_text 正文／l2_struct 字段，parse-once 复用）；仅影像核验、无文字层或存疑核对才读原件（软引导不硬拦）`);
               }
