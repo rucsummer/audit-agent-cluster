@@ -15,6 +15,7 @@ import { trackModelActivity, modelActivitySnapshot } from "./model-activity.mjs"
 import { loadAgents, loadAgentsForRun } from "./agents.mjs"; // A4：loadAgentsForRun＝本 run 已验证岗位快照
 import { makePathGuard } from "./guard.mjs";
 import { makeGuardrails } from "./guardrails.mjs";
+import { briefWeight, briefWeightViolation, recordBriefWeight } from "./brief-weight.mjs";
 import { Subagent, subagentTool } from "./subagent-tool.mjs"; // 复核委派工具（官方示例 22 移植）。作用：verifier 把"回源重算"这类会撑爆主会话的动作派给独立子会话执行，主会话只收结论。仅装配给 verifier。注意：光在 registry 声明不够，工具对象还须同时进入该 agent 的 tools 名单——运行时 filterTools 按名过滤，名字不在名单里模型就看不到它。
 import { makeReadTools, makeRenderPdfPageTool } from "./audit-read-tools.mjs"; // 只读取证三件套（xlsx_read/search_files/render_pdf_page）——替代 agent 手写 openpyxl/grep 的即兴脚本（试点 bash 实证）；工具内部自带 guard 闸（原生工具不经过 PathGuard 扩展）
 import { makeAuditTools, makeVerifierGateTool, makeContactSupervisorTool, makeJupyterTool, makeJsonWriteTool } from "./audit-tools.mjs";
@@ -59,8 +60,7 @@ export const NATIVE_AUDIT_TOOLS = (() => {
   "synthesis-analyst": lane("synthesis-analyst"),
   "contract-analyst": lane("contract-analyst"),
   "audit-scientist": lane("audit-scientist", (run) => [makeJupyterTool(run.mcpJupyter, { runDir: run.runDir })]),
-  // P1-c write-only 写手（ALARA）：工具面只有产物写入＋向上移交——无 read/bash/检索/渲染工具，
-  // 探索类工具结构上不存在（不是 prompt 求它不探索）。brief 给全上下文（src/writer-brief.mjs）。
+  // 写手无 bash/检索/渲染工具；unit-writer 只写，section-writer 的 read 仅由过程闸允许附表原料及部件。
   "unit-writer": (run) => [makeJsonWriteTool({ runDir: run.runDir, cwd: run.cwd }), makeContactSupervisorTool(run.runDir, "unit-writer")],
   "section-writer": (run) => [makeContactSupervisorTool(run.runDir, "section-writer")],
   "复盘官": (run) => [...makeReadTools(run)], // 只读取证两件（search_files/xlsx_read）；正文无移交纪律不带 contact_supervisor；渲染落 analysis/ 违其复盘/ 写白名单，不装 render
@@ -348,7 +348,7 @@ export async function openRun(runDir, { cwd = process.cwd(), readOnly = false, _
   // 过程闸：write/edit/bash 调用时禁写/禁读拦截（fail-closed），复核岗写白名单按派发抬头识别；
   // C04：挂 run 级最终路径策略——write/edit/read 的路径参数过 authorizeFinalPath（真实落点裁决），
   // 写收敛至项目根、宿主权威账（control.json/停止短锁/人工授权账）canonical 级禁读写。
-  registry.install(makePathGuard(undefined, { finalPath: makeRunPathPolicy({ projectRoot: resolve(cwd), runDir, extraWriteRoots }) }));
+  registry.install(makePathGuard(undefined, { finalPath: makeRunPathPolicy({ projectRoot: resolve(cwd), runDir, extraWriteRoots }), runDir }));
   const gr = makeGuardrails({ runDir }); // 护栏扩展（2026-11-13）：工具响应超限落盘/重复动作检测/预算分账遥测/回执强契约——pi-durable 钩子承载，全岗会话生效
   registry.install(gr.guardrails);
   registry.install(makeAuditTools({ cwd: resolve(cwd) }));  // 审计工具原生包装（replay:safe，schema/结构化输出/usage 落点；verifier_gate 按本轮项目根绑定工作区，评审 N1）
@@ -637,6 +637,13 @@ export async function dispatch(run, agentName, prompt, { requestId, timeoutMs, i
   if (run.readOnly) throw new Error("[control] 派发拒绝：readOnly（纯查询）入口禁止派发（C01）");
   if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
   const rid = requestId ?? `dispatch:${agentName}:${Date.now()}`;
+  const weight = briefWeight(prompt, spec.contextWindow);
+  recordBriefWeight(run.runDir, { requestId: rid, agent: agentName, ...weight });
+  const overweight = briefWeightViolation(agentName, prompt, spec.contextWindow);
+  if (overweight) {
+    const existing = await inspectRequest(run, { requestId: rid });
+    if (!["done", "running"].includes(existing.state)) throw Object.assign(new Error(overweight.reason), { code: overweight.code });
+  }
   const prev = dispatchLocks.get(rid) ?? Promise.resolve();
   const next = prev.then(() => dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idleTimeoutMs));
   // 锁只持有到 next 落定即释放，防止长 run 下 dispatchLocks 无界增长
@@ -745,7 +752,7 @@ function agentConfigFor(run, agentName, spec, rid) {
     thinkingLevel: spec.thinkingLevel,
     extensions: { add: [...(SUBAGENT_AGENTS.has(agentName) ? [Subagent] : [])] }, // 写白名单不在这里叠加（扩展按名取 registry，会话级实例会被丢弃）——由 registry 的 PathGuard 按派发抬头识别岗位；Subagent 装配给 verifier/两分析岗——回源重算与疑点深挖派子会话，防主会话膨胀
     // 规则从冻结快照渲染；无 read 的岗位保留全文内联。
-    instructions: `[agent: ${agentName} | dispatch: ${rid}]\n${spec.instructions}${defaultReads}${rulesInjectionFor(run.runDir, agentName, spec.tools.includes("read"))}`,
+    instructions: `[agent: ${agentName} | dispatch: ${rid}]\n${spec.instructions}${defaultReads}${rulesInjectionFor(run.runDir, agentName, spec.tools.includes("read") && agentName !== "section-writer")}`,
     tools: [...spec.tools.map((t) => TOOL_OBJECTS[t]).filter(Boolean), ...nativeTools, ...(SUBAGENT_AGENTS.has(agentName) ? [subagentTool] : [])],
     cwd: run.cwd,
   };
@@ -996,7 +1003,8 @@ function makeProgramTask(runRef) {
           if (!gate.ok) throw new Error(`[control] 派发拒绝：${gate.reason}`);
         }
         const cp = task.state.checkpoint;
-        const spec = loadAgentsForRun(run.runDir)[task.input.agent] ?? {};
+        const spec = loadAgentsForRun(run.runDir)[task.input.agent];
+        if (!spec) throw Object.assign(new Error(`未知 agent: ${task.input.agent}`), { code: "PREDISPATCH_AGENT" });
         // 会话的找/建/装配全走本任务自己的 commit（示例 23 的 tx.createConversation + configure 模式）。
         // 相位里调宿主级 root.commit/harness.createConversation 会击穿存储写（probe 实测 SessionFailed）——
         // 这是任务路径不复用 ensureDispatchConversation 的原因，两条路径共享的是 agentConfigFor。
@@ -1017,6 +1025,8 @@ function makeProgramTask(runRef) {
             }
             cursor = page.next;
           } while (cursor);
+          const oversized = briefWeightViolation(task.input.agent, task.input.prompt, spec.contextWindow);
+          if (oversized) throw Object.assign(new Error(oversized.reason), { code: oversized.code });
           anchorId ??= await tx.createTask(DispatchTask, { agent: task.input.agent, rid: task.input.jobId }, { ownership: { kind: "conversation", conversationId: runtime.conversationId } });
           const child = await tx.createConversation({ ownership: { kind: "task", taskId: anchorId } });
           await configure(tx, child.id, agentConfigFor(run, task.input.agent, spec, task.input.jobId));
@@ -1199,7 +1209,15 @@ export async function dispatchContinue(run, conversationId, agentName, prompt, {
   if (run._closed) throw new Error("[control] 派发拒绝：run 已关闭");
   const conv = await run.harness.conversation(conversationId, ctx);
   const rid = requestId ?? `continue:${conversationId}:${Date.now()}`;
-  const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? loadAgentsForRun(run.runDir)[agentName]?.timeoutMs, idleTimeoutMs ?? loadAgentsForRun(run.runDir)[agentName]?.idleTimeoutMs); // gap④：契约 idleTimeoutMs 兜底
+  const spec = loadAgentsForRun(run.runDir)[agentName];
+  const weight = briefWeight(prompt, spec?.contextWindow);
+  recordBriefWeight(run.runDir, { requestId: rid, agent: agentName, ...weight });
+  const oversized = briefWeightViolation(agentName, prompt, spec?.contextWindow);
+  if (oversized) {
+    const prior = await run.root.commit((tx) => tx.submissionByRequest(conversationId, rid), ctx);
+    if (!prior) throw Object.assign(new Error(oversized.reason), { code: oversized.code });
+  }
+  const identity = submissionBudget(conv, agentName, rid, timeoutMs ?? spec?.timeoutMs, idleTimeoutMs ?? spec?.idleTimeoutMs); // gap④：契约 idleTimeoutMs 兜底
   try {
     await watchCompactionFailures(run, conv, { agentName, rid });
     await updateDeadline(run, identity, { evaluate: false });

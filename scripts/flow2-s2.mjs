@@ -12,6 +12,8 @@
 //       [--user-note "…"] [--prior-year "名称|主体期间限制"（可重复，可选）] [--current-plan <路径>]
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync, openSync, writeSync, fsyncSync, closeSync, renameSync } from "node:fs";
 import { join, basename, resolve, dirname } from "node:path";
+import { loadAgentsForRun } from "../src/agents.mjs";
+import { makeRunPathPolicy } from "../src/final-path-policy.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { productionDeps, assertStageDeps } from "../src/flow2-deps.mjs"; // A1：生产依赖工厂＋入口能力核验
@@ -879,12 +881,13 @@ const riskLinesOf = (domainDocs) => [...domainDocs.values()].flatMap((d) => (d?.
 
 /** O3 投影 B1 部件派单：agg＝audit-scientist 全量视野（读域文件，T9/T11 跨域聚合串行）；
  *  其余＝section-writer write-only（inline 切片，零探索）。每部件写独立 md 件，runner 按 T 号闭合拼接。 */
-export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs, domainFiles, domainDocs, analyzed, domains = [], domainPlan = null, registryMeta = [], gaps = [], overview = [], policyLines = [] }) {
+export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs, domainFiles, domainDocs, analyzed, domains = [], domainPlan = null, registryMeta = [], gaps = [], overview = [], policyLines = [], publishSources }) {
+  const sourceMode = typeof publishSources === "function" && ["data", "matrix7", "matrix8"].includes(group.key);
   const tables = group.tables;
   const tList = tables.map((n) => `T${n}`).join("、");
   const outAbs = appBasePartAbs(runDir, group.key);
   const factsLine = `项目事实：被审计单位：${facts.被审计单位 ?? "未记载"}；审计范围：${facts.审计范围 ?? "未记载"}；审计期间：${facts.审计期间 ?? "未记载"}。`;
-  const progLines = programs.map((p) => `- ${p.id}《${p.事项名称}》（${humanReadableRole(p.责任角色)}）——${String(p.风险依据 ?? "").slice(0, 120)}`);
+  const progLines = programs.map((p) => `- ${p.id}《${p.事项名称}》（${humanReadableRole(p.责任角色)}）——${sourceMode ? String(p.风险依据 ?? "") : String(p.风险依据 ?? "").slice(0, 120)}`);
   const analyzedLines = analyzed.map((i) => `- ${i.itemId}《${i.name}》（${i.source ?? "未标注"}）：${String(i.summary ?? "").slice(0, 300)}`);
   if (group.fullView) {
     return [
@@ -948,7 +951,7 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       // 风险依据限长（同上实案）：T7 依据列引制度条款线索即可，超长依据截断显式标注，全量在域文件可溯。
       const riskLines = [...domainDocs.values()].flatMap((d) => (d?.风险研判 ?? []).map((r) => {
         const basis = String(r.依据 ?? "");
-        const capped = basis.length > 300 ? `${basis.slice(0, 300)}…〔依据截断，全文见域分析件〕` : basis;
+        const capped = !sourceMode && basis.length > 300 ? `${basis.slice(0, 300)}…〔依据截断，全文见域分析件〕` : basis;
         return `- 【${d.domain}】${r.风险点}（依据 ${capped}；权重 ${r.风险权重 ?? "未标注"}；证据深度 ${r.证据深度 ?? "未标注"}）`;
       }));
       inputs.push(`分域风险研判（全量，T7 风险×程序覆盖原料）：`, ...riskLines);
@@ -971,10 +974,14 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       `## T12 制度依据检索记录：照录分域阶段检索主题/检索词/检索范围/检索结果/适用性结论与处理方式（pipe 表）；检索结果按业务语言记载，零命中如实记录；未经确认适用性的制度不引用具体条款编号，只列资料需求。`,
     ];
   }
+  const sourceRefs = sourceMode ? publishSources(group.key, inputs) : [];
+  const briefInputs = sourceMode
+    ? [`原料目录（按顺序逐份读取，保留原文及限定语）：`, ...sourceRefs.map(({ file, sha256 }) => `- ${file}｜sha256=${sha256}`)]
+    : inputs;
   return assembleWriterBrief({
     objective: `写附表基底部件「${group.key}」：只含 ${tList} 节（md 片段，独立文件）——不写方案正文、不写 programs.json、不写其余 T 节（整件按 T 号拼接归 runner）。`,
     facts: factsLine,
-    inputs,
+    inputs: briefInputs,
     rules: [],
     gateCriteria: [
       `部件受理闸（机检，拼接前复查）：文件含且仅含本部件节号 ${tList}（## T<号> 节头），每节非空；缺号/写他节即不合格回修。整件拼接须 T1—T12 各恰一次（闭合闸）。`,
@@ -985,8 +992,30 @@ export function appBasePartPrompt({ group, projectRoot, runDir, facts, programs,
       : `写入方式：write 工具覆盖写本部件这一个文件；只许写上面这一个文件。write 参数必须是单个完整 JSON 对象：全部正文都在 content 字符串值内，闭合括号后禁止再输出任何字符（长表也一次写完整 JSON，不要中途闭合后续写）。`],
     outputSpec: [...specLines, APP_BASE_HARD_RULES],
     acceptance: [`回执最后一行 JSON：{"segment":"flow2-s2-app-base-part","key":"${group.key}","tables":${tables.length},"done":true}——tables＝本部件节数。`],
-    stop: stopLines("write（写产物 md 件，唯一写通道）＋ contact_supervisor（受阻移交）"),
+    stop: stopLines(sourceMode ? "read（只读已列原料和自身部件）＋ write（写产物）＋ contact_supervisor（受阻移交）" : "write（写产物 md 件，唯一写通道）＋ contact_supervisor（受阻移交）", { canRead: sourceMode }),
   });
+}
+
+/** Publish immutable input slices under run-local content-addressed names. */
+export function publishAppBaseSources(runDir, key, inputs, chunkChars = 16000) {
+  if (!["data", "matrix7", "matrix8"].includes(key)) throw new Error("未知附表原料部件");
+  if (!Number.isSafeInteger(chunkChars) || chunkChars < 1) throw new Error("附表原料分片容量无效");
+  const dir = join(resolve(runDir), MID_DIR, "附表-base-原料");
+  mkdirSync(dir, { recursive: true });
+  const source = inputs.join("\n");
+  const refs = [];
+  // Split at code-point boundaries so UTF-8 text is preserved.
+  const chars = Array.from(source);
+  for (let offset = 0; offset < chars.length; offset += chunkChars) {
+    const bytes = Buffer.from(chars.slice(offset, offset + chunkChars).join(""), "utf8");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, `${key}-${sha256}.md`);
+    try { writeFileSync(file, bytes, { flag: "wx" }); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+    if (!readFileSync(file).equals(bytes)) throw new Error(`附表原料身份不一致：${file}`);
+    refs.push({ file, sha256 });
+  }
+  return refs;
 }
 
 /** 附表基底部件受理闸：文件含且仅含本部件节号，每节非空。返回缺项清单（空＝合格）。 */
@@ -1197,6 +1226,7 @@ async function dispatchJob(run, runDir, baseSpec, deps, { snapshot, exec } = {})
   // 同因 2 次即停、总时长封顶），停线抛 CONTRACT_VIOLATION。软违约不重派，直接停线转人工。
   const res = await withContractRetry({
     runDir, baseSpec,
+    finalPath: run.cwd ? makeRunPathPolicy({ projectRoot: run.cwd, runDir, extraWriteRoots: [join(runDir, MID_DIR)] }) : undefined,
     accept: (b) => acceptExecWithRecovery(runDir, b), // 违约 job 无 dispatch-done 回执 → supersede 换 -rN
     exec: async (target, { startedAt }) => {
       const cur = getJob(runDir, target.jobId);
@@ -1677,10 +1707,8 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
     for (const p of programs) {
       if (!/^P\d+$/.test(String(p?.id ?? ""))) throw Object.assign(new Error(`程序清单机读闸 FAIL：程序 id 非法（须 P+两位数字）：${JSON.stringify(p?.id)}`), { code: "GATE" });
       if (!String(p?.事项名称 ?? "").trim()) throw Object.assign(new Error(`程序清单机读闸 FAIL：${p.id} 缺事项名称`), { code: "GATE" });
-      const primary = String(p?.责任角色 ?? "").split(/[＋+（(]/)[0].trim();
-      if (!["audit-scientist", "contract-analyst", "business-analyst"].includes(primary) && resolveAgent(primary) === "business-analyst" && primary !== "business-analyst") {
-        throw Object.assign(new Error(`程序清单机读闸 FAIL：${p.id} 责任角色主责段不在册（${primary}）`), { code: "GATE" });
-      }
+      try { resolveAgent(p.责任角色, runDir); }
+      catch (error) { throw Object.assign(new Error(`程序清单机读闸 FAIL：${p.id} ${error.message}`), { code: "GATE" }); }
       for (const d of (p?.前置依赖 ?? [])) {
         if (String(d).startsWith("P") && !idSet.has(d)) throw Object.assign(new Error(`程序清单机读闸 FAIL：${p.id} 前置依赖悬空（${d} 不在清单内）`), { code: "GATE" });
       }
@@ -1955,14 +1983,20 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
 
     // ── 4B. 附表投影：基底 5 路（agg 全量视野∥独立表 write-only）∥ T13 逐程序池 → 纯代码拼接 ──
     const basePartJobs = APP_BASE_GROUPS.map((group) => {
-      const input = appBasePartPrompt({ group, projectRoot, runDir, facts: facts.facts, programs, domainFiles, domainDocs, analyzed, domains, domainPlan, registryMeta, gaps, overview, policyLines });
+      let requiredInputs = [];
+      const canRead = loadAgentsForRun(runDir)[group.agent]?.tools.includes("read");
+      const publishSources = canRead ? (key, inputs) => {
+        requiredInputs = publishAppBaseSources(runDir, key, inputs);
+        return requiredInputs;
+      } : undefined;
+      const input = appBasePartPrompt({ group, projectRoot, runDir, facts: facts.facts, programs, domainFiles, domainDocs, analyzed, domains, domainPlan, registryMeta, gaps, overview, policyLines, publishSources });
       const abs = appBasePartAbs(runDir, group.key);
       const gate = () => {
         if (!existsSync(abs)) throw Object.assign(new Error(`附表基底部件机读闸 FAIL：${group.key} 部件未落盘（${abs}）`), { code: "GATE" });
         const ms = appBasePartMisses(readFileSync(abs, "utf-8"), group.tables);
         if (ms.length) throw Object.assign(new Error(`附表基底部件机读闸 FAIL（${group.key}）：${ms.join("；")}`), { code: "GATE" });
       };
-      return { key: group.key, group, input, abs, gate, agent: group.agent, jobId: `flow2-s2:appbase:${group.key}:${createHash("sha256").update(input + (group.fullView ? domContents : "")).digest("hex").slice(0, 8)}` };
+      return { key: group.key, group, input, requiredInputs, abs, gate, agent: group.agent, jobId: `flow2-s2:appbase:${group.key}:${createHash("sha256").update(input + (group.fullView ? domContents : "")).digest("hex").slice(0, 8)}` };
     });
     // T13 批量派单（P1-c，不变）：每写手领一批程序，逐程序写节文件；输入含本批 units 切片——units 回修换版→指纹变→新写手→重拼接
     // 叶子拆合分流（feat/t13-leaf-decompose）：超密程序（单元≥4）走 map-reduce，其余保持批量单遍——
@@ -1993,7 +2027,7 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
           concurrency: WRITE_CONCURRENCY, perAgentCap: WRITE_CONCURRENCY,
           worker: async ({ job }) => {
             try {
-              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: job.jobId, agent: job.agent, action: null, input: job.input, outputClaim: job.abs, acceptGate: job.gate }, deps, { snapshot: join(baseSnapDir, `${job.key}.json`) }));
+              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: job.jobId, agent: job.agent, action: null, input: job.input, requiredInputs: job.requiredInputs, outputClaim: job.abs, acceptGate: job.gate }, deps, { snapshot: join(baseSnapDir, `${job.key}.json`) }));
               return { status: "done", key: job.key, reused: r.reused };
             } catch (e) { return { status: "failed", key: job.key, reason: e.message }; }
           },
@@ -2041,7 +2075,7 @@ export async function runFlow2S2Service(argv, deps = defaultDeps(), lockContext)
             const fp = createHash("sha256").update(missText + job.jobId).digest("hex").slice(0, 8);
             const input = `${job.input}\n\n**退件回修（基底部件受理闸，机器可判，须清零）**：上轮本部件缺以下项：\n${missText}\n\n修正办法：文件含且仅含本部件节号 ${job.group.tables.map((n) => `T${n}`).join("、")}（## T<号> 节头），每节非空 pipe 表，不写其余 T 节。重写本部件文件。`;
             try {
-              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: `flow2-s2:appbase:${job.key}:rework:${fp}`, agent: job.agent, action: null, input, outputClaim: job.abs, acceptGate: job.gate }, deps, { snapshot: join(baseSnapDir, `${job.key}-rework.json`) }));
+              const r = await slots.run(() => dispatchJob(run, runDir, { jobId: `flow2-s2:appbase:${job.key}:rework:${fp}`, agent: job.agent, action: null, input, requiredInputs: job.requiredInputs, outputClaim: job.abs, acceptGate: job.gate }, deps, { snapshot: join(baseSnapDir, `${job.key}-rework.json`) }));
               return { status: "done", key: job.key, reused: r.reused };
             } catch (e) { return { status: "failed", key: job.key, reason: e.message }; }
           },

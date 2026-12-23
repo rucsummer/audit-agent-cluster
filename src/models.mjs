@@ -66,3 +66,14 @@ export function parseModelRef(ref, defaultProvider = DEFAULT_PROVIDER) {
     : [defaultProvider, ref];
   return { provider, modelId };
 }
+
+/** Context limits are metadata from the configured provider, with the normal model default as fallback. */
+export function contextWindowOf(modelRef) {
+  try {
+    const { provider, modelId } = typeof modelRef === "string" ? parseModelRef(modelRef) : modelRef;
+    const value = providerConnection(provider).models.find((m) => m.id === modelId)?.contextWindow;
+    return Number.isFinite(value) && value > 0 ? value : 128000;
+  } catch {
+    return 128000;
+  }
+}

@@ -100,13 +100,13 @@ test("规则 inline：引用编号∩册内编号→yaml 全文块；换项目�
 });
 
 // ── ④ 写手工具限制（ALARA 结构）──
-test("写手工具限制：unit-writer/section-writer 工具表无 read/bash/edit/检索；原生工具名单同口径", () => {
+test("写手工具限制：unit-writer 仅写，section-writer 增受限 read，无 bash/edit/检索", () => {
   const agents = loadAgents();
   const uw = agents["unit-writer"], sw = agents["section-writer"];
   assert.ok(uw && sw, "两写手契约在册");
   assert.deepEqual(uw.tools, ["json_write", "contact_supervisor"], "unit-writer 只 json_write＋移交");
-  assert.deepEqual(sw.tools, ["write", "contact_supervisor"], "section-writer 只 write＋移交");
-  for (const a of [uw, sw]) for (const forbidden of ["read", "bash", "edit", "grep", "search_files", "xlsx_read", "read_parsed", "ae_query", "jupyter", "subagent"]) {
+  assert.deepEqual(sw.tools, ["write", "read", "contact_supervisor"], "section-writer 只 write＋受限 read＋移交");
+  for (const a of [uw, sw]) for (const forbidden of ["bash", "edit", "grep", "search_files", "xlsx_read", "read_parsed", "ae_query", "jupyter", "subagent"]) {
     assert.ok(!a.tools.includes(forbidden), `${a.name} 工具表无探索工具 ${forbidden}`);
   }
   assert.deepEqual(uw.defaultReads, [], "unit-writer 无必读档案（不强制读 SOP）");
