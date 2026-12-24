@@ -21,7 +21,7 @@ import { makeReadTools, makeRenderPdfPageTool } from "./audit-read-tools.mjs"; /
 import { makeAuditTools, makeVerifierGateTool, makeContactSupervisorTool, makeJupyterTool, makeJsonWriteTool } from "./audit-tools.mjs";
 import { connectJupyterMcp } from "./mcp-client.mjs"; // audit-scientist 的 Jupyter 执行通道：走真 MCP，桥接 pi mcp.json 里配置的 jupyter-mcp server（早期 py 子进程方案已废弃移除）。
 import { recordTelemetry } from "./flow2-telemetry.mjs"; // C10 §14：六维事件账登记口，见 openRun return 前挂接
-import { classifyFault } from "./fault-taxonomy.mjs"; // 把 dispatch 失败原因归类（rate-limit / model-error / abort / timeout / …），供 RunLedger 统计本轮故障分布。
+import { classifyFault, isServiceFault } from "./fault-taxonomy.mjs"; // 故障分类与服务暂态重试使用同一口径。
 import { assertCanDispatch } from "./control.mjs"; // 1.0.0 P1 flow-v2：调度权前置断言（run.control 挂起时生效；flow-v1 旧 runner 不挂，行为不变）
 import { RECEIPT_ASK_RE } from "./completion-contract.mjs"; // 回执登记口径与完成契约同源（缺尾行时护栏先强制续一次）
 import { assertWriterIdentity, makeRunPathPolicy } from "./final-path-policy.mjs"; // C04：最终路径策略 + 写者身份（代次复用 control 验证）
@@ -645,7 +645,21 @@ export async function dispatch(run, agentName, prompt, { requestId, timeoutMs, i
     if (!["done", "running"].includes(existing.state)) throw Object.assign(new Error(overweight.reason), { code: overweight.code });
   }
   const prev = dispatchLocks.get(rid) ?? Promise.resolve();
-  const next = prev.then(() => dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idleTimeoutMs));
+  const next = prev.then(async () => {
+    let settled = await dispatchUnsafe(run, agentName, spec, prompt, rid, timeoutMs, idleTimeoutMs);
+    const backoff = run.retryBackoffMs ?? HOST_RETRY_BACKOFF_MS;
+    for (let attempt = 0; attempt < backoff.length && !run._closed && settled.status !== "done" && isServiceFault(settled.reason, settled.detail); attempt++) {
+      await sleep(backoff[attempt]);
+      if (run._closed) break;
+      try {
+        settled = await dispatchContinue(run, settled.conversationId, agentName, continuePrompt(), { requestId: `${rid}:retry:${attempt + 1}`, timeoutMs, idleTimeoutMs });
+      } catch (error) {
+        if (!String(error?.message ?? "").startsWith("[control]")) throw error;
+        break;
+      }
+    }
+    return settled;
+  });
   // 锁只持有到 next 落定即释放，防止长 run 下 dispatchLocks 无界增长
   const stored = next.catch(() => {});
   dispatchLocks.set(rid, stored);
@@ -825,7 +839,8 @@ export const continuePrompt = () => [
 // 瞬时故障原地重试：限流/超时/看门狗掐断/网关闪断续跑重试，确定性故障（truncated、机读闸、业务报错）不停留。
 export const MAX_TRANSIENT_RETRIES = 2;
 export const RETRY_BACKOFF_MS = [30_000, 120_000];
-const TRANSIENT_CLASSES = new Set(["rate-limit", "timeout", "abort", "unanswered"]);
+const TRANSIENT_CLASSES = new Set(["rate-limit", "timeout", "abort", "unanswered", "connection"]);
+export const HOST_RETRY_BACKOFF_MS = [60_000, 300_000, 900_000, 1_800_000, 3_600_000, 7_200_000];
 // reason 只剩 "faulted" 时看 detail：连接重置/网关 5xx/fetch 失败都算瞬时
 const TRANSIENT_DETAIL = /429|rate\s?limit|too many requests|timeout|timed?\s?out|econnreset|etimedout|econnrefused|socket|fetch failed|terminated|502|503|504|bad gateway|网关|限流/i;
 export const isTransientFault = (s) => {

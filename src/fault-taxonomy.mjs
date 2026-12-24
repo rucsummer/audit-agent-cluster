@@ -4,8 +4,10 @@
 const RATE_LIMIT = /429|rate\s?limit|too many requests|quota exceeded|触发限流|限流/i;
 const ABORT = /abort/i;
 const TIMEOUT = /timeout|timed?\s?out|超时/i;
+// Recognize transient transport and service failures separately from model errors.
+const CONNECTION = /connection|econn|network|fetch failed|socket|hang up|terminated|bad gateway|\b50[234]\b/i;
 
-/** settled.status !== "done" 时的原因归类：rate-limit | abort | timeout | unanswered | model-error | unknown。
+/** settled.status !== "done" 时的原因归类：rate-limit | abort | timeout | unanswered | connection | model-error | unknown。
  *  detail 可选：model_error 的真实原因在 detail 里（reason 只有 "faulted"），先按 reason 分，
  *  落到 model-error/unknown 再用 detail 复判——瞬时故障与确定性故障分不清曾是停线误判的源头。 */
 export function classifyFault(reason, detail) {
@@ -19,8 +21,17 @@ export function classifyFault(reason, detail) {
   if (d) {
     if (RATE_LIMIT.test(d)) return "rate-limit";
     if (TIMEOUT.test(d)) return "timeout";
+    if (CONNECTION.test(d)) return "connection";
   }
+  if (CONNECTION.test(r)) return "connection";
   return "model-error";
+}
+
+/** AI 服务侧故障（连不上/断连/网关 5xx、请求太频繁）：等一等再试有意义。看门狗掐断、模型自身出错不在此列。 */
+export function isServiceFault(reason, detail) {
+  const text = `${String(reason ?? "")} ${String(detail ?? "")}`;
+  if (ABORT.test(String(reason ?? "")) || TIMEOUT.test(String(reason ?? ""))) return false;
+  return CONNECTION.test(text) || RATE_LIMIT.test(text);
 }
 
 /** M1b：runner「跳过不停线」的处置口径——限流类故障单列（≠能力限制），逼显式补跑/D-xx */

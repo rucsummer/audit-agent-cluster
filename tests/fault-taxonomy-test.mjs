@@ -8,7 +8,10 @@ import { join } from "node:path";
 let pass = 0, fail = 0;
 const ok = (name, cond) => { if (cond) { pass++; console.log(`  ✓ ${name}`); } else { fail++; console.error(`  ✗ ${name}`); } };
 
-const { classifyFault } = await import("../src/fault-taxonomy.mjs"); // RED：模块不存在 → 失败
+const { classifyFault, isServiceFault } = await import("../src/fault-taxonomy.mjs"); // RED：模块不存在 → 失败
+
+ok("连接错误/限流属服务侧故障（等一等再试）", isServiceFault("model_error", "Connection error.") === true && isServiceFault("faulted", "429 Too Many Requests") === true);
+ok("看门狗掐断与模型自身出错不属服务侧故障", isServiceFault("aborted") === false && isServiceFault("model_error", "context length exceeded") === false && isServiceFault(undefined, undefined) === false);
 
 ok("429/RateLimit 字样 → rate-limit", classifyFault("429 Too Many Requests") === "rate-limit");
 ok("rate limit 英文短语 → rate-limit", classifyFault("generation faulted: rate limit exceeded, retry after 30s") === "rate-limit");
@@ -17,7 +20,10 @@ ok("限流中文 → rate-limit", classifyFault("触发限流，请稍后重试"
 ok("abort 字样 → abort", classifyFault("aborted by timeout") === "abort");
 ok("unanswered 无因 → unanswered", classifyFault("unanswered") === "unanswered");
 ok("超时 → timeout", classifyFault("stream timeout after 300000ms") === "timeout");
-ok("其余 model_error → model-error", classifyFault("model_error: context length exceeded") === "model-error");
+ok("Connection error. → connection（瞬时，可续跑）", classifyFault("model_error", "Connection error.") === "connection");
+ok("连接重置/网关 5xx → connection", classifyFault("faulted", "fetch failed: ECONNRESET") === "connection" && classifyFault("faulted", "503 Bad Gateway") === "connection");
+ok("连接类不会被误判为 model-error", classifyFault("unanswered", "Connection error.") !== "model-error");
+ok("其余 model_error → model-error", classifyFault("model_error: context length exceeded") === "model-error" && classifyFault("model_error", "context length exceeded") === "model-error");
 ok("空/undefined → unknown", classifyFault("") === "unknown" && classifyFault(undefined) === "unknown");
 
 rmSync(mkdtempSync(join(tmpdir(), "ft-")), { recursive: true, force: true });

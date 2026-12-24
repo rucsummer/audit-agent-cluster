@@ -31,6 +31,18 @@ function mustLoad(projectRoot) {
   return rec;
 }
 
+// Windows共享读锁会短暂拒绝覆盖式rename；有界等锁，不删旧件、不转非原子写。
+function replaceLedgerFile(tmp, target) {
+  let pause;
+  for (let attempt = 0; ; attempt++) {
+    try { return renameSync(tmp, target); }
+    catch (e) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(e.code) || attempt >= 20) throw e;
+      Atomics.wait(pause ??= new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+}
+
 // 每次变更整文件 version+1 并追加 {op,at} 审计行——追加需求与状态流转都留痕，version 单调
 function save(projectRoot, rec, op, itemId, now) {
   rec.version = (rec.version ?? 0) + 1;
@@ -38,7 +50,7 @@ function save(projectRoot, rec, op, itemId, now) {
   mkdirSync(join(projectRoot, LEDGER_DIR), { recursive: true });
   const tmp = ledgerPath(projectRoot) + `.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(rec, null, 2), "utf-8");
-  renameSync(tmp, ledgerPath(projectRoot));
+  replaceLedgerFile(tmp, ledgerPath(projectRoot));
   return rec;
 }
 
