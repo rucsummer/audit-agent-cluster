@@ -78,12 +78,38 @@ export function buildRereadSpec(projectRoot, { sourceFile, items, parseVersion, 
   return { jobId, agent: "doc-extractor", action: "reread", input: lines.join("\n"), inputKey: extractVersionKey(sf), inputVersion: Number(parseVersion ?? 0) };
 }
 
+/** 零修复但完整留痕的明确 abstain，单元可转待办。校验 sidecar 与原回执同源、同定位；
+ *  不授予任何成功、版本更新或缺陷关闭权限。其他坏回执继续由原机读闸拒收。 */
+function recordedRereadAbstention(projectRoot, ans, sourceFile) {
+  if (ans.segment !== "extraction-reread" || ans.verified !== false || !Array.isArray(ans.reextracted) || ans.reextracted.length ||
+      typeof sourceFile !== "string" || typeof ans.sourceRef !== "string" || norm(ans.sourceRef) !== norm(sourceFile) ||
+      !isSourceRef(projectRoot, ans.receiptFile) || !Array.isArray(ans.abstained) || !ans.abstained.length) return false;
+  const validItem = item => item && typeof item === "object" && !Array.isArray(item) &&
+    typeof item.file === "string" && isSourceRef(projectRoot, item.file) &&
+    ((Number.isInteger(item.page) && item.page >= 1) || (typeof item.table === "string" && item.table.trim())) &&
+    typeof item.reason === "string" && item.reason.trim();
+  if (!ans.abstained.every(validItem)) return false;
+  let sidecar;
+  try { sidecar = JSON.parse(readFileSync(join(projectRoot, ans.receiptFile), "utf-8")); } catch { return false; }
+  if (sidecar?.segment !== "extraction-reread" || sidecar.verified !== false || !Array.isArray(sidecar.reextracted) || sidecar.reextracted.length ||
+      typeof sidecar.sourceRef !== "string" || norm(sidecar.sourceRef) !== norm(sourceFile) ||
+      !Array.isArray(sidecar.abstained) || sidecar.abstained.length !== ans.abstained.length || !sidecar.abstained.every(validItem)) return false;
+  const location = item => JSON.stringify([norm(item.file), item.page ?? null, item.table ?? null, item.field ?? null]);
+  const expected = ans.abstained.map(location).sort();
+  const observed = sidecar.abstained.map(location).sort();
+  return expected.every((loc, i) => loc === observed[i]);
+}
+
 /** 重提回执机读闸（fail-closed）：done:true＋reextracted 逐件实存非空＋verified:true（abstain＝未修好，待人工不冒充成功）。 */
 export function validateRereadReceipt(projectRoot, ans, { sourceFile } = {}) {
   if (!ans || typeof ans !== "object" || Array.isArray(ans)) return { ok: false, reason: "重提回执不是对象（JSON 损坏或缺失）" };
   if (ans.done !== true) return { ok: false, reason: `重提回执缺 done:true（${ans.reason ?? "未完成"}）` };
   if (sourceFile && ans.sourceRef !== undefined && norm(ans.sourceRef) !== norm(sourceFile)) return { ok: false, reason: `重提回执 sourceRef 失配：声明 ${ans.sourceRef} ≠ 任务源件 ${sourceFile}` };
   const rx = ans.reextracted;
+  // 有定位、原因和同源未修复校验回执的明确 abstain，仍属未决。
+  if (recordedRereadAbstention(projectRoot, ans, sourceFile)) {
+    return { ok: false, recordedAbstain: true, reason: `残余重提未修复（abstained ${ans.abstained.length} 项，校验回执 ${ans.receiptFile}）——待人工或提取层处理` };
+  }
   if (!Array.isArray(rx) || !rx.length) return { ok: false, reason: "重提回执缺 reextracted（修好提取件清单）——没有产物不算修好" };
   for (const r of rx) {
     const f = typeof r === "string" ? r : r?.file;

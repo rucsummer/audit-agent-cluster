@@ -12,6 +12,7 @@ import { computeInputSetHash, renderReportOffice, inspectReportOffice } from "..
 import { humanConfirm } from "../src/gates.mjs";
 import { writePaper } from "./xlsx-paper-fixture.mjs";
 import { lightSummaryViaDispatch } from "./s2-light-summary-fixture.mjs";
+import * as reg from "../src/materials-registry.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const FIXTURES = join(HERE, "fixtures", "synthetic");
@@ -159,3 +160,26 @@ export const confirmGate = (runDir, g, matter) =>
   syntheticGateConfirm(runDir, { stage: g === "G2" ? "S1" : g === "G1" ? "S2" : g === "G4" ? "S4" : "S5", g, matter, approver: "c11-op" }); // R1：合成可信通道（G6 自动解析精确绑定）
 
 export { computeInputSetHash, writePaper };
+
+
+// 仅在各隔离项目的S3缺口出现后提供；不预填新run答案，不动全局原始fixtures。
+export const PROCUREMENT_SUPPLEMENT = [
+  { file: "资料/HD002银行回单_补充.csv", text: "TEST_ONLY合成补件\n业务单号,核对结果\nPO-002,本期付款与原本期凭证一致，未见新增付款\n" },
+  { file: "资料/乙供应商回函_补充.txt", text: `TEST_ONLY合成补件：截至2023年度期末，PO-002未付余额${Number(TRUTH["procurement.difference"]).toFixed(2)}，与原台账及凭证核对差额一致。仅确认余款状态，不改变原已登记事项。\n` },
+];
+export const PROPERTY_SUPPLEMENT = [
+  { file: "资料/抄表员书面回复_M03_补充.txt", text: `TEST_ONLY合成补件：确认本期计量记录及期间，全量折算${Number(TRUTH["property.currentReceivableTotal"]).toFixed(2)}与台账一致。异常成因尚待证据核实，本回复不提供未经证实的解释。\n` },
+];
+export function provideS3Supplement(projectRoot, checkId, documents) {
+  const gap = reg.readGapQueue(projectRoot).find((q) => q.checkId === checkId);
+  if (!gap?.itemIds?.length) throw new Error(`合成缺口尚未关联资料条目：${checkId}`);
+  for (const doc of documents) {
+    mkdirSync(dirname(join(projectRoot, doc.file)), { recursive: true });
+    writeFileSync(join(projectRoot, doc.file), doc.text, "utf-8");
+  }
+  for (const id of gap.itemIds) {
+    const item = reg.get(projectRoot, id);
+    if (item.status === "拟索取" && !reg.markRequested(projectRoot, id, { by: "C11合成测试实际发送" }).ok) throw new Error("合成资料发送登记失败");
+    if (!reg.markReceived(projectRoot, id).ok) throw new Error("合成资料到位登记失败");
+  }
+}

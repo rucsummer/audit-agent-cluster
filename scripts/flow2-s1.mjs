@@ -9,12 +9,13 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, rmSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { hostname } from "node:os"; // C07：service 锁上下文存活核验（锁文件须由本进程持有）
 
 import "../src/host.mjs"; // 装配单源迁 src/flow2-deps.mjs（直接符号不再本文件引用；保留模块载入顺序）
 import { readLease, assertCanDispatch } from "../src/control.mjs";
-import { submitJob, transitionJob, getJob } from "../src/job-ledger.mjs";
-import { settleDispatch, withContractRetry, contractError } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派
+import { transitionJob, getJob, listJobs } from "../src/job-ledger.mjs";
+import { settleDispatch, withContractRetry, contractError, latestRound } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派
 import { acceptExecWithRecovery } from "./flow2-s3.mjs"; // 既有恢复受理（无执行回执→换号；仅函数互引，无模块级依赖）
 import { parseJsonTail } from "../src/trailing-json.mjs";
 import { acquireProjectRunLock } from "../src/run-lock.mjs";
@@ -161,30 +162,27 @@ function noticePrompt({ projectRoot, facts, userNote, existing }) {
 }
 
 /** 受理→派发→契约判定→状态机（先落账再派发；同号同参复用不重复派发）。
- *  完成契约（2026-11-28）：会话正常结束 ≠ 完成——回执 done:false／outputClaim（通知书 docx）不在盘 → 不记 done，预算内换号 -rN 重派。
- *  首次受理沿用 submitJob：同号 failed 不静默重跑，仅契约违约类 failed（或带 supersede 留痕的链）才自动换号。 */
+ *  诚实未完成保留受阻；机械缺陷有界返工；普通会话失败须明确处置。恢复看链尾，不覆盖原派单。 */
 async function dispatchJob(run, runDir, baseSpec, deps, { snapshot } = {}) {
-  const snapFile = snapshot ?? snapPath(runDir); // A3：复核类任务快照独立成件（不挤占通知书草稿快照）
-  let first = true;
+  // 每个逻辑任务各自保留答案；返工不能覆盖或删除首派已完成的快照。
+  const snapFile = snapshot ?? (baseSpec.jobId === "flow2-s1:notice-draft" ? snapPath(runDir)
+    : join(runDir, "flow2-s1-snaps", `${createHash("sha256").update(baseSpec.jobId).digest("hex")}.json`));
   const accept = (b) => {
-    if (first) {
-      first = false;
-      const accepted = submitJob(runDir, b);
-      if (!accepted.ok) throw Object.assign(new Error(accepted.reason), { code: "REJECTED" });
-      if (!(accepted.reused && accepted.job.status === "failed")) return b;
-      const contractFailed = (accepted.job.receipts ?? []).some((r) => r.gate === "dispatch" && r.contract && r.violations);
-      if (!contractFailed && !(accepted.job.receipts ?? []).some((r) => r.gate === "supersede"))
-        throw Object.assign(new Error(`任务 ${b.jobId} 已登记为 failed：${accepted.job.failReason ?? ""}（查明后换新 jobId 重派）`), { code: "FAILED" });
-    }
+    const tail = latestRound(runDir, b.jobId);
+    const contractFailed = (tail?.receipts ?? []).some((r) => r.gate === "dispatch" && r.contract && r.violations);
+    if (tail?.status === "failed" && !contractFailed && !(tail.receipts ?? []).some((r) => r.gate === "supersede"))
+      throw Object.assign(new Error(`任务 ${tail.jobId} 已登记为 failed：${tail.failReason ?? ""}（查明后明确处置）`), { code: "FAILED" });
     return acceptExecWithRecovery(runDir, b);
   };
   const res = await withContractRetry({
     runDir, baseSpec, accept,
     exec: async (spec, { startedAt }) => {
-      if (getJob(runDir, spec.jobId)?.status === "done") { recordDispatchTelemetry(runDir, { jobId: spec.jobId, reused: true }); return { ok: true, reused: true, settled: null, text: "", jobId: spec.jobId, snapshot: snapFile }; } // 复用：清单答案取上次快照（cache-hit 计量）
-      transitionJob(runDir, spec.jobId, "running");
+      if (getJob(runDir, spec.jobId)?.status === "done") { recordDispatchTelemetry(runDir, { jobId: spec.jobId, reused: true }); return { ok: true, reused: true, settled: null, text: readFileSync(snapFile, "utf-8"), jobId: spec.jobId, snapshot: snapFile }; } // 复用：清单答案取上次快照（cache-hit 计量）
+      const started = transitionJob(runDir, spec.jobId, "running");
+      if (!started.ok) throw Object.assign(new Error(started.reason), { code: "REJECTED" });
       const settled = await deps.dispatch(run, spec.agent, spec.input, { requestId: spec.jobId });
       const text = settled.status === "done" ? await deps.answerText(run, settled) : "";
+      mkdirSync(dirname(snapFile), { recursive: true });
       if (settled.status === "done") writeFileSync(snapFile, text, "utf-8"); // 先快照后转 done：见 SNAPSHOT 注（违约尝试的快照不留，下一次合格回执覆盖）
       const r = settleDispatch(runDir, spec, { sessionOk: settled.status === "done", text, settled, startedAt, reason: settled.reason });
       if (!r.ok) { if (settled.status === "done") rmSync(snapFile, { force: true }); return r; }
@@ -293,7 +291,7 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
     run.control = { holder: caller, generation: lease.generation };
     // 复用（同号同参）时零派发，清单答案直接取上次快照；新派发时 dispatchJob 先写快照再转 done
     const noticeRes = await dispatchJob(run, runDir, spec, deps);
-    const draft = parseJsonTail(readFileSync(snapPath(runDir), "utf-8")) ?? {};
+    const draft = parseJsonTail(noticeRes.text) ?? {};
     const noticeDocx = join(projectRoot, "deliverables", "审计通知书.docx");
     if (!existsSync(noticeDocx) || statSync(noticeDocx).size < 2000) {
       throw new Error("plan-writer 未落盘或文件过小：deliverables/审计通知书.docx（产物缺失已由完成契约判违约并换号重派，仍不合格——按纪律停线查明；若任务已记 done 而产物不合格，用 pi-ctl job-demote --job-id flow2-s1:notice-draft --reason <结论> 降级后重跑）");
@@ -302,7 +300,10 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
     const identity = resolveProjectIdentity(projectRoot, runDir, { aiName: draft["项目名"], facts: facts.facts, reused: noticeRes.reused });
     // 清单条目逐条入册：拟索取与已有分开；幂等——重跑同命令不重复登记
     let demanded = 0;
-    for (const item of draft.items ?? []) {
+    // 后序返工已经受理，证明首派条目登记已完成；不能再把初稿旧备注/期间拼回人审修订。
+    // 仅done不能证明消费完成，尚无后序任务的崩溃恢复仍须执行原登记循环。
+    const registeredBeforeRework = noticeRes.reused && listJobs(runDir).some((j) => /^flow2-s1:notice-draft:(?:hrc-r|r)\d+(?:-r\d+)*$/.test(j.jobId));
+    for (const item of registeredBeforeRework ? [] : draft.items ?? []) {
       const isExisting = !!item.existing || existing.includes(item.name);
       const r = reg.demand(projectRoot, {
         name: item.name, note: item.note ?? "", form: item.form ?? "",
@@ -312,7 +313,7 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
       });
       if (r.ok && !r.reused) demanded++;
     }
-    writeSendPlaceholder(projectRoot, draft);
+    if (!registeredBeforeRework) writeSendPlaceholder(projectRoot, draft);
     writePendingList(projectRoot);
     // S1 资料清单人读出口闸（2026-11-28 用户裁定，闸序路径 B 扩面批准）：不过闸＝业务闸——
     // 具体诊断＋预算内重派（≤2 轮，只改被点项），不合格件出不了厂；预算用尽仍不过 → 停线交人工。
@@ -327,8 +328,8 @@ function writeBriefIdentity(projectRoot, { name, date, round }) {
           input: `${prompt}\n【资料清单人读出口闸·返工 r${k}/2】下列各条未过闸。只改被点项（补备注/类型/期间，用业务语言；未点项一律保持原样），完成后同样以最后一行 JSON 回执给出全量 items：\n${formatGateIssues(last.issues)}`,
           outputClaim: "deliverables/审计通知书.docx",
         };
-        await dispatchJob(run, runDir, fixSpec, deps);
-        const redraft = parseJsonTail(readFileSync(snapPath(runDir), "utf-8")) ?? {};
+        const fixed = await dispatchJob(run, runDir, fixSpec, deps);
+        const redraft = parseJsonTail(fixed.text) ?? {};
         for (const item of redraft.items ?? []) {
           const isExisting = !!item.existing || existing.includes(item.name);
           reg.demand(projectRoot, {

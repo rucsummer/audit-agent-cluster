@@ -2,19 +2,11 @@
 // 缺陷实案（M-08 merge -r1）：agent 诚实回执 done:false＋产物未落盘，派单器仍记 done → 闸停线 → 恢复死胡同。
 // 三重契约＝会话 done ∧（派发词要回执时）尾行 JSON done===true ∧（声明 outputClaim/outputClaims 时）产物在盘且可解析
 // （通配声明另须修改时间晚于本链首次派发——旧文件不得冒充本轮交付）。
-// 纪律：
-// - 契约不满足 → 记 failed、不挂 dispatch-done 回执（reason 写明缺什么）→ 既有"无执行回执→换号重派"恢复机制接管。
-//   done:false 是合法的诚实回执信号，不改写、不当成功，转重派或升级人工（OpenAI：只认 done:true 等于奖励假回执）。
-// - 违约分类：硬违约（receipt-false/artifact-*，客观可复核）→ 换号重派（预算内）；软违约（receipt-missing，
-//   可能是提示词/解析问题）→ 不烧模型重试，停线转人工复核。同因连败＝准不可重试，停线升级人工。
-// - 闸序裁定（2026-11-28 用户批准，权威口径见 docs/普通Pi会话编排_详细解决方案.md §6）：
-//   机械缺陷（缺件/错格式/错文件名/回执缺字段）由业务受理闸先出具体诊断＋预算内返工；硬违约（假完成、
-//   产物偷换、越权）契约硬闸停线升级人工。派发词本已申明产物要求，闸是模型偶发违约的兜底而非替代说明。
-//   落地＝spec.acceptGate（可选同步函数）：artifact-missing 违约时先回调业务闸，抛 GATE 则按 business-gate
-//   落账（具体诊断入 reason，不换号重试）；不抛则契约违约照旧。verify/qa 类循 S5 先例 receiptRequired:false，
-//   坏回执由业务自身严格契约（validateVerificationReceipt）登记阻断。
-// - 契约版本随回执写入账（CONTRACT_VERSION）：判定规则改版后，新旧回执口径可分（Temporal versioning 同理）。
-// - 台账乐观并发：落账带 expectedStatus，任务已被别处落定则本次不重复落账（先落者为准）。
+// 纪律：done:false 如实登记受阻，不推定为缺资料、不自动重派；回执字段不能改变权限或审批。
+// 真正的缺件/格式问题保留业务闸诊断与有界返工；派发前旧件冒充当轮产物首次即停线。
+// 受阻和已耗尽的重试预算跨进程保留；查明原因后走现有 job-demote 显式处置口。
+// receiptRequired:false 的业务审查回执仍由业务闸解释，不将审查不通过当作执行受阻。
+// 契约版本随回执保存；旧账不重写。落账带 expectedStatus，避免覆盖其他执行者的结果。
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readLease } from "./control.mjs";
@@ -23,7 +15,7 @@ import { readJobs, transitionJob, getJob, appendJobReceipt, inputHash } from "./
 import { recordDispatchTelemetry, noteTelemetry } from "./flow2-telemetry.mjs"; // 第 0 步计量：派发/重试事件单点（best-effort 观察面，不挡业务）
 import { parseJsonTail } from "./trailing-json.mjs";
 
-export const CONTRACT_VERSION = "completion-contract/v2"; // v2：同批多声明（outputClaims）＋通配产物修改时间判定
+export const CONTRACT_VERSION = "completion-contract/v3"; // v3：诚实未完成记受阻；旧件冒充首次停线
 export const CONTRACT_ERROR_CODE = "CONTRACT_VIOLATION";
 
 /** 派发词是否要求"最后一行 JSON 回执"。与 host 护栏登记同一识别口径（缺尾行时护栏先强制续一次）。 */
@@ -33,7 +25,44 @@ const DONE_ASK_RE = /"done"\s*:\s*true/;
 
 export const wantsReceipt = (spec) => spec.receiptRequired ?? RECEIPT_ASK_RE.test(String(spec.input ?? ""));
 
-const roundId = (jobId) => String(jobId).replace(/-r\d+$/, "");
+// 业务号本身也可以 -rN 结尾（例如 S1 hrc-r1）。只认台账里有父任务的恢复号，
+// 同一根下按数值轮次读取。旧版 failed 自动换号没有 supersede，也可能已按修正后的输入受理。
+const lastDispatchOf = (job) => job?.receipts?.findLast((r) => r.gate === "dispatch");
+const pendingRound = (job) => ["received", "queued"].includes(job.status) && !lastDispatchOf(job);
+const releaseOf = (job) => job?.receipts?.findLast((r) => r.gate === "supersede" && /^manual-(release|demote)(?:（|$)/.test(r.note ?? ""));
+export function recoveryChain(runDir, jobId) {
+  const { jobs } = readJobs(runDir);
+  const parent = String(jobId).replace(/-r[1-9]\d*$/, "");
+  const baseId = jobs.has(parent) ? parent : jobId;
+  const index = (id) => id === baseId ? 0 : typeof id === "string" && id.startsWith(`${baseId}-r`) &&
+    /^[1-9]\d*$/.test(id.slice(baseId.length + 2)) ? Number(id.slice(baseId.length + 2)) : -1;
+  const rounds = [...jobs.values()].filter((j) => index(j.jobId) >= 0).sort((a, b) => index(a.jobId) - index(b.jobId));
+  const tail = rounds.at(-1);
+  // 旧版可能刚受理换号就崩溃。没有派发过的轮次不能盖掉上次停线结论。
+  const prior = rounds.findLast((j) => !pendingRound(j));
+  // 兼容人工降级首号时已有后续 done 的旧账：明确指向的下一空号优先，不能跨过受阻或失败轮。
+  const lastRelease = releaseOf(rounds.findLast(releaseOf));
+  const from = index(lastRelease?.supersededBy);
+  const release = releaseOf(prior) ?? (prior?.status === "done" && from > index(prior.jobId) ? lastRelease : null);
+  const next = index(tail?.jobId) + 1;
+  const ambiguous = () => { throw Object.assign(new Error(`任务 ${jobId} 恢复链不明确，须人工查明`), { code: "REJECTED" }); };
+  const rootParent = String(baseId).replace(/-r[1-9]\d*$/, "");
+  if (!Number.isSafeInteger(next) || (tail && !jobs.has(baseId)) ||
+      (rootParent !== baseId && jobs.has(rootParent)) ||
+      rounds.slice(0, -1).some(pendingRound) ||
+      [...jobs.keys()].some((id) => id.startsWith(`${baseId}-r`) && /^[1-9]\d*-r[1-9]\d*$/.test(id.slice(baseId.length + 2)))) ambiguous();
+  if (release && (index(release.supersededBy) <= index(prior.jobId) ||
+      (tail !== prior && release.supersededBy !== tail.jobId))) ambiguous();
+  const released = !!release;
+  const receipt = lastDispatchOf(prior);
+  const oldBlocked = receipt?.violations?.some((v) => v.kind === "receipt-false" && /^回执 done:false(?:（|$)/.test(v.detail ?? ""));
+  const blocked = !released && (prior?.status === "blocked" || (prior?.status === "failed" && oldBlocked));
+  const pointer = tail?.receipts?.findLast((r) => r.gate === "supersede")?.supersededBy;
+  if (pointer && !blocked && (!Number.isSafeInteger(index(pointer)) || index(pointer) <= index(tail.jobId))) ambiguous();
+  const nextJobId = released && tail === prior ? release.supersededBy : pointer ?? `${baseId}-r${next}`;
+  const budgetRounds = rounds.filter((j) => index(j.jobId) >= from);
+  return { rounds, budgetRounds, tail, prior, released, blocked, receipt, nextJobId };
+}
 
 /** 任务的全部产物声明：outputClaim（主声明，台账输出占用以此为准）＋ outputClaims（同批其余成员，
  *  如 S4 非首份底稿）——任缺其一都是硬违约，共用同一换号重派预算。 */
@@ -43,9 +72,7 @@ export const claimsOf = (spec) => [spec.outputClaim, ...(spec.outputClaims ?? []
  *  通配产物"旧件冒充"判定的时间基准——重派轮次的合法产出不算旧件，只拒链首次派发之前的旧文件；
  *  无可解析回执时间（旧台账）→ null（跳过时间判定保旧语义）。 */
 export function chainDispatchedAt(runDir, jobId) {
-  const baseId = roundId(jobId);
-  const times = [...readJobs(runDir).jobs.values()]
-    .filter((j) => j.jobId === baseId || j.jobId.startsWith(`${baseId}-r`))
+  const times = recoveryChain(runDir, jobId).rounds
     .flatMap((j) => (j.receipts ?? []).filter((r) => r.gate === "dispatch" && r.startedAt).map((r) => Date.parse(r.startedAt)))
     .filter(Number.isFinite);
   return times.length ? Math.min(...times) : null;
@@ -97,16 +124,20 @@ export function claimViolation(claim, { runDir, projectRoot, dispatchedAt } = {}
   return null;
 }
 
-/** 三重契约判定（会话已 done 的前提下调用的后两重）。→ { ok, violations:[{kind,detail}], class:"hard"|"soft", skipped? } */
+/** 三重契约判定（会话已 done 的前提下调用的后两重）。→ { ok, violations:[{kind,detail}], class:"hard"|"soft"|"blocked", blocked?, skipped? } */
 export function verifyCompletion({ spec, text, runDir, projectRoot, dispatchedAt } = {}) {
   const violations = [];
   const skipped = [];
   if (wantsReceipt(spec)) {
     const tail = parseJsonTail(text);
+    const reason = typeof tail?.reason === "string" ? tail.reason.trim() : "";
     if (!tail) violations.push({ kind: "receipt-missing", detail: "尾行无 JSON 回执" });
-    else if (tail.done === false) violations.push({ kind: "receipt-false", detail: `回执 done:false${tail.reason ? `（${String(tail.reason).slice(0, 120)}）` : ""}` });
+    else if (tail.done === false) return {
+      ok: false, class: "blocked", violations: [],
+      blocked: { reason: reason.slice(0, 500) || "执行者未完成任务，须查明受阻原因" },
+    };
     else if (tail.done !== true && DONE_ASK_RE.test(String(spec.input ?? "")))
-      violations.push({ kind: "receipt-false", detail: `回执缺 done:true（派发词要求 done）${tail.reason ? `（${String(tail.reason).slice(0, 120)}）` : ""}` });
+      violations.push({ kind: "receipt-false", detail: `回执缺 done:true（派发词要求 done）${reason ? `（${reason.slice(0, 120)}）` : ""}` });
   }
   const claims = claimsOf(spec);
   if (!claims.length || !(projectRoot || (runDir ? readLease(runDir)?.identity?.projectRoot : null) || claims.some((c) => isAbsolute(c)))) skipped.push("artifact");
@@ -123,6 +154,7 @@ const iso = (t) => (t ? new Date(t).toISOString() : undefined);
 /** 共享落账（各 flow 的 dispatchJob 收尾统一调这里）：会话结果 → 契约判定 → 状态机。
  *  → { ok:true, verdict }                                  契约满足：done＋dispatch-done 回执（带契约版本）
  *    { ok:false, kind:"session-failed" }                   会话未 done：failed＋回执 status＝会话终态
+ *    { ok:false, kind:"dispatch-blocked", blocked }       诚实未完成：blocked，不重派、不标缺资料或批准
  *    { ok:false, kind:"contract-violation", violation }    会话 done 但契约不满足：failed＋违约回执，绝不记 done
  *    { ok:false, kind:"business-gate", gateError }         业务受理闸先拦（闸序裁定）：failed＋gate-rejected 回执，不重试
  *    { ok:false, kind:"ledger-conflict" }                  任务已被别处落定：本次不落账（乐观并发）
@@ -156,6 +188,13 @@ export function settleDispatch(runDir, spec, { sessionOk, text = "", settled = {
     if (!t.ok) return conflict(t);
     return { ok: true, jobId, verdict: v };
   }
+  if (v.class === "blocked") {
+    const why = `任务受阻：${v.blocked.reason}`;
+    const t = fail("blocked", { reason: why, receipt: { ...base, status: "blocked", class: "blocked", contract: CONTRACT_VERSION, blocked: v.blocked } });
+    if (!t.ok) return conflict(t);
+    return { ok: false, kind: "dispatch-blocked", jobId, blocked: v.blocked, reason: why,
+      message: `${why}｜${jobId}｜处置：核实并修正派单或输入后，以 job-demote --reason 明确放行；重跑不会自动重派` };
+  }
   // 闸序裁定（2026-11-28）：artifact-missing 先给业务受理闸出具体诊断的机会（错形态/错文件名等机械缺陷
   // 报 GATE 而非笼统"产物缺失"）；业务闸不拦的（真缺件/未回报）仍走契约换号重派（B3 语义不变）。
   // artifact-stale/empty/unparsable 不经此口——偷换/半成品归契约硬闸。
@@ -183,7 +222,8 @@ export function contractError(res) {
   if (res.kind === "business-gate" && res.gateError) return res.gateError; // 业务闸具体诊断原样上抛（code=GATE），不被契约错误包裹
   const msg = res.message ?? res.reason ?? "派发未完成";
   if (res.kind === "predispatch") return Object.assign(new Error(`${msg}｜修正派单后再试，未消耗模型`), { code: res.code ?? "PREDISPATCH" });
-  return Object.assign(new Error(res.kind === "contract-violation" && res.retry ? `${msg}｜处置：${res.retry.why}` : msg), { code: res.kind === "contract-violation" ? CONTRACT_ERROR_CODE : "FAILED", ...(res.retry ? { retry: res.retry } : {}) });
+  const kindCode = { "contract-violation": CONTRACT_ERROR_CODE, "dispatch-blocked": "DISPATCH_BLOCKED" };
+  return Object.assign(new Error(res.kind === "contract-violation" && res.retry ? `${msg}｜处置：${res.retry.why}` : res.kind === "predispatch" ? `${msg}｜处置：修正派单（产物位置或岗位）后重跑，未消耗模型` : msg), { code: kindCode[res.kind] ?? "FAILED", ...(res.retry ? { retry: res.retry } : {}) });
 }
 
 // ─── C4 重试预算与分类（可配置：env CLUSTER2_CONTRACT_MAX_ATTEMPTS / CLUSTER2_CONTRACT_MAX_TOTAL_MIN）───
@@ -205,6 +245,8 @@ const violationKey = (v) => [...new Set((v.violations ?? []).map((x) => x.kind))
 export function retryDecision({ violation, attempt, kinds = [], policy, elapsedMs = 0 }) {
   const pol = policy ?? contractRetryPolicy();
   const key = violationKey(violation);
+  if (violation.class === "blocked") return { retry: false, attempt, why: "任务受阻：核实并修正原因后明确放行" };
+  if ((violation.violations ?? []).some((v) => v.kind === "artifact-stale")) return { retry: false, attempt, why: "产物为派发前旧件：停线升级人工查明，不自动换号重派" };
   if (violation.class === "soft") return { retry: false, attempt, why: `软违约（${key}）：可能是提示词/解析问题，不烧模型重试，停线转人工复核` };
   if (attempt >= pol.maxAttempts) return { retry: false, attempt, why: `换号重派预算用尽（${attempt}/${pol.maxAttempts}）` };
   if (elapsedMs >= pol.maxTotalMs) return { retry: false, attempt, why: `重派总时长封顶（已用 ${Math.round(elapsedMs / 60_000)}min ≥ ${Math.round(pol.maxTotalMs / 60_000)}min）` };
@@ -213,32 +255,53 @@ export function retryDecision({ violation, attempt, kinds = [], policy, elapsedM
   return { retry: true, attempt, why: `硬违约（${key}）换号重派（第 ${attempt} 次 → ${attempt + 1} 次）` };
 }
 
-/** 本链既往违约记录（跨运行）：[{key, ms}]，按受理先后。链＝baseId 与 baseId-rN。 */
+/** 本链既往违约记录（跨运行）：[{jobId, key, ms}]，按受理先后。链＝baseId 与 baseId-rN。 */
 export function chainViolations(runDir, baseJobId) {
-  const baseId = roundId(baseJobId);
-  const idx = (id) => (id === baseId ? 0 : Number(id.slice(baseId.length + 2)) || 0);
-  return [...readJobs(runDir).jobs.values()]
-    .filter((j) => j.jobId === baseId || j.jobId.startsWith(`${baseId}-r`))
-    .sort((a, b) => idx(a.jobId) - idx(b.jobId))
+  return violationsOf(recoveryChain(runDir, baseJobId).rounds);
+}
+function violationsOf(rounds) {
+  return rounds
     .flatMap((j) => (j.receipts ?? []).filter((r) => r.gate === "dispatch" && r.violations && r.contract)
-      .map((r) => ({ key: [...new Set(r.violations.map((x) => x.kind))].sort().join("+"), ms: r.at && r.startedAt ? Math.max(0, Date.parse(r.at) - Date.parse(r.startedAt)) : 0 })));
+      .map((r) => ({ jobId: j.jobId, key: [...new Set(r.violations.map((x) => x.kind))].sort().join("+"), ms: r.at && r.startedAt ? Math.max(0, Date.parse(r.at) - Date.parse(r.startedAt)) : 0 })));
 }
 
 /** 换号重派循环：exec(spec, {attempt, startedAt}) → 落账结果；违约且可重试 → accept(baseSpec) 换新号再跑。
  *  accept＝既有恢复受理（acceptExecWithRecovery：违约 job 无 dispatch-done 回执 → supersede 换 -rN）。
  *  返回 exec 的落账结果＋最终 spec；停线原因在 retry.why。 */
 export async function withContractRetry({ runDir, baseSpec, accept, exec, policy, finalPath, now = Date.now }) {
-  const prior = getJob(runDir, baseSpec.jobId);
-  const reuse = prior?.status === "done" && prior.agent === baseSpec.agent &&
-    prior.inputHash === inputHash(baseSpec.input) &&
+  const priorJob = getJob(runDir, baseSpec.jobId);
+  const reuse = priorJob?.status === "done" && priorJob.agent === baseSpec.agent &&
+    priorJob.inputHash === inputHash(baseSpec.input) &&
     claimsOf(baseSpec).every((claim) => !claimViolation(claim, { runDir, dispatchedAt: chainDispatchedAt(runDir, baseSpec.jobId) }));
   const pre = reuse ? null : await predispatchViolation(baseSpec, undefined, { runDir, finalPath });
   if (pre) {
     noteTelemetry({ eventId: `predispatch:${baseSpec.jobId}`, jobId: baseSpec.jobId, kind: "retry", start: now(), end: now(), note: `派单前核对拦下（未发模型）：${pre.reason}` }, { runDir });
     return { ok: false, kind: "predispatch", code: pre.code, jobId: baseSpec.jobId, spec: baseSpec, reason: pre.reason, message: `${pre.reason}｜${baseSpec.jobId}` };
   }
-  const kinds = chainViolations(runDir, baseSpec.jobId).map((p) => p.key); // 既往（跨运行）违约，按链序
-  const priorMs = chainViolations(runDir, baseSpec.jobId).reduce((s, p) => s + p.ms, 0);
+  const { budgetRounds, prior: tail, released, blocked: stopped, receipt: lastDispatch } = recoveryChain(runDir, baseSpec.jobId);
+  if (stopped) {
+    const blocked = lastDispatch?.blocked ?? { reason: tail.failReason ?? tail.blockReason ?? "任务受阻，须查明原因" };
+    return { ok: false, kind: "dispatch-blocked", jobId: tail.jobId, spec: { ...baseSpec, jobId: tail.jobId }, blocked,
+      reason: blocked.reason, message: `任务受阻：${blocked.reason}｜${tail.jobId}｜处置：核实并修正派单或输入后，以 job-demote --reason 明确放行；未派发模型` };
+  }
+  // 只统计最近一次明确人工处置之后的轮次；已受理但未执行的目标轮也属新段。
+  const prior = violationsOf(budgetRounds);
+  const kinds = prior.map((p) => p.key);
+  let elapsedMs = prior.reduce((s, p) => s + p.ms, 0);
+  if (tail?.status === "failed" && !released && lastDispatch?.violations?.length && lastDispatch?.contract) {
+    const violation = { ok: false, class: lastDispatch.class, violations: lastDispatch.violations };
+    const retry = retryDecision({ violation, attempt: kinds.length, kinds, policy, elapsedMs });
+    if (!retry.retry) return { ok: false, kind: "contract-violation", jobId: tail.jobId, spec: { ...baseSpec, jobId: tail.jobId }, violation, retry, message: tail.failReason };
+  }
+  // done 后复用也不能让恢复受理先把旧件静默作废重派。
+  if (tail?.status === "done" && !released) {
+    const stale = claimsOf(baseSpec).map((c) => claimViolation(c, { runDir, dispatchedAt: chainDispatchedAt(runDir, tail.jobId) })).find((v) => v?.kind === "artifact-stale");
+    if (stale) {
+      const violation = { ok: false, class: "hard", violations: [stale] };
+      return { ok: false, kind: "contract-violation", jobId: tail.jobId, spec: { ...baseSpec, jobId: tail.jobId }, violation,
+        retry: retryDecision({ violation, attempt: kinds.length, kinds, policy, elapsedMs }), message: stale.detail };
+    }
+  }
   let spec = accept(baseSpec);
   for (let local = 0; ; local++) {
     if (local >= 64) throw Object.assign(new Error(`换号重派循环超上限（>${local}）：${baseSpec.jobId}——判定逻辑异常，须人工查明`), { code: CONTRACT_ERROR_CODE });
@@ -246,7 +309,7 @@ export async function withContractRetry({ runDir, baseSpec, accept, exec, policy
     const r = await exec(spec, { attempt: kinds.length + 1, startedAt });
     if (r.ok || r.kind !== "contract-violation") return { ...r, spec };
     kinds.push(violationKey(r.violation));
-    const elapsedMs = priorMs + Math.max(0, now() - startedAt);
+    elapsedMs += Math.max(0, now() - startedAt);
     const d = retryDecision({ violation: r.violation, attempt: kinds.length, kinds, policy, elapsedMs });
     if (!d.retry) return { ...r, spec, retry: d };
     noteTelemetry({ eventId: `retry:${baseSpec.jobId}:${kinds.length}`, jobId: baseSpec.jobId, kind: "retry", start: startedAt, end: now(), note: `重派原因：${d.why}` }, { runDir }); // 计量：重试成本与原因入账
@@ -261,20 +324,13 @@ export async function withContractRetry({ runDir, baseSpec, accept, exec, policy
  *  同状态迁移落不了留痕（受理函数注释里的"靠轮次匹配保证幂等"），首号上没有指针可循。
  *  调用方传入的可能是链上任意一轮号，先归一到首号再找。未知任务 → null。 */
 export function latestRound(runDir, jobId) {
-  const cur = getJob(runDir, jobId);
-  if (!cur) return null;
-  const base = roundId(jobId);
-  const idx = (id) => (id === base ? 0 : Number(id.slice(base.length + 2)) || 0);
-  const isRound = (id) => id === base || (id.startsWith(`${base}-r`) && /^\d+$/.test(id.slice(base.length + 2)));
-  let best = cur;
-  for (const j of readJobs(runDir).jobs.values())
-    if (isRound(j.jobId) && idx(j.jobId) > idx(best.jobId)) best = j;
-  return best;
+  if (!getJob(runDir, jobId)) return null;
+  return recoveryChain(runDir, jobId).tail;
 }
 
 /** job-demote：人工查明后的受控处置，两种情形都落 supersede 回执指向下一轮号，之后重跑由恢复受理自动换号重派。
  *  ① done → failed：人工查明"记了 done 但其实没完成"（ Saga 显式补偿；dispatch-done 回执保留在账作历史，不改写）。
- *  ② failed（无 supersede 留痕）：人工放行——S5 FM-09 纪律下失败任务不自动重跑、恢复须显式干预，
+ *  ② failed／blocked（无 supersede 留痕）：人工放行——S5 FM-09 纪律下失败任务不自动重跑、恢复须显式干预，
  *     此前只有 done 能处置，failed 即死局；放行不改状态、不改原失败原因，只追加留痕。
  *  已在链上（已有 supersede 留痕）→ 幂等返回链去向，不翻倍留痕。
  *  → { ok, redispatchAs, reused? }；非终态／缺理由 → { ok:false, code, reason }。 */
@@ -282,25 +338,22 @@ export function demoteJob(runDir, jobId, { reason, by, now = Date.now() } = {}) 
   const cur = getJob(runDir, jobId);
   if (!cur) return { ok: false, code: "JOB_NOT_FOUND", reason: `未知 jobId=${jobId}` };
   if (!String(reason ?? "").trim()) return { ok: false, code: "DEMOTE_ARGS", reason: "job-demote 须写明降级理由（人工查明的结论）" };
-  const prior = cur.status === "failed" ? (cur.receipts ?? []).findLast((r) => r.gate === "supersede") : null;
+  const prior = ["failed", "blocked"].includes(cur.status) ? (cur.receipts ?? []).findLast((r) => r.gate === "supersede") : null;
   if (prior) return { ok: true, reused: true, jobId, redispatchAs: prior.supersededBy };
-  if (cur.status === "failed") {
-    const baseId = roundId(jobId);
-    let n = 1;
-    while (getJob(runDir, `${baseId}-r${n}`)) n++;
-    const redispatchAs = `${baseId}-r${n}`;
-    // 状态不变（failed 终态不回退），只追加 supersede 留痕；原失败原因不改写。
-    const a = appendJobReceipt(runDir, jobId, { gate: "supersede", supersededBy: redispatchAs, note: "manual-release（failed 任务经人工查明后放行换号重派）", demotedBy: by ?? "人工", demoteReason: String(reason).trim() }, { now });
+  const chain = recoveryChain(runDir, jobId);
+  if (["failed", "blocked", "done"].includes(cur.status) && chain.prior?.jobId !== jobId &&
+      !(cur.status === "done" && chain.prior?.status === "done" && chain.tail === chain.prior))
+    return { ok: false, code: "DEMOTE_REFUSED", reason: `任务 ${jobId} 已有后续执行，请核实最新任务 ${chain.prior?.jobId}` };
+  const redispatchAs = chain.tail === chain.prior ? chain.nextJobId : chain.tail.jobId;
+  if (["failed", "blocked"].includes(cur.status)) {
+    // 状态不变（failed/blocked 不回退），只追加 supersede 留痕；原受阻或失败原因不改写。
+    const a = appendJobReceipt(runDir, jobId, { gate: "supersede", supersededBy: redispatchAs, note: `manual-release（${cur.status} 任务经人工查明后放行换号重派）`, demotedBy: by ?? "人工", demoteReason: String(reason).trim() }, { now });
     if (!a.ok) return { ok: false, code: "DEMOTE_REFUSED", reason: a.reason };
     return { ok: true, jobId, redispatchAs, released: true };
   }
   if (cur.status !== "done") {
-    return { ok: false, code: "DEMOTE_NOT_DONE", reason: `仅 done／failed 可处置（当前 ${cur.status}）` };
+    return { ok: false, code: "DEMOTE_NOT_DONE", reason: `仅 done／failed／blocked 可处置（当前 ${cur.status}）` };
   }
-  const baseId = roundId(jobId);
-  let n = 1;
-  while (getJob(runDir, `${baseId}-r${n}`)) n++;
-  const redispatchAs = `${baseId}-r${n}`;
   const t = transitionJob(runDir, jobId, "failed", {
     now,
     reason: `人工降级（${by ?? "人工"}）：${String(reason).trim()}`,
@@ -313,5 +366,5 @@ export function demoteJob(runDir, jobId, { reason, by, now = Date.now() } = {}) 
 // 判据单源：描述与本模块 verifyCompletion/retryDecision 的实际行为一一对应（改行为须同步这里）。
 export const COMPLETION_CRITERIA_LINES = [
   `完成契约（会话结束≠完成）：回执最后一行 JSON 且 done:true；派单声明的产物落点在盘、非空、JSON 可解析（目录声明＝目录非空）。`,
-  `违约处置：硬违约（假完成/产物缺失/空件/不可解析）预算内自动换号重派（≤3 轮、同因 2 次停线、总时长封顶）；软违约（缺尾行 JSON）停线转人工。done:false 是合法的诚实回执——受阻时如实报，不假装完成。`,
+  `受阻时如实回 done:false 并写明原因：登记 blocked，不自动换号重派，核实修正后明确放行。产物为派发前旧件首次即停线查明；缺件/空件/不可解析保留具体诊断及有界返工（≤3 轮、同因 2 次停线、总时长封顶）；缺尾行 JSON 停线复核。`,
 ];

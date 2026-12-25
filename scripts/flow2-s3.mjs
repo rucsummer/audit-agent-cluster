@@ -15,14 +15,15 @@ import { PY } from "../src/py-cmd.mjs";
 import { join, resolve, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { canonicalJSON } from "../src/artifact-snapshot.mjs";
 import { spawnSync } from "node:child_process";
 import { productionDeps, assertStageDeps, defaultExecProgram } from "../src/flow2-deps.mjs"; // A1：生产依赖工厂＋入口能力核验（默认执行单元单源随迁）
 import { recordDispatchTelemetry } from "../src/flow2-telemetry.mjs"; // 第 0 步计量：复用命中入账
 import { loadAgentsForRun } from "../src/agents.mjs"; // A4：角色解析读本 run 已验证岗位快照
 import { readLease, assertCanDispatch } from "../src/control.mjs";
-import { submitJob, transitionJob, getJob, readJobs, inputHash, orphanFamilyOf, readJobPayload, appendJobReceipt, inputVersion } from "../src/job-ledger.mjs";
+import { submitJob, transitionJob, getJob, readJobs, inputHash, orphanFamilyOf, readJobPayload, appendJobReceipt, inputVersion, beginAttempt } from "../src/job-ledger.mjs";
 import * as xr from "../src/extraction-rework.mjs"; // Layer2 残余重提闭环（设计稿§4）：缺陷回执闸/稳定重提键/checkpoint/park账/重提率监控
-import { settleDispatch, withContractRetry, contractError, claimViolation, claimsOf, chainDispatchedAt, CONTRACT_ERROR_CODE } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派预算
+import { settleDispatch, withContractRetry, contractError, recoveryChain, claimViolation, claimsOf, chainDispatchedAt, CONTRACT_ERROR_CODE } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派预算
 import { parseJsonTail } from "../src/trailing-json.mjs";
 import { verifyReadRegistration } from "../src/read-registration.mjs"; // C6：markRead/markAnalyzed 前验回执 done/摘要/解析产物指针
 import { rulesBundleStamp } from "../src/rules-bundle.mjs";
@@ -377,6 +378,67 @@ export function materialPointer(projectRoot, item) {
   return { files, more: Math.max(0, rels.length - files.length) };
 }
 
+// 缺口关联只证明登记过需求；自动续核须全部资料已分析且实际文件可读。
+function materialGapState(projectRoot, runDir, records) {
+  const queue = new Map(reg.readGapQueue(projectRoot).map((q) => [q.gapId, q]));
+  const items = new Map(reg.list(projectRoot).map((it) => [it.itemId, it]));
+  const inputs = new Map();
+  const policy = { ...makeRunPathPolicy({ projectRoot, runDir }), readRoots: [projectRoot] };
+  const gaps = records.map((rec) => {
+    const q = queue.get(rec.gapQueueId);
+    const out = { programId: rec.programId, checkId: rec.checkId, gapQueueId: rec.gapQueueId ?? null,
+      itemIds: q?.itemIds ?? [], gap: rec.gap, reason: "" };
+    if (!Array.isArray(q?.itemIds) || !q.itemIds.length) {
+      out.reason = "缺口尚未关联资料主清单条目，待档案登记";
+      return out;
+    }
+    for (const id of q.itemIds) {
+      const item = items.get(id);
+      if (!item || item.retired || item.status !== "已分析") { out.reason = "等待全部相关资料到位并完成实读"; break; }
+      const refs = item.receipts?.analyzed?.at(-1)?.files ?? [];
+      const files = refs.length ? refs : /[\\/]/.test(String(item.name ?? "")) ? [item.name] : [];
+      if (!files.length) { out.reason = "资料已登记，但缺少可核对的文件指针"; break; }
+      const hashes = [];
+      try {
+        for (const f of files) {
+          const rel = f?.rel ?? f;
+          if (typeof rel !== "string" || !rel.trim()) throw new Error("无效文件指针");
+          const allowed = authorizeFinalPath({ ...policy, target: resolve(projectRoot, rel), action: "read" });
+          if (!allowed.ok) throw new Error(allowed.reason);
+          const fd = openSync(allowed.path, "r");
+          try {
+            const st = fstatSync(fd);
+            if (!st.isFile() || !st.size) throw new Error("文件缺失或为空");
+            hashes.push({ file: rel.replace(/\\/g, "/"), hash: sha256(readFileSync(fd)) });
+          } finally { closeSync(fd); }
+        }
+      } catch { out.reason = "相关文件缺失、为空、不可读或不在获准范围，不能自动续核"; break; }
+      hashes.sort((a, b) => a.file.localeCompare(b.file));
+      inputs.set(id, { itemId: id, files: hashes });
+    }
+    return out;
+  });
+  const ordered = [...inputs.values()].sort((a, b) => a.itemId.localeCompare(b.itemId));
+  return { ready: gaps.length > 0 && gaps.every((g) => !g.reason), gaps, inputs: ordered,
+    fingerprint: sha256(canonicalJSON(ordered)).slice(0, 16) };
+}
+
+// 收料任务只关闭“收到并已登记实读”的执行事项，不表示事实证实或人工批准。
+function closeCollectedGap(runDir, record, materialInput, now) {
+  let job = getJob(runDir, record.gapJobId);
+  if (!job || job.action !== "collect-material" || !job.jobId.startsWith(`flow2-s3:gap:${record.programId}:${record.checkId}`)) return;
+  if (job.status === "blocked") {
+    const resumed = beginAttempt(runDir, job.jobId, { kind: "material-received", reason: "相关文件已到位、已登记实读，缺口项续核完成", now });
+    if (!resumed.ok) throw Object.assign(new Error(`收料任务收尾失败：${resumed.reason}`), { code: "GATE" });
+    job = resumed.job;
+  }
+  if (["received", "queued"].includes(job.status)) {
+    const closed = transitionJob(runDir, job.jobId, "done", { expectedStatus: job.status, now,
+      receipt: { gate: "material-available", status: "done", inputFingerprint: materialInput.fingerprint, inputs: materialInput.inputs } });
+    if (!closed.ok) throw Object.assign(new Error(`收料任务收尾失败：${closed.reason}`), { code: "GATE" });
+  }
+}
+
 /** 启动包相关性（确定性判据，不调 AI）：程序文本显式引 itemId／资料挂链本程序／规范资料键现于程序文本
  *  任一命中即入启动包；未命中降轻量指针区（JIT 自取，不是不可达）——预判只是起点，不是边界。 */
 export function startupRelevant(program, item, extraText = "") {
@@ -560,56 +622,41 @@ export function buildBenchmarkSpec(projectRoot, program, dirs) {
  * 一律拒——防重复执行。例外（C2）：done 但 outputClaim 产物不在盘＝账实不符，复用前核验，
  * 缺失即 supersede 留痕换号（回执注 artifact-missing-after-done）。返回最终可派发的 spec。 */
 export function acceptExecWithRecovery(runDir, spec) {
-  const baseId = spec.jobId;
-  const iHash = inputHash(spec.input);
-  const neverRan = (j) => !(j?.receipts ?? []).some((rc) => rc.gate === "dispatch" && rc.status === "done");
-  const tailOf = (j) => (j?.receipts ?? []).find((rc) => rc.gate === "supersede")?.supersededBy ?? null;
-  const sameSpec = (j) => j.agent === spec.agent && j.inputHash === iHash;
-  // C2 产物核验与完成契约同一判定口（claimViolation：含通配符声明与同批全部声明 outputClaims；相对路径以租约登记的项目根为基；
-  // 无从解析则跳过核验保旧语义）。通配产物时间基准＝本链首次派发（台账 dispatch 回执）。
-  const claimMissing = (target) => claimsOf(target).some((c) => claimViolation(c, { runDir, dispatchedAt: chainDispatchedAt(runDir, target.jobId) }));
-  const visited = new Set();
-  let target = spec;
-  for (let guard = 0; guard < 16; guard++) {
-    const existing = getJob(runDir, target.jobId);
-    if (!existing) {
-      const acc = submitJob(runDir, target);
-      if (acc.ok) return target;
-      throw Object.assign(new Error(acc.reason), { code: "REJECTED" }); // 依赖失败/占用等非恢复类拒绝
-    }
-    visited.add(target.jobId);
-    // 恢复轮次已受理但尚未派发（崩溃在受理后、转 running 前）：同规格直接复用该轮——它从未执行，
-    // 再作废换号只会每续跑一次多开一个空号（跨运行续跑 -rN 持续增长的根因）。
-    if ((existing.status === "received" || existing.status === "queued") && sameSpec(existing)) return target;
-    if (existing.status === "done") {
-      if (!sameSpec(existing)) {
-        throw Object.assign(new Error(`任务 ${target.jobId} 已执行完成且规格已漂移，拒绝换号重派（防重复执行），须人工查明`), { code: "REJECTED" });
-      }
-      if (!claimMissing(target)) return target; // 已完成且产物在盘（或无从核验）：dispatchJob 复用快照
-      // done 但 outputClaim 产物缺失（write 截断/虚假回执，M-08 merge -r1 实案）：不复用，落 supersede 留痕换号重派
-    } else if (!neverRan(existing) && !tailOf(existing)) {
-      throw Object.assign(new Error(`任务 ${target.jobId} 已有执行回执，拒绝自动换号重派（防重复执行），须人工查明`), { code: "REJECTED" });
-    }
-    const tail = tailOf(existing);
-    if (tail && getJob(runDir, tail) && !visited.has(tail)) { target = { ...spec, jobId: tail }; continue; } // 沿 supersede 链跳
-    // 找同 spec 的恢复轮次（上次恢复的目标号——done 复用 / failed 再推进；已访问的排除防回环）
-    const round = [...readJobs(runDir).jobs.values()]
-      .filter((j) => j.jobId.startsWith(`${baseId}-r`) && sameSpec(j) && !visited.has(j.jobId))
-      .sort((a, b) => a.jobId.localeCompare(b.jobId))[0];
-    if (round) { target = { ...spec, jobId: round.jobId }; continue; }
-    // 作废留痕（failed 已有原因留痕，同状态迁移补不了回执——靠上面的轮次匹配保证幂等）
-    let n = 1;
-    while (getJob(runDir, `${baseId}-r${n}`)) n++;
-    if (existing.status !== "failed") {
-      const artifactMissing = existing.status === "done"; // done 走到这里只可能是产物缺失分支
-      transitionJob(runDir, existing.jobId, "failed", {
-        reason: `supersededBy=${baseId}-r${n}：${artifactMissing ? `done 但 outputClaim 产物缺失或为派发前旧件（${target.outputClaim}），作废换号` : `受理后从未执行（崩溃卡 ${existing.status}），作废换号`}`,
-        receipt: { gate: "supersede", supersededBy: `${baseId}-r${n}`, note: artifactMissing ? "artifact-missing-after-done re-accept（产物缺失拒复用）" : "crash-recovery re-accept（无执行回执才换号）" },
-      });
-    }
-    target = { ...spec, jobId: `${baseId}-r${n}` };
+  const { tail, prior, blocked, released, receipt, nextJobId } = recoveryChain(runDir, spec.jobId);
+  const reject = (message, code = "REJECTED") => { throw Object.assign(new Error(message), { code }); };
+  const submit = (jobId) => {
+    const target = { ...spec, jobId };
+    const acc = submitJob(runDir, target);
+    if (!acc.ok) reject(acc.reason);
+    if (acc.job.status === "blocked") reject(`任务 ${jobId} 受阻：${acc.job.blockReason ?? "须人工核实"}`, "DISPATCH_BLOCKED");
+    return target;
+  };
+  if (!tail) return submit(spec.jobId);
+  if (released && tail === prior) return submit(nextJobId);
+  // 直接受理与契约循环共用同一链尾。旧版自动预受理的空轮不得遮掉上一次诚实未完成或旧件停线。
+  if (blocked) reject(`任务 ${prior.jobId} 受阻，须核实修正后明确放行`, "DISPATCH_BLOCKED");
+  if (!released && receipt?.violations?.some((v) => v.kind === "artifact-stale"))
+    reject(`任务 ${prior.jobId} 产物为派发前旧件，须人工查明`, CONTRACT_ERROR_CODE);
+  if (["quarantined", "cancelled"].includes(tail.status)) reject(`任务 ${tail.jobId} 为 ${tail.status}，须人工查明`);
+  const sameSpec = tail.agent === spec.agent && tail.inputHash === inputHash(spec.input);
+  if (["received", "queued"].includes(tail.status) && sameSpec) return submit(tail.jobId);
+  if (tail.status === "done") {
+    if (!sameSpec) reject(`任务 ${tail.jobId} 已执行完成且规格已漂移，拒绝换号重派（防重复执行），须人工查明`);
+    const dispatchedAt = chainDispatchedAt(runDir, tail.jobId);
+    if (!claimsOf(spec).some((c) => claimViolation(c, { runDir, dispatchedAt }))) return { ...spec, jobId: tail.jobId };
+  } else if (!released && (tail.receipts ?? []).some((rc) => rc.gate === "dispatch" && rc.status === "done")) {
+    reject(`任务 ${tail.jobId} 已有执行回执，拒绝自动换号重派（防重复执行），须人工查明`);
   }
-  throw Object.assign(new Error(`exec 恢复轮次超上限（>16）：${baseId}——人工查明`), { code: "REJECTED" });
+  if (!["failed", "blocked"].includes(tail.status)) {
+    const artifactMissing = tail.status === "done";
+    const changed = transitionJob(runDir, tail.jobId, "failed", {
+      expectedStatus: tail.status,
+      reason: `supersededBy=${nextJobId}：${artifactMissing ? `done 但 outputClaim 产物缺失或为派发前旧件（${spec.outputClaim}），作废换号` : `受理后从未执行（崩溃卡 ${tail.status}），作废换号`}`,
+      receipt: { gate: "supersede", supersededBy: nextJobId, note: artifactMissing ? "artifact-missing-after-done re-accept（产物缺失拒复用）" : "crash-recovery re-accept（无执行回执才换号）" },
+    });
+    if (!changed.ok) reject(changed.reason);
+  }
+  return submit(nextJobId);
 }
 
 /** 落账收尾：共享落账（完成契约：会话 done ≠ 任务完成，三重判定）→ 满足才留快照。返回 settleDispatch 结果，
@@ -892,12 +939,29 @@ const gapsOf = (seen, programId) =>
     .filter((r) => r.programId === programId && r.conclusion === "insufficient")
     .map((r) => ({ checkId: r.checkId, gap: String(r.gap ?? "").slice(0, 150) }));
 
+// 已登记证据的 fp 是冻结时补充的校验值；备注不影响来源身份，比较引用与定位。
+const sameEvidence = (previous, current) => {
+  if ((previous != null && !Array.isArray(previous)) || (current != null && !Array.isArray(current))) return false;
+  const left = normalizeEvidence(Array.isArray(previous) ? previous : []);
+  const right = normalizeEvidence(Array.isArray(current) ? current : []);
+  if (left.length !== right.length) return false;
+  return right.every((e, i) => {
+    const before = left[i];
+    if (!e || typeof e !== "object" || !before || typeof before !== "object") return canonicalJSON(before) === canonicalJSON(e);
+    const { fp: oldFp, note: _oldNote, ...oldRef } = before;
+    const { fp: newFp, note: _newNote, ...newRef } = e;
+    return canonicalJSON(oldRef) === canonicalJSON(newRef) &&
+      (newFp === undefined || (typeof newFp === "string" && /^(?:[a-f0-9]{16}|[a-f0-9]{64})$/i.test(newFp) && typeof oldFp === "string" && oldFp.toLowerCase().startsWith(newFp.toLowerCase())));
+  });
+};
+
 /** 结论实质是否相同（同结论同内容 = 重跑重核无新信息，不重复登记） */
 const sameConclusion = (prev, c) =>
-  prev.conclusion === c.conclusion
-  && String(prev.facts ?? "") === String(c.facts ?? "")
-  && String(prev.gap ?? "") === String(c.gap ?? "")
-  && String(prev.exclusion ?? "") === String(c.exclusion ?? "");
+  ["conclusion", "facts", "gap", "exclusion", "searchScope", "benchmark", "natureClue",
+    "negativeImpact", "consequenceEvidence", "doubtBasis", "differenceType", "discovery", "difference", "cause"]
+    .every((key) => canonicalJSON(prev[key] ?? null) === canonicalJSON(c[key] ?? null))
+  && ["subject", "process", "logic", "basis"].every((key) => canonicalJSON(prev[key] ?? "") === canonicalJSON(c[key] ?? ""))
+  && sameEvidence(prev.evidence, c.evidence);
 
 /** 单程序核查结果落账（主线程串行调用）：三态登记 + 证实成套 + 缺陷归口 + 人读件随走随产。
  *  reused=幂等重放（同 checkId 跳过）；非复用重派且结论实质变化 → supersede 留痕（结论以新为准）。 */
@@ -946,17 +1010,31 @@ function registerChecks(runDir, projectRoot, program, checks, jobId, reused, see
       rec.note = "证否留痕：排除依据与检索范围必备（反向证据也是证据）";
       if (prev?.conclusion === "confirmed") rec.note += "；注意：本条推翻了既往 confirmed 结论，对应问题包不自动撤销，须人工核对";
     } else if (c.conclusion === "insufficient") {
-      // 资料不足挂主清单 + 责任任务（解阻条件），不强塞问题清单；既往已立案的缺口不重复建任务
-      const gapJobId = `flow2-s3:gap:${program.id}:${c.checkId}`;
-      if (!prev) {
-        const gapText = typeof c.gap === "object" && c.gap ? [c.gap.缺什么 ?? "", c.gap.找谁要 ? `找谁要：${c.gap.找谁要}` : ""].filter(Boolean).join("｜") : String(c.gap ?? "");
-        const d = reg.enqueueGap(projectRoot, { gap: c.gap, programId: program.id, checkId: c.checkId, source: "S3 核查缺口", agent: program.责任角色 }); // B 方案：登记待登记需求队列，scribe 消费落账（不直接 demand）
-        const accepted = submitJob(runDir, { jobId: gapJobId, agent: resolveAgent(program.责任角色, runDir), action: "collect-material", input: stampDispatchInput(runDir, `补齐资料：${gapText}（${program.id}/${c.checkId}）`) }); // agent 同 exec 口径走 resolveAgent：复合角色串原样落账会在解阻派发时抛"未知 agent"（评审 M3）
-        if (accepted.ok && !accepted.reused) transitionJob(runDir, gapJobId, "blocked", { reason: `解阻条件：${gapText}` });
-        rec.gapQueueId = d.gapId ?? null; // B 方案：登记队列号（scribe 消费后落账，itemId 由 scribe 侧定）
+      // 缺口按内容和程序/检查号复用；既有结论改资料不足同样登记，更新不丢原关联。
+      const sameGap = prev?.conclusion === "insufficient" && canonicalJSON(prev.gap) === canonicalJSON(c.gap);
+      const linked = sameGap && reg.readGapQueue(projectRoot).find((q) => q.gapId === prev.gapQueueId
+        && q.programId === program.id && q.checkId === c.checkId && canonicalJSON(q.gap) === canonicalJSON(c.gap));
+      const queued = linked ? { gapId: linked.gapId } : reg.enqueueGap(projectRoot, {
+        gap: c.gap, programId: program.id, checkId: c.checkId, source: "S3 核查缺口", agent: program.责任角色,
+      }, { now: deps.now?.() });
+      const priorJob = sameGap && prev.gapJobId ? getJob(runDir, prev.gapJobId) : null;
+      const gapJobId = priorJob?.jobId ?? `flow2-s3:gap:${program.id}:${c.checkId}:${sha256(canonicalJSON(c.gap)).slice(0, 12)}`;
+      if (!priorJob) {
+        const gapText = typeof c.gap === "object" && c.gap
+          ? [c.gap.资料名 ?? c.gap.name ?? "", c.gap.期间 ? `期间：${c.gap.期间}` : "", c.gap.缺什么 ?? "", c.gap.找谁要 ? `找谁要：${c.gap.找谁要}` : ""].filter(Boolean).join("｜")
+          : String(c.gap ?? "");
+        const accepted = submitJob(runDir, { jobId: gapJobId, agent: resolveAgent(program.责任角色, runDir), action: "collect-material",
+          input: stampDispatchInput(runDir, `补齐资料：${gapText}（${program.id}/${c.checkId}）`) });
+        if (!accepted.ok) throw Object.assign(new Error(`缺口任务登记失败：${accepted.reason}`), { code: "GATE" });
+        if (["received", "queued"].includes(accepted.job.status)) {
+          const parked = transitionJob(runDir, gapJobId, "blocked", { reason: `解阻条件：${gapText}` });
+          if (!parked.ok) throw Object.assign(new Error(`缺口任务阻塞登记失败：${parked.reason}`), { code: "GATE" });
+        }
       }
+      rec.gapQueueId = queued.gapId;
       rec.gapJobId = gapJobId;
     }
+
     // 质量缺陷（§5.1：与业务问题身份分离）→ defect-registry
     for (const d of c.defects ?? []) {
       const rr = dr.registerFromReceipt(runDir, { ...d, checkId: d.checkId ?? `${c.checkId}-D` }, {
@@ -1178,7 +1256,7 @@ export async function registerUnitsFromSnapshots(argv, deps = defaultDeps()) {
       normalizeCheck(c);
       const key = `${programId}|${c.checkId}`;
       const prev = seen.get(key);
-      if (prev && prev.conclusion === c.conclusion) continue; // 已在账且结论一致：登记层本就跳过，闸不再拦
+      if (prev && sameConclusion(prev, c)) continue; // 实质内容未变才复用；同结论的新事实仍须终验
       const v = validateCheck(programId, c);
       if (!v.ok) throw Object.assign(new Error(`快照机读闸 FAIL（${uid}）：${v.reason}——先改快照再登记，零部分入账`), { code: "GATE" });
     }
@@ -1281,7 +1359,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
         const check = verifyReadRegistration(projectRoot, item, { answer, files: answer?.files ?? r.settled?.files });
         if (!check.ok) return { status: "failed", reason: `补读登记核验未过（${item.itemId}）：${check.reason}` };
         reg.markRead(projectRoot, item.itemId, { receipt }); // 全程 sync 文件写，无跨 await 竞态
-        reg.markAnalyzed(projectRoot, item.itemId, { summary: answer.summary, receipt: check.parser ? { ...receipt, parser: check.parser } : receipt }); // P1 sidecar 合流：有才带
+        reg.markAnalyzed(projectRoot, item.itemId, { summary: answer.summary, receipt: { ...receipt, ...(check.files?.length ? { files: check.files } : {}), ...(check.parser ? { parser: check.parser } : {}) } }); // P1 sidecar 合流：有才带
         return { status: "done" };
       },
     });
@@ -1303,6 +1381,16 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
     const pending = new Map(execList.map((p) => [execUnits ? p.unitId : p?.id, p]));
     // C06：unitId → "ok"（失败即 fatal 停线不落 failed——blocked 语义归 dependencyState）
     const unitResults = {};
+    const materialWaiting = new Map(); // 任务已执行，但缺口未解决，不解锁下游。
+    const materialPlans = new Map();
+    const consumedInputs = new Map(); // unitId -> 最近实际消费的每份资料版本；删除已解决缺口不算新资料。
+    const consumedReceipts = [...readJobs(runDir).jobs.values()].flatMap((j) => (j.receipts ?? [])
+      .filter((r) => r.gate === "material-resume" && r.unitId && Array.isArray(r.inputs))).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    for (const r of consumedReceipts) {
+      if (!consumedInputs.has(r.unitId)) consumedInputs.set(r.unitId, new Map());
+      for (const input of r.inputs) consumedInputs.get(r.unitId).set(input.itemId, canonicalJSON(input.files));
+    }
+
     // ── B6 派发层全覆盖跳过（2026-11-19 用户拍板）：单元快照回执的 checkId 全部已在账 → 直接置
     //    完成态跳过派发。旧行为只有 jobId 复用一道闸，派发词上下文（缺口/已分析/引擎清单）一变
     //    哈希就变、已完工单元整轮重烧（p6 P05-U1 同活干 9 遍实案）。账幂等归登记层，这里是算力层止血。
@@ -1310,21 +1398,38 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
     //    快照经人工收口登记后照样成立）；定向重派（--retry-note 点名程序）豁免跳过；
     //    快照缺失/损坏/与账对不齐 → 不跳过（照常派发）。
     //    合并裁决（merge §6.2）：跳过结果写 V3 unitResults（dependencyState 就绪源），不恢复旧 doneOk 路径。 */
+    const parkLedger = xr.readParks(runDir);
     const unitCovered = (pid, programId) => {
+      // park 回执登记的是已完成的部分检查，不能凭部分检查全部在账解除提取依赖。
+      if (parkLedger.active.has(pid)) return false;
       if (retryNotes.has(programId) || retryNotes.has(pid)) return false; // 定向重派优先（程序号/单元号点名均豁免——单元号点名只重跑被点单元，不波及同程序其余单元）
       const snapPath = snap(`exec-${pid}`);
       if (!existsSync(snapPath)) return false;
-      let snapChecks = null;
-      try { snapChecks = (parseReceipt(readFileSync(snapPath, "utf-8"), projectRoot) ?? {}).checks; } catch { return false; }
+      let answer;
+      try { answer = parseReceipt(readFileSync(snapPath, "utf-8"), projectRoot) ?? {}; } catch { return false; }
+      if (Array.isArray(answer.blockedOnExtraction) && answer.blockedOnExtraction.length) return false;
+      const snapChecks = answer.checks;
       if (!Array.isArray(snapChecks) || !snapChecks.length) return false;
-      return snapChecks.every((c) => c?.checkId && seen.has(`${programId}|${c.checkId}`));
+      if (!snapChecks.every((c) => c?.checkId && seen.has(`${programId}|${c.checkId}`))) return false;
+      const gaps = snapChecks.map((c) => seen.get(`${programId}|${c.checkId}`)).filter((c) => c.conclusion === "insufficient");
+      if (gaps.length) {
+        materialWaiting.set(pid, gaps);
+        const input = materialGapState(projectRoot, runDir, gaps);
+        const prior = consumedInputs.get(pid) ?? new Map();
+        if (input.ready && input.inputs.some((it) => prior.get(it.itemId) !== canonicalJSON(it.files))) {
+          materialPlans.set(pid, { ...input, records: gaps });
+          retryNotes.set(pid, `资料到位定向续核（输入版本 ${input.fingerprint}）：只续核 ${gaps.map((g) => g.checkId).join("、")}；此前结论仍是资料不足。逐项重新给出结论，不能漏项。未受影响结论及其批准继续有效；可针对新证据追加本单元必要核查，不重复立案或重编已有批准。可读文件：${JSON.stringify(input.inputs)}`);
+          return false;
+        }
+      }
+      return true;
     };
     let skipped = 0;
     for (const [pid, p] of [...pending]) {
       const programId = execUnits ? p.programId : p.id;
       if (!unitCovered(pid, programId)) continue;
       pending.delete(pid);
-      unitResults[pid] = "ok"; // B6 跳过结果入 V3 unitResults（dependencyState 据此判定就绪）
+      unitResults[pid] = materialWaiting.has(pid) ? "waiting-material" : "ok"; // 已执行不等于依赖就绪
       skipped++;
       console.log(`[flow2-s3] 全覆盖跳过：${pid}（快照回执全部在账，不重烧）`);
     }
@@ -1336,8 +1441,17 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
     const unitById = new Map(execList.map((p) => [execUnits ? p.unitId : p?.id, p]));
     const parked = new Map(); // pid -> { unitId, round, jobs:[{jobId,sourceFile}] }
     const rereadQueue = new Map(); // jobId -> { spec, sourceFile }（待派重提任务）
-    const awaitingHuman = []; // 达上限待人工单元（graceful 停点，返回 awaitingRework 交 flow2-case 既有 rework 态）
-    const parkLedger = xr.readParks(runDir);
+    const awaitingHuman = []; // 达上限或明确未修复的单元，保持依赖未决，其他就绪单元仍执行。
+    const recordedAbstentions = new Map(); // rid → 有实际回执的未修复原因；不 bump，不算依赖满足。
+    const rereadAccepted = job => job?.status === "done" && (job.receipts ?? []).some(r =>
+      r.gate === "extraction-reread" && r.verified === true && Array.isArray(r.files) && r.files.length);
+    const queueReread = (rid, sourceFile, job) => {
+      if (rereadAccepted(job)) return;
+      // done 只是执行回执。崩溃于机器验收前时复用原快照重新校验，不向模型重派。
+      const payload = readJobPayload(runDir, job);
+      if (!payload.ok) throw Object.assign(new Error(`重提任务 ${rid} payload 不可读：${payload.reason}`), { code: "GATE" });
+      rereadQueue.set(rid, { spec: { jobId: rid, agent: job.agent, action: job.action, input: payload.input, inputKey: job.inputKey, inputVersion: job.inputVersion }, sourceFile });
+    };
     const parkRounds = new Map(parkLedger.counts);
     for (const [pid, pk] of parkLedger.active) {
       if (!pending.has(pid)) {
@@ -1345,16 +1459,12 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
         continue; // 不在本轮执行范围（子集运行）——不动
       }
       // resume：重提 job spec 从账上 payload 重建（不吃新回执文本，防哈希漂移）；
-      // running→dispatchJob 既有崩溃重挂续等不重派；failed→fail-closed 待裁；done→dep 满足续跑。
+      // running→既有崩溃重挂；failed→fail-closed 待裁；done 须有重提验收回执才满足依赖。
       for (const { jobId: rid, sourceFile } of pk.jobs ?? []) {
         const j = getJob(runDir, rid);
         if (!j) throw Object.assign(new Error(`park 账引用不存在的重提任务 ${rid}——账实不符，人工查明`), { code: "GATE" });
         if (["failed", "quarantined", "cancelled"].includes(j.status)) throw Object.assign(new Error(`重提任务 ${rid} 已 ${j.status}（${j.failReason ?? ""}）——fail-closed 待人工裁决，不悄悄重跑`), { code: "GATE" });
-        if (j.status !== "done") {
-          const payload = readJobPayload(runDir, j);
-          if (!payload.ok) throw Object.assign(new Error(`重提任务 ${rid} payload 不可读：${payload.reason}`), { code: "GATE" });
-          rereadQueue.set(rid, { spec: { jobId: rid, agent: j.agent, action: j.action, input: payload.input, inputKey: j.inputKey, inputVersion: j.inputVersion }, sourceFile });
-        }
+        queueReread(rid, sourceFile, j);
       }
       parked.set(pid, pk);
     }
@@ -1363,7 +1473,9 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
     // ── 截断拆半反馈环（2026-11-12 用户裁定；仿 ADAPT/auto-split：失败信号→确定性二分重派，只拆一层）──
     // 截断的本质是"任务产出超输出预算"（thinking 吃满或枚举量太大），换号原样重派只会再炸；
     // 拆半后两个子单元各自预算独立。号段编排器派生预分配（父号-a/-b），lane 不自起号；合并口径=两半并集全覆盖。
-    const isTruncationErr = (e) => /截断|truncated|stopReason=length/i.test(String(e?.message ?? e));
+    // 结构化受阻/契约停线不能因不可信reason中的词语变成另一条自动重派路径。
+    const isTruncationErr = (e) => !["DISPATCH_BLOCKED", "PREDISPATCH", CONTRACT_ERROR_CODE].includes(e?.code)
+      && /截断|truncated|stopReason=length/i.test(String(e?.message ?? e));
     const splitDepthOf = (id) => (/-[ab]$/.test(String(id)) ? 1 : 0);
     const execSplitHalves = async (pid, p, holder) => {
       const program = execUnits ? programs.find((x) => x.id === p.programId) : p;
@@ -1399,12 +1511,25 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
         if (!readySet.has(pid)) continue; // C06：就绪判定归 dependencyState（unit/program 双类型依赖都识别）
         const pk = parked.get(pid);
         if (pk) {
-          const states = pk.jobs.map(({ jobId }) => getJob(runDir, jobId)?.status);
+          const unrepaired = pk.jobs.filter(({ jobId }) => recordedAbstentions.has(jobId));
+          if (unrepaired.length) {
+            const reason = unrepaired.map(({ jobId }) => `${jobId}：${recordedAbstentions.get(jobId)}`).join("；");
+            unitResults[pid] = "awaiting-human";
+            awaitingHuman.push({ unitId: pid, programId: pk.programId ?? (execUnits ? p.programId : p.id), defects: pk.defects ?? [], reason });
+            // 保留 durable park 和断点，后续恢复仍能识别尚未修复的提取依赖。
+            pending.delete(pid);
+            parked.delete(pid);
+            progressed = true;
+            console.warn(`[flow2-s3] ${pid} 残余重提明确未修复，转待人工；其他就绪单元继续执行`);
+            continue;
+          }
+          const jobs = pk.jobs.map(({ jobId }) => getJob(runDir, jobId));
+          const states = jobs.map(j => j?.status);
           if (states.some((s) => s === "failed" || s === "quarantined" || s === "cancelled")) {
             fatal = { error: Object.assign(new Error(`单元 ${pid} 的残余重提任务失败（${pk.jobs.map((j) => j.jobId).join(",")}）——fail-closed 待人工裁决，不悄悄重跑`), { code: "GATE" }) };
             break;
           }
-          if (!states.every((s) => s === "done")) continue; // 依赖未满足：parked 零耗等待（不轮询不占槽）
+          if (!jobs.every(rereadAccepted)) continue; // 依赖未满足：parked 零耗等待，不凭 done 放行。
           // 依赖满足 → 非抢占重派：本扫描有 room 才进（满则继续 queued，某单元完成腾槽后按 stableNo FIFO）
         }
         pending.delete(pid);
@@ -1504,6 +1629,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
           const text = r.reused ? readFileSync(snap(`reread-${rid}`), "utf-8") : r.text;
           const ans = parseJsonTail(text) ?? {}; // 不走 parseReceipt：reread 的 receiptFile 是校验 sidecar，不是回执本体指针
           const v = xr.validateRereadReceipt(projectRoot, ans, { sourceFile: entry.sourceFile });
+          if (v.recordedAbstain) return { rereadAbstain: { jobId: rid, sourceFile: entry.sourceFile, reason: v.reason, snapshotHash: sha256(text), abstained: ans.abstained } };
           if (!v.ok) throw Object.assign(new Error(`重提回执机读闸 FAIL（${rid}）：${v.reason}——fail-closed 待人工，不悄悄重跑`), { code: "GATE" });
           return { reread: { jobId: rid, sourceFile: entry.sourceFile, ans } };
         })();
@@ -1513,7 +1639,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
       if (!inFlight.size) {
         if (rereadQueue.size) continue; // 重提任务在队未派（room≥1 时扫描已派；守卫防死等）
         if (pending.size) {
-          if (awaitingHuman.length) break; // 剩余单元等待待人工上游——graceful 停点返回 awaitingRework（不无限 bounce）
+          if (awaitingHuman.length || materialWaiting.size) break; // 待人工或资料时返回停点，其他独立单元已经执行，不把等待当故障
           throw Object.assign(new Error(`程序依赖未就绪且无在飞：blocked=[${depState.blocked.map((x) => x.unitId).join(",")}] waiting=[${depState.waiting.map((x) => x.unitId).join(",")}]——dependencyState 已 fail-closed（环/未知 ID 会先行抛错），此态须人工查明`), { code: "GATE" });
         }
         break;
@@ -1533,6 +1659,15 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
         await Promise.allSettled([...inFlight.values()].map((x) => x.promise));
         inFlight.clear();
         break;
+      }
+      // 明确未修复的回执与真实修好分账：维持提取缺陷和原版本，后续仅影响有该依赖的单元。
+      if (settled.value.rereadAbstain) {
+        const { jobId: rid, sourceFile, reason, snapshotHash, abstained } = settled.value.rereadAbstain;
+        const recorded = appendJobReceipt(runDir, rid, { gate: "extraction-reread-abstain", receiptId: `reread-abstain:${rid}:${snapshotHash}`, sourceFile,
+          verified: false, snapshotHash, abstained, reason }, { now: deps.now?.(), operationId: `reread-abstain:${rid}:${snapshotHash}` });
+        if (!recorded.ok) throw Object.assign(new Error(`重提未修复回执记账失败：${recorded.reason}`), { code: "GATE" });
+        recordedAbstentions.set(rid, reason);
+        continue;
       }
       // ── Layer2 重提完成：bump 提取件版本账＋回执留痕（parked 单元下轮扫描 dep 满足续跑）──
       if (settled.value.reread) {
@@ -1590,10 +1725,8 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
             rereadQueue.set(rid, { spec: spec0, sourceFile: sf });
           } else if (["failed", "quarantined", "cancelled"].includes(existing.status)) {
             throw Object.assign(new Error(`重提任务 ${rid} 已 ${existing.status}（${existing.failReason ?? ""}）——fail-closed 待人工裁决，不悄悄重跑`), { code: "GATE" });
-          } else if (existing.status !== "done") {
-            const payload = readJobPayload(runDir, existing);
-            if (!payload.ok) throw Object.assign(new Error(`重提任务 ${rid} payload 不可读：${payload.reason}`), { code: "GATE" });
-            rereadQueue.set(rid, { spec: { jobId: rid, agent: existing.agent, action: existing.action, input: payload.input, inputKey: existing.inputKey, inputVersion: existing.inputVersion }, sourceFile: sf });
+          } else {
+            queueReread(rid, sf, existing);
           }
           jobs.push({ jobId: rid, sourceFile: sf });
         }
@@ -1605,15 +1738,37 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
         }
         xr.saveCheckpoint(runDir, pid, { programId: program.id, round, progress: park.checkpoint?.progress ?? "", conclusions: Array.isArray(park.checkpoint?.conclusions) ? park.checkpoint.conclusions : [], dataFp, jobId: park.jobId });
         parkRounds.set(pid, round);
-        xr.appendPark(runDir, { unitId: pid, programId: program.id, round, jobs, defects: defectIds });
-        parked.set(pid, { unitId: pid, round, jobs });
+        const parkRecord = { unitId: pid, programId: program.id, round, jobs, defects: defectIds };
+        xr.appendPark(runDir, parkRecord);
+        parked.set(pid, parkRecord);
         pending.set(pid, unitById.get(pid)); // 回队：扫描按原始 stableNo 序（FIFO 非抢占，不插队）
         console.log(`[flow2-s3] ${pid} park 等待残余重提（第 ${round}/${xr.MAX_REREAD_ROUNDS} 轮，${jobs.length} 个重提任务）——其他就绪单元继续并发`);
         continue;
       }
       const { program, checks, jobId, reused } = settled.value;
-      registerChecks(runDir, projectRoot, program, checks, jobId, reused, seen, deps);
-      unitResults[settled.pid] = "ok";
+      const materialPlan = materialPlans.get(settled.pid);
+      if (materialPlan) {
+        const returned = new Map(checks.map((c) => [c.checkId, c]));
+        if (materialPlan.records.some((c) => !returned.has(c.checkId)))
+          throw Object.assign(new Error(`资料续核回执漏待核项：${settled.pid}，不能用部分回执冒充完成`), { code: "GATE" });
+        const currentInput = materialGapState(projectRoot, runDir, materialPlan.records);
+        if (!currentInput.ready || currentInput.fingerprint !== materialPlan.fingerprint)
+          throw Object.assign(new Error(`资料续核期间输入文件发生变化：${settled.pid}，保留原结论待重新核查`), { code: "GATE" });
+        if (!getJob(runDir, jobId)) throw Object.assign(new Error(`资料续核缺持久任务身份：${settled.pid}`), { code: "GATE" });
+        for (const rec of materialPlan.records) if (returned.get(rec.checkId).conclusion !== "insufficient")
+          closeCollectedGap(runDir, rec, materialPlan, deps.now?.() ?? Date.now());
+      }
+      // 崩溃后复用本次续核快照，也须把新事实登记；普通历史重放仍沿用原复用口径。
+      registerChecks(runDir, projectRoot, program, checks, jobId, reused && !materialPlan, seen, deps);
+      if (materialPlan) {
+        const saved = appendJobReceipt(runDir, jobId, { gate: "material-resume", unitId: settled.pid,
+          receiptId: `material-resume:${settled.pid}:${materialPlan.fingerprint}`, fingerprint: materialPlan.fingerprint, inputs: materialPlan.inputs }, { now: deps.now?.() });
+        if (!saved.ok) throw Object.assign(new Error(`资料续核版本记账失败：${saved.reason}`), { code: "GATE" });
+      }
+      const unresolved = checks.map((c) => seen.get(`${program.id}|${c.checkId}`)).filter((c) => c?.conclusion === "insufficient");
+      if (unresolved.length) materialWaiting.set(settled.pid, unresolved);
+      else materialWaiting.delete(settled.pid);
+      unitResults[settled.pid] = unresolved.length ? "waiting-material" : "ok";
       if (program.benchmark === true) benchmarkTasks.push(program); // 横向比对：等本程序产物齐后批后并发（读 analysis/<pid>/ 产出）
     }
     if (fatal) throw fatal.error;
@@ -1670,7 +1825,7 @@ export async function runFlow2S3Service(argv, deps = defaultDeps(), lockContext)
 读项目根 资料清单/资料待登记队列.jsonl 的待处理条目（共 ${pendingGaps.length} 条）：
 ${gapList}
 
-按你的待登记需求处理职责逐条处理：语义查重（字面不同语义同也归并——可调 reg.gapToMaterial 机器预提炼再语义判断）→ 改写规范资料名（资料名+期间/口径，业务语言不带程序号/工具名）→ 剔除非资料项（工具权限/裁定/内部事项不入册，转内部待办）→ 落账 reg.demand（命中复用则 note 追加涉及程序）。处理完逐条调 reg.markGapProcessed。
+按你的待登记需求处理职责逐条处理：语义查重（字面不同语义同也归并——可调 reg.gapToMaterial 机器预提炼再语义判断）→ 改写规范资料名（资料名+期间/口径，业务语言不带程序号/工具名）→ 剔除非资料项（工具权限/裁定/内部事项不入册，转内部待办）→ 落账 reg.demand（命中复用则 note 追加涉及程序）。处理完逐条调 reg.markGapProcessed(projectRoot, gapId, {result:"已落账", itemIds:[对应 reg.demand 返回的 item.itemId]})，一项涉及多份资料时列齐所有资料号；非资料项可留空数组并在 result 写明转内部待办。只关联需求，不能凭此把资料标到位、已读或核实。
 回执最后一行 JSON：{"segment":"flow2-s3-scribe-gap","processed":处理条数,"merged":归并条数,"dropped":剔除条数,"done":true}`;
       const spec = { jobId: `flow2-s3:scribe-gap:${createHash("sha256").update(pendingGaps.map((g) => g.gapId).join()).digest("hex").slice(0, 8)}`, agent: "project-scribe", action: null, input: scribeInput };
       await dispatchJob(run, runDir, spec, deps, { snapshot: snap("scribe-gap") }).catch((e) => console.warn(`[flow2-s3] scribe 队列消费派发失败（不阻塞主线）：${e.message}`)); // 积压不阻塞：派发失败不停线
@@ -1682,6 +1837,12 @@ ${gapList}
     if (awaitingHuman.length) { // 达上限待人工：交 flow2-case 既有 awaitingRework→rework 态（defectWatch 跨 resume），不无限 bounce
       return { ok: false, awaitingRework: true, crossJobs: [], awaitingHuman, programs: programs.length, reads: readCount, ...totals, defects, issues, reread: rereadStats };
     }
+    const activePrograms = new Set(programs.map((p) => p.id));
+    const remaining = [...seen.values()].filter((c) => activePrograms.has(c.programId) && c.conclusion === "insufficient");
+    const materialState = materialGapState(projectRoot, runDir, remaining);
+    for (const g of materialState.gaps) if (!g.reason) g.reason = "相关文件已登记实读，缺口仍未解决，等待进一步补充";
+    if (remaining.length) return { ok: false, waitingMaterial: true, gaps: materialState.gaps,
+      pendingUnits: [...pending.keys()], programs: programs.length, reads: readCount, ...totals, defects, issues, reread: rereadStats };
     return { ok: true, programs: programs.length, reads: readCount, ...totals, defects, issues, reread: rereadStats };
   } finally {
     // 停线前发出的移交同样要显形；检查自身出错不得盖住停线原因

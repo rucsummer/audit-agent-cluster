@@ -1,8 +1,4 @@
-// 完成契约接入 S3 派单器（C1/C4，docs/普通Pi会话编排_详细解决方案.md）：
-// 会话正常结束 ≠ 任务完成。S3 exec 派发词要回执（done:true），agent 回 done:false 时：
-//   不得记 done → 违约落 failed（无 dispatch-done 回执）→ 换号重派（预算内）；第二次做完 → -r1 记 done、结论入账；
-//   同因连败两次 → 停线升级人工（CONTRACT_VIOLATION，不烧第三次）；尾行无 JSON（软违约）→ 每轮都不记 done，
-//   交给 S3 既有"机读闸自动更正"（≤2 轮带注记重派，2026-10-25 实案证明有效）兜底；仍不过才停线转人工。
+// S3 完成契约：诚实未完成保留受阻；软回执缺陷仍由机读闸有界更正。
 // 用法：node --test tests/s3-completion-contract.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -10,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runFlow2S3, readChecks } from "../scripts/flow2-s3.mjs";
+import { demoteJob } from "../src/completion-contract.mjs";
 import { acquire } from "../src/control.mjs";
 import { listJobs } from "../src/job-ledger.mjs";
 import { whenXlsxIdle } from "../src/deliverables.mjs";
@@ -65,37 +62,18 @@ function mkDeps(byUnit = {}) {
 const execCalls = (calls) => calls.filter((c) => c.rid.startsWith("flow2-s3:exec:"));
 const drain = async (root) => { await whenXlsxIdle(join(root, "analysis", "疑点清单.xlsx")).catch(() => {}); await whenXlsxIdle(join(root, "analysis", "核查清单.xlsx")).catch(() => {}); };
 
-test("S3 exec：done:false → 不记 done、换号重派；第二次做完 → -r1 记 done、结论入账", async () => {
+test("S3 诚实未完成受阻；跨运行不重派、不登记结论；明确放行后执行", async () => {
   const { root, runDir } = mkCase();
-  const honest = "只做了一半，写盘中断\n" + JSON.stringify({ segment: "flow2-s3", programId: "P001", checks: [], done: false, reason: "写盘中断" });
-  const { deps, calls } = mkDeps({ P001: [honest] });
-  const r = await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
-  await drain(root);
-  assert.equal(r.ok, true, "线不停：换号后做完");
-  assert.equal(execCalls(calls).length, 2, "恰好重派一次");
-  const jobs = listJobs(runDir).filter((j) => j.jobId.startsWith("flow2-s3:exec:"));
-  const base = jobs.find((j) => !/-r\d+$/.test(j.jobId));
-  const r1 = jobs.find((j) => j.jobId === `${base.jobId}-r1`);
-  assert.equal(base.status, "failed", "诚实回执 done:false 不得记 done");
-  assert.match(base.failReason ?? "", /契约违约.*receipt-false/);
-  assert.equal((base.receipts ?? []).some((x) => x.gate === "dispatch" && x.status === "done"), false, "无 dispatch-done 回执");
-  assert.ok(r1 && r1.status === "done", "-r1 记 done");
-  assert.equal(readChecks(runDir).get("P001|P001-C2")?.conclusion, "suspect", "重派后的结论入账");
-});
-
-test("S3 exec：同因连败两次 done:false → 停线升级人工（CONTRACT_VIOLATION），不烧第三次", async () => {
-  const { root, runDir } = mkCase();
-  const honest = JSON.stringify({ segment: "flow2-s3", programId: "P001", checks: [], done: false, reason: "资料不在" });
-  const { deps, calls } = mkDeps({ P001: [honest, honest] });
-  let err = null;
-  await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps).catch((e) => { err = e; });
-  assert.ok(err, "须停线");
-  assert.equal(err.code, "CONTRACT_VIOLATION");
-  assert.match(err.message, /同因连败/);
-  assert.match(err.message, /转人工|升级人工/, "停线语指明归人");
-  assert.equal(execCalls(calls).length, 2, "只跑两次");
-  assert.ok(listJobs(runDir).filter((j) => j.jobId.startsWith("flow2-s3:exec:")).every((j) => j.status === "failed"), "无一记 done");
-  assert.equal(readChecks(runDir).size, 0, "无结论入账");
+  const honest=JSON.stringify({segment:"flow2-s3",programId:"P001",checks:[],done:false,reason:"所需输入未随单"});
+  const {deps,calls}=mkDeps({P001:[honest]});
+  const argv=["--project-root",root,"--run-dir",runDir,"--caller","pi-main"];
+  for(let i=0;i<2;i++) await assert.rejects(()=>runFlow2S3(argv,deps),e=>e.code==="DISPATCH_BLOCKED");
+  await drain(root); assert.equal(execCalls(calls).length,1); assert.equal(readChecks(runDir).size,0);
+  const jobs=listJobs(runDir).filter(j=>j.jobId.startsWith("flow2-s3:exec:")); assert.equal(jobs.length,1); assert.equal(jobs[0].status,"blocked");
+  assert.ok(demoteJob(runDir,jobs[0].jobId,{reason:"已核实并修正输入"}).ok);
+  assert.equal((await runFlow2S3(argv,deps)).ok,true); await drain(root);
+  assert.equal(execCalls(calls).length,2); assert.equal(readChecks(runDir).get("P001|P001-C2")?.conclusion,"suspect");
+  assert.equal(listJobs(runDir).find(j=>j.jobId===jobs[0].jobId).status,"blocked");
 });
 
 test("S3 exec：尾行无 JSON（软违约）→ 每轮都不记 done、交给既有机读闸自动更正（≤2 轮）；仍不过才停线转人工", async () => {
@@ -110,4 +88,11 @@ test("S3 exec：尾行无 JSON（软违约）→ 每轮都不记 done、交给�
   assert.equal(jobs.length, 3);
   assert.ok(jobs.every((j) => j.status === "failed"), "无回执的会话一轮都不得记 done");
   assert.equal(readChecks(runDir).size, 0);
+});
+
+test("done:false原因提及截断也不能绕过受阻而自动拆半", async () => {
+  const {root,runDir}=mkCase(); const honest=JSON.stringify({done:false,reason:"所需资料未随单，原文含截断标记"});
+  const {deps,calls}=mkDeps({P001:[honest]});
+  await assert.rejects(()=>runFlow2S3(["--project-root",root,"--run-dir",runDir,"--caller","pi-main"],deps),e=>e.code==="DISPATCH_BLOCKED");
+  await drain(root); assert.equal(execCalls(calls).length,1); assert.equal(readChecks(runDir).size,0);
 });

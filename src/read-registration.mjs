@@ -6,7 +6,7 @@
 // parser_version/confidence 与 P1 解析 sidecar 合流（audit-read-tools parserMeta 单点口径），有才带不编造。
 // 会话链（S3 补读）无解析产物指针时只验回执与摘要——不要求会话链凭空造指针。
 import { existsSync, statSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { resolve, relative, sep } from "node:path";
 import { parserMetaForFiles } from "./audit-read-tools.mjs";
 
 const relOf = (f) => String(f?.rel ?? f ?? "").replace(/\\/g, "/");
@@ -14,7 +14,7 @@ const relOf = (f) => String(f?.rel ?? f ?? "").replace(/\\/g, "/");
 /** 实读登记核验（markRead/markAnalyzed 之前调用）。
  *  answer＝尾行 JSON 回执（parseJsonTail 原始结果，不得先 ?? {} 兜底——兜底会把缺回执伪装成空摘要合格件）；
  *  files＝回执声明的解析产物指针（轻量链 res.files；未声明/空数组＝无指针，跳过产物核验）。
- *  → { ok:true, parser? }｜{ ok:false, reason }。reason 有界：坏件取样 5 件＋「另有 N 件」。 */
+ *  → { ok:true, files?, parser? }｜{ ok:false, reason }。reason 有界：坏件取样 5 件＋「另有 N 件」。 */
 export function verifyReadRegistration(projectRoot, item, { answer, files } = {}) {
   if (!answer || typeof answer !== "object" || answer.done !== true)
     return { ok: false, reason: "实读回执缺 done:true（会话结束≠实读完成，不得标已读/已分析）" };
@@ -36,5 +36,5 @@ export function verifyReadRegistration(projectRoot, item, { answer, files } = {}
   if (bad.length)
     return { ok: false, reason: `解析产物指针核验未过：${bad.slice(0, 5).join("、")}${bad.length > 5 ? `（另有 ${bad.length - 5} 件）` : ""}` };
   const parser = parserMetaForFiles(root, rels);
-  return { ok: true, ...(parser.length ? { parser } : {}) };
+  return { ok: true, ...(rels.length ? { files: rels.map((rel) => relative(root, resolve(root, rel)).replace(/\\/g, "/")) } : {}), ...(parser.length ? { parser } : {}) };
 }

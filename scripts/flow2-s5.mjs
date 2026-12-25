@@ -20,7 +20,7 @@ import { readLease, assertCanDispatch } from "../src/control.mjs";
 import { readFindingsStructure, assertStructureCovers, assembleFindingsMarkdown, assembleZeroFindingsMarkdown, findingsHeader, allFindings, findingPaperFiles, FINDINGS_STRUCTURE_REL, FINDINGS_DOC_REL, FINDINGS_DRAFT_NAME, FD_PAPER_DIR } from "../src/findings-merge.mjs"; // 交付 redesign：审计发现三线
 import { readMinimalFacts } from "./flow2-s1.mjs";
 import { submitJob, transitionJob, getJob, markConsumed, readJobPayload, readBoundJobResult, inputHash } from "../src/job-ledger.mjs";
-import { settleDispatch, withContractRetry, contractError, verifyCompletion, CONTRACT_VERSION } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派预算
+import { settleDispatch, withContractRetry, contractError, latestRound, verifyCompletion, CONTRACT_VERSION } from "../src/completion-contract.mjs"; // 完成契约：共享落账＋换号重派预算
 import { parseJsonTail } from "../src/trailing-json.mjs";
 import { acceptExecWithRecovery, readChecks } from "./flow2-s3.mjs"; // 违约换号重派沿链复用（S3 exec 同款恢复受理）；readChecks＝有效账（gap⑤ 作废保留号派生）
 import { rulesBundleStamp } from "../src/rules-bundle.mjs";
@@ -186,21 +186,15 @@ const stampDispatchInput = (runDir, input) => {
  *  完成契约（2026-11-28 C1/C4）：会话 done ≠ 任务完成——三重契约满足才写独占快照并一条账行落齐 done（markConsumed）；
  *  违约/会话失败走 settleDispatch 记 failed（不挂 done 回执）→ withContractRetry 预算内换号重派（≤3 轮、同因 2 次即停），
  *  停线抛 CONTRACT_VIOLATION。
- *  受理保留 S5 自己的纪律（FM-09）：首次受理沿用 submitJob——同号 failed 不静默重跑，生成失败的恢复须显式干预；
- *  只有带换号留痕（supersede）的 failed 链才沿链复用/再开新号，违约后的重派与跨运行续跑才走得通。 */
+ *  受理看真实链尾：普通会话失败须明确处置；共享契约允许的机械修复仍服从持久预算。
+ *  已完成轮可复用，明确放行后的新输入提交新轮，不覆盖旧任务定义或旧失败原因。 */
 export async function dispatchJob(run, runDir, baseSpec, deps, { snapshot } = {}) {
   baseSpec = { ...baseSpec, input: stampDispatchInput(runDir, baseSpec.input) };
-  let first = true;
   const accept = (b) => {
-    if (first) {
-      first = false;
-      const accepted = submitJob(runDir, b);
-      if (!accepted.ok) throw Object.assign(new Error(accepted.reason), { code: "REJECTED" });
-      if (accepted.reused && accepted.job.status === "failed" && !(accepted.job.receipts ?? []).some((r) => r.gate === "supersede")) {
-        throw Object.assign(new Error(`任务 ${b.jobId} 已登记为 failed：${accepted.job.failReason ?? ""}`), { code: "FAILED" });
-      }
-      if (!(accepted.reused && accepted.job.status === "failed")) return b;
-    }
+    const tail = latestRound(runDir, b.jobId);
+    const contractFailed = (tail?.receipts ?? []).some((r) => r.gate === "dispatch" && r.contract && r.violations);
+    if (tail?.status === "failed" && !contractFailed && !(tail.receipts ?? []).some((r) => r.gate === "supersede"))
+      throw Object.assign(new Error(`任务 ${tail.jobId} 已登记为 failed：${tail.failReason ?? ""}`), { code: "FAILED" });
     return acceptExecWithRecovery(runDir, b);
   };
   const res = await withContractRetry({
@@ -285,7 +279,7 @@ export async function runFlow2S5Service(argv, deps = defaultDeps(), lockContext)
       const jobId = `flow2-s5:gap:${sha(`${name}|${note}`).slice(0, 8)}`;
       const accepted = submitJob(runDir, { jobId, agent: String(owner).split(/[＋+（(]/)[0].trim() || "doc-extractor", action: "collect-material", input: stampDispatchInput(runDir, `补齐资料《${name}》：${note}${unblock ? `｜解阻条件：${unblock}` : ""}`) }); // 主责段归一，与 S3 gap 同口径（评审 M3）
       if (accepted.ok && !accepted.reused && unblock) transitionJob(runDir, jobId, "blocked", { reason: `解阻条件：${unblock}` });
-      gapRecords.push({ name, itemId: d.item?.itemId ?? null, jobId, unblocked: !unblock });
+      gapRecords.push({ name, gapQueueId: d.gapId, itemId: null, jobId, unblocked: !unblock });
     }
   }
 

@@ -43,6 +43,14 @@ const refuted = (checkId, extra = {}) => ({ checkId, subject: `核对 ${checkId}
 const defectItem = (over = {}) => ({ checkId: "U1-C2", source_file: SRC, extracted: EXT, page: 4, table: "人员费用表", spans: [[10, 20, 300, 40]], defect: "金额列乱码 00000/2000", expected: "与台账单价×人数一致", evidence: "evidence/台账.xlsx 第2行", level: "P1", ...over });
 const parkReceipt = (over = {}) => JSON.stringify({ segment: "flow2-s3", programId: "P001", unitId: "U1", checks: [refuted("U1-C1")], blockedOnExtraction: [defectItem()], checkpoint: { progress: "已核至第60行", conclusions: ["前60行与台账一致"], consumed: [EXT] }, done: true, ...over });
 const rereadReceipt = () => JSON.stringify({ segment: "extraction-reread", sourceRef: SRC, reextracted: [{ file: EXT, page: 4, table: "人员费用表" }], verified: true, abstained: [], done: true });
+const ABSTAIN_RECEIPT = "extracted/reread-check.json";
+function explicitAbstain(root) {
+  const answer = { segment: "extraction-reread", sourceRef: SRC, reextracted: [], verified: false,
+    abstained: [{ file: EXT, page: 4, table: "人员费用表", field: "金额", reason: "原解析组件没有可核取值通道" }], receiptFile: ABSTAIN_RECEIPT, done: true };
+  writeFileSync(join(root, ABSTAIN_RECEIPT), JSON.stringify(answer));
+  return JSON.stringify(answer);
+}
+
 
 /** 假 host：U1 首轮 park → 重提修好（真实改写提取件）→ U1 续跑完成；U2 正常完成。calls 记时序。 */
 function mkDeps({ parkRounds = 1, rereadBehavior = "fix", u1Behavior = "park-then-finish", concurrency } = {}) {
@@ -54,6 +62,7 @@ function mkDeps({ parkRounds = 1, rereadBehavior = "fix", u1Behavior = "park-the
     calls.push({ rid, at: calls.length, prompt });
     if (rid.startsWith("flow2-s3:reread:")) {
       if (rereadBehavior === "abstain") return { agent, conversationId: `c-${rid}`, requestId: rid, status: "done", answer: JSON.stringify({ segment: "extraction-reread", sourceRef: SRC, reextracted: [{ file: EXT }], verified: false, abstained: ["金额列"], done: true }) };
+      if (rereadBehavior === "explicit-abstain") return { agent, conversationId: `c-${rid}`, requestId: rid, status: "done", answer: explicitAbstain(run._projectRoot) };
       if (rereadBehavior === "missing-file") return { agent, conversationId: `c-${rid}`, requestId: rid, status: "done", answer: JSON.stringify({ segment: "extraction-reread", sourceRef: SRC, reextracted: [{ file: "extracted/不存在.md" }], verified: true, done: true }) };
       repairs++;
       writeFileSync(join(run._projectRoot, EXT), `修好提取件 v${repairs}：金额 21000`);
@@ -249,6 +258,46 @@ test("重提回执闸：abstain（verified:false）→fail-closed 待人工；�
   }
 });
 
+test("有同源校验留痕的零修复 abstain：只等待该单元，其他独立单元完成，原状态可恢复", async () => {
+  const { runFlow2S3 } = await import("../scripts/flow2-s3.mjs");
+  const { root, runDir } = mkFixture({ units: ["U1", "U2", "U3"] });
+  const path = join(root, "deliverables", "units.json");
+  const input = JSON.parse(readFileSync(path, "utf-8"));
+  input.units.find(u => u.unitId === "U3").前置依赖 = ["U1"];
+  writeFileSync(path, JSON.stringify(input));
+  const first = mkDeps({ rereadBehavior: "explicit-abstain" });
+  const result = await runFlow2S3(argvOf(root, runDir), first.deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.awaitingRework, true);
+  assert.equal(result.awaitingHuman[0].unitId, "U1");
+  assert.ok(checksOf(runDir).some(c => c.checkId === "U2-C1"), "独立单元真实执行");
+  assert.ok(!checksOf(runDir).some(c => c.checkId === "U1-C2" || c.checkId === "U3-C1"), "缺陷及依赖不放行");
+  const rid = rereadJobsOf(runDir)[0].jobId;
+  const j = getJob(runDir, rid);
+  assert.ok(j.receipts.some(r => r.gate === "extraction-reread-abstain" && r.verified === false));
+  assert.ok(!j.receipts.some(r => r.gate === "extraction-reread"));
+  assert.equal(xr.readParks(runDir).active.size, 1, "保留原断点与未决缺陷");
+  const second = mkDeps({ rereadBehavior: "fix" });
+  const replay = await runFlow2S3(argvOf(root, runDir), second.deps);
+  assert.equal(replay.awaitingRework, true);
+  assert.equal(replay.awaitingHuman[0].unitId, "U1");
+  assert.equal(second.calls.length, 0, "原回执复用，不重做已核查部分或虚构重提成功");
+  assert.equal(xr.readParks(runDir).active.size, 1);
+});
+
+test("零修复 abstain 校验件缺失或失配仍严格停线", () => {
+  const { root } = mkFixture();
+  const answer = JSON.parse(explicitAbstain(root));
+  assert.equal(xr.validateRereadReceipt(root, answer, { sourceFile: SRC }).recordedAbstain, true);
+  for (const invalid of [{ ...answer, receiptFile: "extracted/missing.json" }, { ...answer, sourceRef: "资料/别件.pdf" }, { ...answer, abstained: [{ ...answer.abstained[0], reason: "" }] }]) {
+    const verdict = xr.validateRereadReceipt(root, invalid, { sourceFile: SRC });
+    assert.equal(verdict.ok, false);
+    assert.notEqual(verdict.recordedAbstain, true);
+  }
+  writeFileSync(join(root, ABSTAIN_RECEIPT), JSON.stringify({ ...answer, sourceRef: "资料/别件.pdf" }));
+  assert.notEqual(xr.validateRereadReceipt(root, answer, { sourceFile: SRC }).recordedAbstain, true);
+});
+
 // ── resume：park 账回放＋稳定 jobId 复用＋孤儿收尸＋failed fail-closed ──
 
 /** 手工铺一个「上轮 park 后崩溃」的现场：重提 job 已受理（状态可控）＋park 账＋checkpoint。 */
@@ -262,15 +311,36 @@ function seedPark(runDir, root, { jobStatus = "queued", jobId } = {}) {
     appendJobReceipt(runDir, rid, { gate: "dispatch-intent", receiptId: `intent:${rid}:1`, attemptId: 1, requestId: `${rid}@1`, payloadHash: getJob(runDir, rid).payloadHash, inputHash: getJob(runDir, rid).inputHash });
   }
   if (jobStatus === "failed") transitionJob(runDir, rid, "failed", { reason: "上轮重提失败（夹具）" });
-  if (jobStatus === "done") {
+  if (jobStatus === "done" || jobStatus === "done-without-review") {
     transitionJob(runDir, rid, "running");
     transitionJob(runDir, rid, "done", { receipt: { gate: "dispatch", status: "done", jobId: rid, inputHash: getJob(runDir, rid).inputHash, resultHash: "x".repeat(64), snapshot: "x", snapshotFp: "x".repeat(64) } });
-    appendJobReceipt(runDir, rid, { gate: "extraction-reread", receiptId: `reread:${rid}`, inputVersion: 1, verified: true, files: [EXT] });
+    if (jobStatus === "done") appendJobReceipt(runDir, rid, { gate: "extraction-reread", receiptId: `reread:${rid}`, inputVersion: 1, verified: true, files: [EXT] });
   }
   xr.saveCheckpoint(runDir, "U1", { programId: "P001", round: 1, progress: "已核至第60行", conclusions: ["前60行一致"], dataFp: { [EXT]: "oldfp" } });
   xr.appendPark(runDir, { unitId: "U1", programId: "P001", round: 1, jobs: [{ jobId: rid, sourceFile: SRC }], defects: [] });
   return rid;
 }
+
+test("恢复旧账：部分检查已登记、重提执行 done 但未验收，读取实际 abstain 回执并保留 park", async () => {
+  const { runFlow2S3, appendCheck } = await import("../scripts/flow2-s3.mjs");
+  const { root, runDir } = mkFixture();
+  const rid = seedPark(runDir, root, { jobStatus: "done-without-review" });
+  const snaps = join(runDir, "flow2-s3-snaps");
+  mkdirSync(snaps, { recursive: true });
+  writeFileSync(join(snaps, "exec-U1.json"), parkReceipt());
+  writeFileSync(join(snaps, `reread-${rid.replace(/[^\w.-]+/g, "_")}.json`), explicitAbstain(root));
+  appendCheck(runDir, { ...refuted("U1-C1"), programId: "P001", jobId: "legacy-partial-unit", at: new Date().toISOString() });
+  const { deps, calls } = mkDeps();
+  const result = await runFlow2S3(argvOf(root, runDir), deps);
+  assert.equal(result.awaitingRework, true);
+  assert.equal(result.awaitingHuman[0].unitId, "U1");
+  assert.equal(xr.readParks(runDir).active.size, 1);
+  assert.ok(getJob(runDir, rid).receipts.some(r => r.gate === "extraction-reread-abstain"));
+  assert.ok(!getJob(runDir, rid).receipts.some(r => r.gate === "extraction-reread"));
+  assert.equal(calls.filter(c => c.rid.includes("exec:U2")).length, 1);
+  assert.equal(calls.filter(c => c.rid.includes("exec:U1") || c.rid.startsWith("flow2-s3:reread:")).length, 0);
+  assert.equal(checksOf(runDir).filter(c => c.checkId === "U1-C1").length, 1);
+});
 
 test("resume：queued 重提 job 从 payload 重建续派（稳定 jobId 不重复受理）→续跑", async () => {
   const { runFlow2S3 } = await import("../scripts/flow2-s3.mjs");

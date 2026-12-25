@@ -321,18 +321,12 @@ test("全链真渲染冒烟：假派发+真渲染+真机扫+真机检 → 快照
 
 // ── 完成契约接入 S2 派单器（2026-11-28，docs/普通Pi会话编排_详细解决方案.md C1/C4）──
 // 会话正常结束 ≠ 任务完成：merge 回执 done:false、或回执 done:true 但声明的 programs.json 没落盘 → 不得记 done。
-test("完成契约：merge 回执 done:false → 不记 done、换号重派；-r1 做完 → 流程照常走到送审", async (t) => {
-  const f = fixture(t, { mergeAnswers: [JSON.stringify({ segment: "flow2-s2-merge", done: false, reason: "只合并了一部分" })] });
-  const r = await f.run();
-  assert.equal(r.review?.awaitingClearance, true, "换号后做完，线不停");
-  const merges = listJobs(f.runDir).filter((j) => j.jobId.startsWith("flow2-s2:merge:"));
-  const base = merges.find((j) => !/-r\d+$/.test(j.jobId));
-  const r1 = merges.find((j) => j.jobId === `${base.jobId}-r1`);
-  assert.equal(base.status, "failed", "诚实回执 done:false 不得记 done");
-  assert.match(base.failReason ?? "", /契约违约.*receipt-false/);
-  assert.equal((base.receipts ?? []).some((x) => x.gate === "dispatch" && x.status === "done"), false, "无 dispatch-done 回执");
-  assert.equal(r1?.status, "done", "-r1 记 done");
-  assert.equal(f.events.filter((e) => e.kind === "dispatch" && e.rid.startsWith("flow2-s2:merge:")).length, 2, "恰好重派一次");
+test("完成契约：merge诚实未完成即受阻，重进不重派或送审", async t => {
+  const f=fixture(t,{mergeAnswers:[JSON.stringify({segment:"flow2-s2-merge",done:false,reason:"只合并了一部分"})]});
+  for(let i=0;i<2;i++) await assert.rejects(()=>f.run(),e=>e.code==="DISPATCH_BLOCKED");
+  const jobs=listJobs(f.runDir).filter(j=>j.jobId.startsWith("flow2-s2:merge:")); assert.equal(jobs.length,1); assert.equal(jobs[0].status,"blocked");
+  assert.ok(!jobs[0].receipts.some(r=>r.gate==="dispatch"&&r.status==="done"));
+  assert.equal(f.events.filter(e=>e.kind==="dispatch"&&e.rid.startsWith("flow2-s2:merge:")).length,1);
 });
 
 test("完成契约：merge 假 done:true 但 programs.json 没落盘 → 同因两次即停线转人工，全程无一记 done", async (t) => {

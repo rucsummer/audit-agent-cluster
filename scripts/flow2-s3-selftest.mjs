@@ -85,6 +85,7 @@ const mkDeps = (root, cfg = {}) => {
       if (cfg.failPrograms?.includes(programId)) return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "error", reason: "夹具注入失败" };
       return { agent, conversationId: `conv-${rid}`, requestId: rid, status: "done", answer: JSON.stringify({ segment: "flow2-s3", programId, checks, done: true }) };
     }
+    if (rid.startsWith("flow2-s3:scribe-gap:")) return { agent, requestId: rid, status: "error", reason: "夹具档案员暂不可用（验证待登记队列可积压，缺口仍显形）" };
     throw new Error(`假 dispatch 收到意外派发：${agent}｜${rid}`);
   };
   const fakeOpen = async (runDir, opts = {}) => ({
@@ -217,10 +218,10 @@ const FOUR_STATE_CHECKS = [
     },
   });
   const r1 = await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
-  ok("全程序跑通（证实 2/证否 1/资料不足 1）", r1.ok && r1.confirmed === 2 && r1.refuted === 1 && r1.insufficient === 1);
+  ok("独立程序均执行，缺资料项保留等待（证实 2/证否 1/资料不足 1）", r1.ok === false && r1.waitingMaterial === true && r1.gaps.length === 1 && r1.confirmed === 2 && r1.refuted === 1 && r1.insufficient === 1);
   const gapQueued = reg.readGapQueue(root, { status: "待处理" }).find((q) => q.source === "S3 核查缺口"); // B 方案：缺口登记到待登记队列，scribe 消费落账（不直接进主清单）
   ok("资料不足登记到待登记需求队列（B 方案：scribe 消费落账，不硬塞问题清单）", !!gapQueued && ip.listPackages(runDir).length === 2);
-  const gapJob = listJobs(runDir).find((j) => j.jobId === "flow2-s3:gap:P001:P001-C4");
+  const gapJob = getJob(runDir, readChecks(runDir).get("P001|P001-C4")?.gapJobId);
   ok("缺口责任任务 blocked 带解阻条件", gapJob?.status === "blocked" && /解阻条件：缺 8 家供应商函证回函/.test(gapJob.failReason ?? gapJob.blockReason ?? ""));
   const defects = dr.listOpen(runDir, { stage: "S3" });
   ok("质量缺陷进 defect-registry（与 ISS 身份分离）", defects.length === 1 && defects[0].checkId === "CAL-01" && defects[0].objectId === "s3:P001" && !defects[0].defectId.includes("ISS"));
@@ -229,12 +230,12 @@ const FOUR_STATE_CHECKS = [
   // 幂等续跑（P1-c 新语义：带既往缺口的程序重派一次——缺口摘要进提示词让 agent 对账自己的缺口；其余程序复用）
   const dBefore = dispatchCount(calls, (x) => x.startsWith("flow2-s3:exec:"));
   const r2 = await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
-  ok("重跑：结论不翻倍、问题包不翻倍", r2.ok && readChecks(runDir).size === 4 && ip.listPackages(runDir).length === 2);
+  ok("重跑：结论不翻倍、问题包不翻倍", r2.ok === false && r2.waitingMaterial === true && readChecks(runDir).size === 4 && ip.listPackages(runDir).length === 2);
   ok("重跑零重复派发——既往缺口不再自动触发重派（2026-10-25 用户裁定：记账等资料，--retry-note 点名才重跑，见夹具 K）", dispatchCount(calls, (x) => x.startsWith("flow2-s3:exec:")) === dBefore
     && !calls.dispatch.some((d) => d.requestId.startsWith("flow2-s3:exec:P001:") && d.prompt.includes("缺 8 家供应商函证回函")));
   const dAfter2 = dispatchCount(calls, (x) => x.startsWith("flow2-s3:exec:"));
   const r3 = await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
-  ok("第三轮全复用（零重复派发）", r3.ok && dispatchCount(calls, (x) => x.startsWith("flow2-s3:exec:")) === dAfter2);
+  ok("第三轮全复用（零重复派发）", r3.ok === false && r3.waitingMaterial === true && dispatchCount(calls, (x) => x.startsWith("flow2-s3:exec:")) === dAfter2);
   ok("exec prompt 绑定责任角色与程序 id", calls.dispatch.find((d) => d.requestId.startsWith("flow2-s3:exec:P002:"))?.agent === "contract-analyst");
 }
 
@@ -446,8 +447,8 @@ const FOUR_STATE_CHECKS = [
     P002: [{ checkId: "P002-C1", subject: "s", conclusion: "refuted", process: "p", logic: "l", basis: "b", exclusion: "排除", searchScope: "范围" }],
   } });
   const r1 = await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], mk2.deps);
-  ok("首轮：insufficient 落账", r1.ok && readChecks(runDir).get("P001|P001-C1")?.conclusion === "insufficient");
-  // 第二轮：资料到位，人点名重跑（--retry-note 是唯一合法重派通道——2026-10-25 用户裁定：
+  ok("首轮：insufficient 落账", r1.ok === false && r1.waitingMaterial === true && readChecks(runDir).get("P001|P001-C1")?.conclusion === "insufficient");
+  // 第二轮：资料到位，人点名重跑（人工 --retry-note 点名通道仍受支持；自动续核只认资料版本实变，不因缺口本身重派：
   // 缺口注入不再自动触发重派，insufficient=记账等资料）
   const mk3 = mkDeps(root, { checksByProgram: {
     P001: confirmed,
@@ -530,7 +531,7 @@ const FOUR_STATE_CHECKS = [
     ok("无源：synthesis-analyst 零派发", !calls.dispatch.some((d) => String(d.requestId).startsWith("flow2-s3:benchmark:")));
     ok("无源：横向比对数据源缺口登记到待登记队列（B 方案）", reg.readGapQueue(root).some((q) => q.source === "S3 横向比对缺口"));
     ok("无源：insufficient 留痕进核查清单（不静默跳过）", readChecks(runDir).get("P009|P009-BM1")?.conclusion === "insufficient");
-    ok("无源：主程序照常跑完", r.ok === true);
+    ok("无源：主程序照常跑完，横向比对待资料而非全阶段完成", r.ok === false && r.waitingMaterial === true && readChecks(runDir).get("P009|P009-C1")?.conclusion === "refuted");
   }
 }
 
@@ -598,7 +599,7 @@ const FOUR_STATE_CHECKS = [
   const { deps, calls } = mkDeps(root, { checksByProgram: { P001: [findingCheck, FOUR_STATE_CHECKS[2], FOUR_STATE_CHECKS[3], FOUR_STATE_CHECKS[1]] } });
   const r = await runFlow2S3(["--project-root", root, "--run-dir", runDir, "--caller", "pi-main"], deps);
   await whenXlsxIdle(join(root, "analysis", "疑点清单.xlsx")); await whenXlsxIdle(join(root, "analysis", "核查清单.xlsx")); // 写闸链确定性排空（fire-and-forget 写法）
-  ok("M finding 进 totals 不出 NaN", r.ok && r.finding === 1 && r.refuted === 1 && r.insufficient === 1 && r.suspect === 1
+  ok("M finding 进 totals 不出 NaN", r.ok === false && r.waitingMaterial === true && r.finding === 1 && r.refuted === 1 && r.insufficient === 1 && r.suspect === 1
     && [r.confirmed, r.finding, r.refuted, r.insufficient, r.suspect].every((n) => Number.isInteger(n)));
   ok("M finding 进 issues 列表（与 confirmed 同通道）", (r.issues ?? []).some((i) => i.checkId === "P001-C9" && /^ISS-\d+$/.test(String(i.issueId))));
   const suspRows = readSheetRows(join(root, "analysis", "疑点清单.xlsx"));
@@ -622,7 +623,7 @@ const FOUR_STATE_CHECKS = [
   await whenXlsxIdle(join(root, "analysis", "疑点清单.xlsx")); await whenXlsxIdle(join(root, "analysis", "核查清单.xlsx"));
   const afterRows = readSheetRows(join(root, "analysis", "疑点清单.xlsx"));
   const after = afterRows.map((x) => String(x["疑点编号(SUS-xxx)"])).sort().join(",");
-  ok("M SUS 号跨重跑稳定（回放不换号）", r2.ok && before === after);
+  ok("M SUS 号跨重跑稳定（回放不换号）", r2.ok === false && r2.waitingMaterial === true && before === after);
   const execPromptText = (calls.dispatch.find((d) => String(d.requestId).startsWith("flow2-s3:exec:")) ?? {}).prompt ?? "";
   ok("M 派发词无项目硬编码表名行数，无引擎库时给自查指引（A5 通用性）",
     !/台账 12 张月表|150 行|488 行|社保_记录/.test(execPromptText) && /show tables/.test(execPromptText));

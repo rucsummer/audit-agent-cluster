@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { canonicalJSON } from "./artifact-snapshot.mjs";
 
 export const MATERIAL_STATUS = ["拟索取", "已索取", "已到位", "已读", "已分析"];
 export const LEDGER_DIR = "资料清单";
@@ -100,18 +101,22 @@ export const GAP_QUEUE_FILE = "资料待登记队列.jsonl";
 const gapQueuePath = (projectRoot) => join(projectRoot, GAP_QUEUE_DIR, GAP_QUEUE_FILE);
 
 /** 登记待登记需求（三处缺口收口）：原始缺口+来源程序/检查号+登记来源+时间。 */
+const gapIdentity = ({ gap, programId, checkId, source }) => canonicalJSON({
+  gap: gap ?? null, programId: programId ?? null, checkId: checkId ?? null, source: source ?? "核查缺口",
+});
 export function enqueueGap(projectRoot, { gap, programId, checkId, source, agent }, { now } = {}) {
   mkdirSync(join(projectRoot, GAP_QUEUE_DIR), { recursive: true });
+  const identity = gapIdentity({ gap, programId, checkId, source });
+  // 内容与来源决定需求身份，时间不决定；兼容已存在的旧时间盐编号，不重编历史号。
+  const prior = readGapQueue(projectRoot).find((q) => gapIdentity(q) === identity);
+  if (prior) return { ok: true, gapId: prior.gapId, reused: true };
   const entry = {
-    // gapId 盐加 source（2026-11-18 修：同内容同毫秒双源登记撞键——S3 横向比对缺口 855 行与 registerChecks
-    // insufficient 分支 570 行对同一 gap 字符串几乎同时 enqueue，sha256(gap+Date.now()) 相同 → byId 重放覆盖，
-    // 先写的「S3 横向比对缺口」被后写「S3 核查缺口」吃掉，selftest M2 间歇失败根因）
-    gapId: `GAP-${createHash("sha256").update(JSON.stringify(gap) + (source ?? "") + (now ?? Date.now())).digest("hex").slice(0, 10).toUpperCase()}`,
+    gapId: `GAP-${createHash("sha256").update(identity).digest("hex").slice(0, 10).toUpperCase()}`,
     gap, programId: programId ?? null, checkId: checkId ?? null,
     source: source ?? "核查缺口", agent: agent ?? null,
     at: nowIso(now), status: "待处理",
   };
-  appendFileSync(gapQueuePath(projectRoot), JSON.stringify(entry) + String.fromCharCode(10), "utf-8");
+  appendFileSync(gapQueuePath(projectRoot), JSON.stringify(entry) + "\n", "utf-8");
   return { ok: true, gapId: entry.gapId };
 }
 
@@ -124,7 +129,7 @@ export function readGapQueue(projectRoot, { status } = {}) {
     if (!line.trim()) continue;
     try {
       const e = JSON.parse(line);
-      if (e.op === "processed") { const cur = byId.get(e.gapId); if (cur) { cur.status = "已处理"; cur.processResult = e.result; cur.processedAt = e.at; } }
+      if (e.op === "processed") { const cur = byId.get(e.gapId); if (cur) { cur.status = "已处理"; cur.processResult = e.result; cur.processedAt = e.at; if (Array.isArray(e.itemIds)) cur.itemIds = e.itemIds; } }
       else if (e.gapId) byId.set(e.gapId, e);
     } catch { /* 坏行跳过 */ }
   }
@@ -133,9 +138,24 @@ export function readGapQueue(projectRoot, { status } = {}) {
 }
 
 /** 标记队列条目已处理（scribe 落账后）。 */
-export function markGapProcessed(projectRoot, gapId, { result, now } = {}) {
-  const p = gapQueuePath(projectRoot);
-  appendFileSync(p, JSON.stringify({ gapId, op: "processed", result: result ?? "", at: nowIso(now) }) + String.fromCharCode(10), "utf-8");
+export function markGapProcessed(projectRoot, gapId, { result, itemIds, now } = {}) {
+  const cur = readGapQueue(projectRoot).find((q) => q.gapId === gapId);
+  if (!cur) return { ok: false, reason: `未知缺口 ${gapId}` };
+  let bindings = cur.itemIds;
+  if (itemIds !== undefined) {
+    if (!Array.isArray(itemIds) || itemIds.some((id) => typeof id !== "string" || !id.trim()))
+      return { ok: false, reason: "itemIds 须为资料主清单条目号数组" };
+    bindings = [...new Set(itemIds)];
+    const items = load(projectRoot)?.items ?? [];
+    if (bindings.some((id) => !items.some((it) => it.itemId === id && !it.retired)))
+      return { ok: false, reason: "缺口关联了不存在或已退役的资料条目" };
+  }
+  const text = result ?? "";
+  if (cur.status === "已处理" && cur.processResult === text && canonicalJSON(cur.itemIds) === canonicalJSON(bindings))
+    return { ok: true, reused: true };
+  // 只登记需求与资料号的关联，不改变到位、实读、核实或批准状态。
+  appendFileSync(gapQueuePath(projectRoot), JSON.stringify({ gapId, op: "processed", result: text,
+    ...(bindings !== undefined ? { itemIds: bindings } : {}), at: nowIso(now) }) + "\n", "utf-8");
   return { ok: true };
 }
 

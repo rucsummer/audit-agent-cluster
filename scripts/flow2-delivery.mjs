@@ -211,9 +211,15 @@ async function loadInputs(projectRoot, runDir) {
   const domains = deriveDomains(minimal.facts, domainPlan);
   const domainFiles = domains.map((d) => `analysis/s2-domains/${d.replace(/[^\w一-鿿-]+/g, "")}.json`);
   if (!domainFiles.length) fail("S2 缺当前分域输入绑定");
-  const s2Bindings = {
+  const registryItems = reg.list(projectRoot, { includeRetired: true });
+  const idCounts = new Map();
+  for (const item of registryItems) idCounts.set(item.itemId, (idCounts.get(item.itemId) ?? 0) + 1);
+  const s2MaterialItems = registryItems.filter((i) => !i.retired && i.status === "已分析");
+  if (s2MaterialItems.some((i) => typeof i.itemId !== "string" || !i.itemId.trim() || idCounts.get(i.itemId) !== 1))
+    fail("资料主清单编号缺失或重复，无法确认G1输入范围");
+  let s2Bindings = {
     facts: minimal.facts,
-    materials: reg.list(projectRoot).filter((i) => i.status === "已分析").map((i) => ({ itemId: i.itemId, source: i.source ?? "", summary: i.summary ?? "" })).sort((a, b) => a.itemId < b.itemId ? -1 : 1),
+    materials: s2MaterialItems.map((i) => ({ itemId: i.itemId, source: i.source ?? "", summary: i.summary ?? "" })).sort((a, b) => a.itemId < b.itemId ? -1 : 1),
     domains: domainFiles.map((f) => { const b = bytes(projectRoot, f, true); return { file: f, sha256: b ? sha(b) : null }; }).sort((a, b) => a.file < b.file ? -1 : 1),
     domainPlan: { domains, sha256: domainPlanBytes ? sha(domainPlanBytes) : null },
     programs: programsRecord.programs.map((p) => ({ id: p.id, 事项名称: p.事项名称 })), units: unitsRecord.units.map((u) => u.unitId).sort(),
@@ -234,10 +240,27 @@ async function loadInputs(projectRoot, runDir) {
     if (m) s2RevCandidates.add(m[1]);
   }
   for (const job of jobs.filter((j) => /^flow2-s2:plan:[a-f0-9]{8}$/.test(j.jobId) && j.status === "done")) s2RevCandidates.add(job.jobId.split(":").at(-1));
+  const trustedG1 = decisions.filter((d) => trusted(d, "S2", "G1"));
+  const bindingCandidates = new Map([[canonicalJSON(s2Bindings), s2Bindings]]);
+  // 后续S3补件不属于原G1范围。时间只产生候选范围，最终仍须完整命中原可信G1快照哈希。
+  // 无时间证据的条目保留在候选中；原条目、方案、程序或域研判变化仍然失配，不扩展旧批准。
+  for (const decision of trustedG1) {
+    const approvedAt = Date.parse(decision.at);
+    if (!Number.isFinite(approvedAt)) continue;
+    const materials = s2MaterialItems.filter((i) => {
+      const analyzedAt = Date.parse(i.receipts?.analyzed?.[0]?.at);
+      return !Number.isFinite(analyzedAt) || analyzedAt <= approvedAt;
+    }).map((i) => ({ itemId: i.itemId, source: i.source ?? "", summary: i.summary ?? "" })).sort((a, b) => a.itemId < b.itemId ? -1 : 1);
+    const scoped = { ...s2Bindings, materials };
+    bindingCandidates.set(canonicalJSON(scoped), scoped);
+  }
   for (const rev of s2RevCandidates) {
-    const snapshot = await captureArtifactSnapshot({ projectRoot, files: s2Files, sourceRevision: `S2方案批:${rev}`, inputBindings: s2Bindings });
-    const d = decisions.find((x) => trusted(x, "S2", "G1") && tagHit(x, `${snapshot.sourceRevision}｜snap:${snapshot.snapshotHash}`));
-    if (d) { s2Snapshot = snapshot; g1 = d; break; }
+    for (const bindings of bindingCandidates.values()) {
+      const snapshot = await captureArtifactSnapshot({ projectRoot, files: s2Files, sourceRevision: `S2方案批:${rev}`, inputBindings: bindings });
+      const d = trustedG1.find((x) => tagHit(x, `${snapshot.sourceRevision}｜snap:${snapshot.snapshotHash}`));
+      if (d) { s2Snapshot = snapshot; s2Bindings = bindings; g1 = d; break; }
+    }
+    if (g1) break;
   }
   if (!g1) fail("缺 S2 当前 G1 批准/快照绑定，无法还原批准对象");
 

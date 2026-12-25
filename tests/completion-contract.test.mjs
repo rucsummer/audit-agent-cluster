@@ -1,6 +1,6 @@
 // 完成契约（2026-11-28，依据 docs/普通Pi会话编排_详细解决方案.md＋外部评审必改点）：
 // 会话正常结束 ≠ 任务完成。三重契约＝会话 done ∧（派发词要回执时）尾行 JSON done===true ∧（声明 outputClaim 时）产物在盘且可解析。
-// 不满足不得记 done、不得挂 dispatch-done 回执 → 既有"无执行回执→换号重派"恢复机制接管。
+// 未满足不得记 done；诚实未完成记受阻；机械缺陷有界修复；旧件首次停线。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync, existsSync } from "node:fs";
@@ -44,7 +44,7 @@ test("契约判定：回执要求识别与三重判定", () => {
   mkdirSync(join(root, "deliverables", "fulldir")); writeFileSync(join(root, "deliverables", "fulldir", "x.md"), "有产出");
   const cases = [
     ["全满足", { input: ASK, outputClaim: "deliverables/a.json" }, '正文\n{"segment":"x","done":true}', (v) => v.ok && v.violations.length === 0],
-    ["done:false＝诚实回执但未完成", { input: ASK, outputClaim: "deliverables/a.json" }, '正文\n{"segment":"x","done":false}', (v) => !v.ok && v.class === "hard" && v.violations[0].kind === "receipt-false"],
+    ["done:false＝诚实回执但未完成", { input: ASK, outputClaim: "deliverables/a.json" }, '正文\n{"segment":"x","done":false}', (v) => !v.ok && v.class === "blocked" && v.violations.length === 0],
     ["派发词要 done 而尾行缺 done", { input: ASK, outputClaim: "deliverables/a.json" }, '正文\n{"segment":"x"}', (v) => !v.ok && v.violations[0].kind === "receipt-false"],
     ["尾行无 JSON", { input: ASK, outputClaim: "deliverables/a.json" }, "正文，没有尾行", (v) => !v.ok && v.class === "soft" && v.violations[0].kind === "receipt-missing"],
     ["声明产物缺失", { input: ASK, outputClaim: "deliverables/缺.json" }, '正文\n{"segment":"x","done":true}', (v) => !v.ok && v.class === "hard" && v.violations[0].kind === "artifact-missing"],
@@ -90,8 +90,7 @@ test("共享落账：会话失败 / 契约满足 / 契约违约三态的账面�
 
   // ③ 契约违约：会话 done 也不得记 done；failed＋违约回执（无 dispatch-done → 恢复机制可换号）
   for (const [id, text, kind] of [
-    ["t:false", '做完了一部分\n{"done":false}', "receipt-false"],
-    ["t:miss", '{"done":true}', "artifact-missing"],
+        ["t:miss", '{"done":true}', "artifact-missing"],
   ]) {
     const s = { jobId: id, agent: "x", input: ASK, outputClaim: `deliverables/${id.split(":")[1]}.json` };
     runningJob(runDir, s);
@@ -150,7 +149,7 @@ test("换号重派循环：违约→新号重跑；第二次满足→done；同�
     runningJob(runDir, spec);
     return settleDispatch(runDir, spec, { sessionOk: true, text, settled: { status: "done" }, projectRoot: root, startedAt: Date.now() });
   };
-  exec.answers = ['{"done":false}', '{"done":true}']; // 第一次诚实说没做完 → 换号；第二次做完
+  exec.answers = ['{"segment":"x"}', '{"done":true}']; // 第一次缺完成字段 → 有界修复；第二次满足契约
   const base = { jobId: "loop:a", agent: "x", input: ASK, outputClaim: "deliverables/a.json" };
   const accA = mkAccept();
   let accepted = 0;
@@ -161,8 +160,8 @@ test("换号重派循环：违约→新号重跑；第二次满足→done；同�
   assert.equal(getJob(runDir, "loop:a").status, "failed");
   assert.equal(getJob(runDir, "loop:a-r1").status, "done");
 
-  // 同因连败：两次 done:false → 停
-  exec.answers = ['{"done":false}', '{"done":false}'];
+  // 同因连败：两次 缺done字段 → 停
+  exec.answers = ['{"segment":"x"}', '{"segment":"x"}'];
   const base2 = { jobId: "loop:b", agent: "x", input: ASK };
   const r2 = await withContractRetry({ runDir, baseSpec: base2, accept: mkAccept(), exec });
   assert.equal(r2.ok, false);
@@ -181,13 +180,13 @@ test("跨运行预算：上一轮运行留下的违约回执计入同因连败�
   const base = { jobId: "cross:a", agent: "x", input: ASK };
   runningJob(runDir, base);
   const t0 = Date.now() - 30 * 60_000;
-  settleDispatch(runDir, base, { sessionOk: true, text: '{"done":false}', settled: { status: "done" }, startedAt: t0 });
+  settleDispatch(runDir, base, { sessionOk: true, text: '{"segment":"x"}', settled: { status: "done" }, startedAt: t0 });
   const exec = async (spec) => {
     runningJob(runDir, spec);
-    return settleDispatch(runDir, spec, { sessionOk: true, text: '{"done":false}', settled: { status: "done" }, startedAt: Date.now() });
+    return settleDispatch(runDir, spec, { sessionOk: true, text: '{"segment":"x"}', settled: { status: "done" }, startedAt: Date.now() });
   };
   const r = await withContractRetry({ runDir, baseSpec: base, accept: () => ({ ...base, jobId: "cross:a-r1" }), exec });
-  assert.equal(r.retry.retry, false, "本轮再一次 done:false 即同因连败");
+  assert.equal(r.retry.retry, false, "本轮再一次 缺done字段 即同因连败");
   assert.equal(r.retry.attempt, 2, "attempt 含上一轮");
 });
 
@@ -357,36 +356,24 @@ test("settleDispatch 时间基准＝链首次派发（台账回执）：重派�
   assert.equal(r2.ok, true, "第 1 轮产物晚于链首次派发，不算旧件");
 });
 
-test("旧件冒充走换号重派循环：没动→换号；重派写回→done；两轮没动→同因停", async () => {
-  const runDir = mkTmp();
-  const root = mkTmp();
-  mkdirSync(join(root, "analysis", "底稿"), { recursive: true });
-  const abs = join(root, "analysis", "底稿", "底稿_ISS-1_事项.xlsx");
-  writeFileSync(abs, "旧件");
-  const old = new Date(Date.now() - 60_000);
-  utimesSync(abs, old, old);
-  const base = { jobId: "stale:a", agent: "x", input: ASK, outputClaim: "analysis/底稿/底稿_ISS-1_*.xlsx" };
-  const mkAccept = () => { let n = 0; return (b) => ({ ...b, jobId: n++ === 0 ? b.jobId : `${b.jobId}-r${n - 1}` }); };
-  let calls = 0;
-  const exec = async (spec) => {
-    calls++;
-    if (calls === 2) { writeFileSync(abs, "重派写回"); const fresh = new Date(Date.now() + 1000); utimesSync(abs, fresh, fresh); } // 第 2 轮真实返工；显式置新 mtime——Windows 文件时钟粒度可滞后 Date.now()（实测负差），防毫秒级竞态假红
-    runningJob(runDir, spec);
-    return settleDispatch(runDir, spec, { sessionOk: true, text: '{"done":true}', settled: { status: "done" }, projectRoot: root, startedAt: Date.now() });
+test("旧件冒充首次即停，跨运行不再消耗；明确处置后才可换号", async () => {
+  const runDir = mkTmp(), root = mkTmp();
+  mkdirSync(join(root, "analysis"), { recursive: true });
+  const abs = join(root, "analysis", "old.xlsx");
+  writeFileSync(abs, "旧件"); utimesSync(abs, new Date(0), new Date(0));
+  const base = { jobId: "stale:a", agent: "x", input: ASK, outputClaim: "analysis/*.xlsx" };
+  let calls = 0, accepted = 0;
+  const accept = b => ({ ...b, jobId: accepted++ === 0 ? b.jobId : `${b.jobId}-r${accepted-1}` });
+  const exec = async spec => {
+    calls++; runningJob(runDir, spec);
+    if(calls > 1) { writeFileSync(abs,"返工"); const fresh=new Date(Date.now()+1000); utimesSync(abs,fresh,fresh); }
+    return settleDispatch(runDir,spec,{sessionOk:true,text:'{"done":true}',projectRoot:root,startedAt:Date.now()});
   };
-  const r = await withContractRetry({ runDir, baseSpec: base, accept: mkAccept(), exec });
-  assert.equal(r.ok, true);
-  assert.equal(r.spec.jobId, "stale:a-r1");
-  assert.ok(getJob(runDir, "stale:a").failReason.includes("artifact-stale"), "首号失败原因写明旧件冒充");
-  // 另一条链始终不动旧件：两轮同因→停，不烧第三轮
-  const abs2 = join(root, "analysis", "底稿", "底稿_ISS-2_事项.xlsx");
-  writeFileSync(abs2, "旧件2"); utimesSync(abs2, old, old);
-  const base2 = { ...base, jobId: "stale:b", outputClaim: "analysis/底稿/底稿_ISS-2_*.xlsx" };
-  const exec2 = async (spec) => { runningJob(runDir, spec); return settleDispatch(runDir, spec, { sessionOk: true, text: '{"done":true}', settled: { status: "done" }, projectRoot: root, startedAt: Date.now() }); };
-  const r2 = await withContractRetry({ runDir, baseSpec: base2, accept: mkAccept(), exec: exec2 });
-  assert.equal(r2.ok, false);
-  assert.match(r2.retry.why, /同因连败/);
-  assert.equal(r2.spec.jobId, "stale:b-r1", "只重派一次即停，不烧第三轮");
+  const r=await withContractRetry({runDir,baseSpec:base,accept,exec});
+  assert.equal(r.ok,false); assert.equal(r.retry.retry,false); assert.match(r.retry.why,/旧件/); assert.equal(calls,1);
+  assert.equal((await withContractRetry({runDir,baseSpec:base,accept,exec})).ok,false); assert.equal(calls,1); assert.equal(accepted,1);
+  assert.ok(demoteJob(runDir,base.jobId,{reason:"已查明原件被误用，明确返工",by:"操作员"}).ok);
+  assert.ok((await withContractRetry({runDir,baseSpec:base,accept,exec})).ok); assert.equal(calls,2);
 });
 
 test("非首份声明缺失：交替原因烧满 3 轮预算封顶（与首份缺失同一套预算规矩）", async () => {
@@ -401,6 +388,9 @@ test("非首份声明缺失：交替原因烧满 3 轮预算封顶（与首份�
     writeFileSync(join(root, "analysis", "底稿", "底稿_ISS-1_事项.xlsx"), `第${n}轮首份`);
     if (n === 2) writeFileSync(file2, ""); // 第 2 轮交空件（原因交替，不触发同因停）
     else if (existsSync(file2)) rmSync(file2);
+    const fresh=new Date(Date.now()+1000);
+    utimesSync(join(root,"analysis","底稿","底稿_ISS-1_事项.xlsx"),fresh,fresh);
+    if(existsSync(file2)) utimesSync(file2,fresh,fresh);
     runningJob(runDir, spec);
     return settleDispatch(runDir, spec, { sessionOk: true, text: '{"done":true}', settled: { status: "done" }, projectRoot: root, startedAt: Date.now() });
   };
