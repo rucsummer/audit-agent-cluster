@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { runFlow2S4, batchTag, freezeFragment } from "./flow2-s4.mjs";
+import { demoteJob } from "../src/completion-contract.mjs";
 import { acquire } from "../src/control.mjs";
 import { humanConfirm } from "../src/gates.mjs";
 import { listJobs } from "../src/job-ledger.mjs";
@@ -707,19 +708,28 @@ for (const [name, cfg, code] of [
   ["发布缺行JSON仍齐", { published: () => "# 问题清单候选\n\n只有标题和说明而没有编号行。此内容刻意超过五十字节，不能按文件长度当成合格清单。\n" }],
   ["发布与受理rowId失配", { published: () => n1Table(n1Line().replace("L-ISS-N1", "L-OTHER")) }],
   ["JSON无rows不得默默空数组", { mergeAnswer: '{"done":true}' }],
-  // 完成契约（2026-11-28）：回执 done:false 不再走归并闸，而是硬违约 → 换号重派一次，同因再败即停（见下方专项断言）
-  ["JSON未done", { mergeAnswer: '{"rows":[{"issueId":"ISS-N1","rowId":"L-ISS-N1","text":"短事实"}],"done":false}' }, "CONTRACT_VIOLATION"],
+  // 诚实未完成登记受阻，不走归并受理或自动换号；以下专项验证跨运行与明确放行。
+  ["JSON未done", { mergeAnswer: '{"rows":[{"issueId":"ISS-N1","rowId":"L-ISS-N1","text":"短事实"}],"done":false}' }, "DISPATCH_BLOCKED"],
   ["发布错误版本", { published: () => n1Table(n1Line("P01", "核对保证金", "事实", "3")) }],
 ]) {
   const r = await n1Run(name, [n1Frag()], cfg);
   n1Stopped(name, r, code);
 }
-{ // 完成契约专项：done:false（诚实回执但没做完）→ 换号 -r1 重派一次；假写手回执不变 → 同因连败停线升级人工，不烧第三次；两轮都不得记 done
-  const r = await n1Run("JSON未done-重派链", [n1Frag()], { mergeAnswer: '{"rows":[{"issueId":"ISS-N1","rowId":"L-ISS-N1","text":"短事实"}],"done":false}' });
-  const merges = r.calls.dispatch.filter((d) => d.requestId.startsWith("flow2-s4:merge:")).map((d) => d.requestId);
-  ok("N1 JSON未done：换号重派一次后同因连败停线（共派发 2 次，第二次是 -r1）", merges.length === 2 && merges[1] === `${merges[0]}-r1` && r.error?.code === "CONTRACT_VIOLATION" && /同因连败/.test(r.error.message));
-  ok("N1 JSON未done：两轮账面均为 failed、无 dispatch-done 回执", merges.every((id) => { const j = listJobs(r.runDir).find((x) => x.jobId === id); return j?.status === "failed" && !j.receipts.some((x) => x.gate === "dispatch" && x.status === "done"); }));
+{ // 诚实未完成保持受阻；原任务不假完成，跨运行不重派，明确处置后换号继续。
+  const r = await n1Run("JSON未done-受阻链", [n1Frag()], { mergeAnswer: '{"rows":[{"issueId":"ISS-N1","rowId":"L-ISS-N1","text":"短事实"}],"done":false}' });
+  const merges = r.calls.dispatch.filter(d => d.requestId.startsWith("flow2-s4:merge:")).map(d => d.requestId);
+  ok("N1 JSON未done：首次受阻且只派发一次", merges.length === 1 && r.error?.code === "DISPATCH_BLOCKED");
+  ok("N1 JSON未done：账面blocked、无dispatch-done回执", merges.every(id => { const j=listJobs(r.runDir).find(x=>x.jobId===id); return j?.status==="blocked" && !j.receipts.some(x=>x.gate==="dispatch"&&x.status==="done"); }));
+  const before=r.calls.dispatch.length;
+  let error=null; try { await runFlow2S4(r.argv,r.deps); } catch(e) { error=e; }
+  ok("N1 JSON未done：同一运行续跑不派发、不送审", error?.code==="DISPATCH_BLOCKED" && r.calls.dispatch.length===before);
+  const released=demoteJob(r.runDir,merges[0],{reason:"已查明并修正输入，明确继续"});
+  const corrected=mkDeps(r.root);
+  const next=await runFlow2S4(r.argv,corrected.deps);
+  ok("N1 JSON未done：明确放行后新轮完成并送审", released.ok && next.review?.awaitingClearance===true && listJobs(r.runDir).find(j=>j.jobId===released.redispatchAs)?.status==="done");
+  ok("N1 JSON未done：放行不改原受阻历史", listJobs(r.runDir).find(j=>j.jobId===merges[0])?.status==="blocked");
 }
+
 {
   const root = mkProject("N1-G4-full-list"), runDir = mkRun("N1-G4-full-list", root);
   const file = join(root, "fragments.json");

@@ -6,9 +6,8 @@
 // 人工边界：ask-human 只创建待办+事件，批准须人工入口确认（F03，步骤 4 在 gates 层收口）。
 // 用法：node scripts/pi-ctl.mjs <bind|status|submit|result|review|ask-human|confirm-human|authorize|publish|stop|resume|events|release|amend|job-demote> [选项]
 //   job-demote --job-id <任务号> --reason <人工查明的结论> [--by <操作人>]：任务记了 done 但人工查明没完成 → 降为 failed 并留痕，
-//   重跑原命令时自动换号重派（仅 done 可降；历史回执不改写）。
-import { openRun } from "../src/host.mjs";
-import { dispatch } from "../src/host.mjs";
+//   重跑原命令时自动换号重派（failed／blocked 查明后可显式放行；历史回执不改写）。
+import { openRun, dispatch } from "../src/host.mjs";
 import { acquire, release, stop as leaseStop, resumeOps, heartbeat, assertCanDispatch, readLease } from "../src/control.mjs";
 import { humanConfirm, assertPublishable, confirmTrustedBinding, blanketTrustedBinding } from "../src/gates.mjs"; // 1.0.0 P1：人工确认入口（F03/F04）+ 发布检查（F05）；R1：可信绑定单源
 import { openTrustedHumanChannel, recordTrustedDecision } from "../src/human-authorization.mjs"; // A2：人工确认接可信授权机制
@@ -34,7 +33,7 @@ const nextStepForJob = (job) => {
     case "failed": return `已失败（不自动重跑）：${job.failReason ?? "原因见账"}——查明后 pi-ctl job-demote --job-id <任务号> --reason <结论> 放行，重跑自动换号重派`;
     case "cancelled": return "已取消：不会被自动出队，须人工显式恢复";
     case "running": return "在飞：等原任务落定或由消费者对账（不重复派发）";
-    case "blocked": return `受阻：${job.blockReason ?? "依赖未满足"}`;
+    case "blocked": return `受阻：${job.failReason ?? job.blockReason ?? "依赖未满足"}——核实修正后以 pi-ctl job-demote --job-id <任务号> --reason <结论> 明确放行`;
     case "quarantined": return `已隔离：${job.failReason ?? job.blockReason ?? "见账"}，须人工处置`;
     default: return job?.blockReason ? `排队中：${job.blockReason}` : "排队就绪：跑消费者消费，或本次 submit 显式给 --budget-ms 驱动一次";
   }

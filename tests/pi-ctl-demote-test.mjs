@@ -1,7 +1,7 @@
 // pi-ctl job-demote（完成契约 C5 人工补偿）回归：done→failed 留 supersede 痕并指向下一轮号、幂等、非 done 拒、未 bind 拒、缺理由拒
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCtl } from "../scripts/pi-ctl.mjs";
@@ -100,7 +100,7 @@ test("job-demote：非 done 拒、缺理由拒、缺 job-id 拒、未知任务�
   const { t, root, runDir } = mk();
   try {
     submit(runDir, "flow2-s2:merge-x"); // running
-    await assert.rejects(() => runCtl(demoteArgs(runDir, root, ["--reason", "x"])), /仅 done／failed 可处置（当前 running）/);
+    await assert.rejects(() => runCtl(demoteArgs(runDir, root, ["--reason", "x"])), /仅 done／failed／blocked 可处置（当前 running）/);
     transitionJob(runDir, "flow2-s2:merge-x", "done");
     await assert.rejects(() => runCtl(demoteArgs(runDir, root)), /job-demote 须 --job-id <任务号> --reason/);
     await assert.rejects(() => runCtl(demoteArgs(runDir, root, ["--reason", "   "])), /job-demote 须 --job-id/);
@@ -108,4 +108,44 @@ test("job-demote：非 done 拒、缺理由拒、缺 job-id 拒、未知任务�
     await assert.rejects(() => runCtl(["job-demote", "--run-dir", runDir, "--caller", "别的会话", "--job-id", "flow2-s2:merge-x", "--reason", "x"]), /调度权归 pi-main/);
     assert.equal(getJob(runDir, "flow2-s2:merge-x").status, "done", "被拒的调用不落账");
   } finally { rmSync(t, { recursive: true, force: true }); }
+});
+
+test("job-demote明确放行blocked任务：持有者校验、原受阻原因保留、幂等", async () => {
+  const {t,root,runDir}=mk();
+  try {
+    submit(runDir,"flow2-s2:merge-x");
+    transitionJob(runDir,"flow2-s2:merge-x","blocked",{reason:"输入未随单",receipt:{gate:"dispatch",status:"blocked",contract:"completion-contract/v3"}});
+    await assert.rejects(()=>runCtl(["job-demote","--run-dir",runDir,"--project-root",root,"--caller","其他人","--job-id","flow2-s2:merge-x","--reason","已修正"]),/调度权归/);
+    const argv=demoteArgs(runDir,root,["--reason","已核实并补齐输入","--by","操作员"]);
+    const r=JSON.parse(await runCtl(argv)); assert.equal(r.released,true); assert.equal(r.redispatchAs,"flow2-s2:merge-x-r1");
+    const j=getJob(runDir,"flow2-s2:merge-x"); assert.equal(j.status,"blocked"); assert.equal(j.failReason,"输入未随单");
+    assert.equal(JSON.parse(await runCtl(argv)).reused,true); assert.equal(readEvents(runDir).filter(e=>e.type==="job_demoted").length,1);
+  } finally { assert.ok(t.startsWith(join(tmpdir(),"pictl-demote-"))); rmSync(t,{recursive:true,force:true}); }
+});
+
+test("S5链尾受阻后放行与成功复用，不被首号failed拦截", async () => {
+  const {t,root,runDir}=mk();
+  try {
+    const spec={jobId:"flow2-s5:chain",agent:"report-writer",input:'写结果。最后一行 JSON：{"done":true}',outputClaim:"analysis/result.json"};
+    let calls=0;
+    const deps={answerText:async(r,s)=>s.answer,dispatch:async()=>{
+      calls++; if(calls===2) return {status:"done",answer:'{"done":false,"reason":"待补输入"}'};
+      if(calls>2) { mkdirSync(join(root,"analysis"),{recursive:true}); writeFileSync(join(root,"analysis","result.json"),"{}"); }
+      return {status:"done",answer:'{"done":true}'};
+    }};
+    await assert.rejects(()=>s5Dispatch(0,runDir,spec,deps),e=>e.code==="DISPATCH_BLOCKED");
+    assert.ok(demoteJob(runDir,`${spec.jobId}-r1`,{reason:"已补齐输入"}).ok);
+    assert.ok((await s5Dispatch(0,runDir,spec,deps)).ok); assert.equal(calls,3);
+    assert.ok((await s5Dispatch(0,runDir,spec,deps)).reused); assert.equal(calls,3);
+  } finally { assert.ok(t.startsWith(join(tmpdir(),"pictl-demote-"))); rmSync(t,{recursive:true,force:true}); }
+});
+test("S5受阻明确放行后允许修正同一派单输入", async () => {
+  const {t,root,runDir}=mk();
+  try {
+    const spec={jobId:"flow2-s5:input-fix",agent:"report-writer",input:'写结果。最后一行 JSON：{"done":true}'};
+    await assert.rejects(()=>s5Dispatch(0,runDir,spec,{dispatch:async()=>({status:"done",answer:'{"done":false}'}),answerText:async(r,s)=>s.answer}),e=>e.code==="DISPATCH_BLOCKED");
+    assert.ok(demoteJob(runDir,spec.jobId,{reason:"已核实并纠正输入"}).ok);
+    const fixed={...spec,input:spec.input+" 已随单补齐材料。"};
+    assert.ok((await s5Dispatch(0,runDir,fixed,{dispatch:async()=>({status:"done",answer:'{"done":true}'}),answerText:async(r,s)=>s.answer})).ok);
+  } finally { assert.ok(t.startsWith(join(tmpdir(),"pictl-demote-"))); rmSync(t,{recursive:true,force:true}); }
 });

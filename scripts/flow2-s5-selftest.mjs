@@ -245,7 +245,8 @@ const snapTagOf = (runDir, pid) => { const s = JSON.parse(readFileSync(join(runD
   mkdirSync(join(root, "反馈"), { recursive: true });
   writeFileSync(join(root, "反馈", "S5.md"), "报告第 1 节措辞太满，金额保留两位小数即可。\n", "utf-8");
   const r2 = await runFlow2S5(argv, deps);
-  ok("G5 审改 → 修订派发（内容版 c1：rev 一次+PPT）+ 对内容版重验", dispatchCount(calls, (r) => r.startsWith("flow2-s5:rev:")) === 1 && dispatchCount(calls, (r) => r.startsWith("flow2-s5:ppt:")) === 2 && dispatchCount(calls, (r) => r.startsWith("flow2-s5:verify:") && r.includes(":c1")) === 1);
+  const revisionCalls={ revise:dispatchCount(calls,r=>r.startsWith("flow2-s5:rev:")), ppt:dispatchCount(calls,r=>r.startsWith("flow2-s5:ppt:")), verify:dispatchCount(calls,r=>r.startsWith(`flow2-s5:verify:${reportTagOf(runDir,[pid],1)}:`)) };
+  ok(`G5 审改 → 修订派发（内容版 c1：rev 一次+PPT）+ 对内容版重验 ${JSON.stringify(revisionCalls)}`, revisionCalls.revise===1 && revisionCalls.ppt===2 && revisionCalls.verify===1);
   ok("G5 审改修订落在当前源稿（审改留痕在中间稿）", readFileSync(join(runDir, "中间稿", "审计发现.md"), "utf-8").includes("G5 审改已按意见收敛措辞"));
   ok("内容版翻版后旧 G5 确认不命中 → 再停线（F03/E05）", r2.review?.awaitingClearance === true && r2.reportRevision === reportTagOf(runDir, [pid], 1));
   confirm(runDir, "G5", "报告批准", snapTagOf(runDir, pid));

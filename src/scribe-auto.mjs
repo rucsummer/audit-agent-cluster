@@ -21,7 +21,7 @@ function archivePrompt(projectRoot, stage, decision) {
     `② open_questions.md 里已闭合的标删除线+闭合日期+依据（不改写原文）；`,
     `③ glossary/stakeholders 核一轮补登（新术语标【待核实】、人员变动即更新）；`,
     `④ 归档审批原文、材料版本快照与本轮新增事实，回报新增事实数与待决问题数。`,
-    `⑤ 消费资料待登记队列（资料清单/资料待登记队列.jsonl 非空时）：用 reg.readGapQueue/gapToMaterial/demand/markGapProcessed 逐条提炼落账（详见你的岗位定义"待登记需求处理"节）。`,
+    `⑤ 消费资料待登记队列（资料清单/资料待登记队列.jsonl 非空时）：用 reg.readGapQueue/gapToMaterial/demand/markGapProcessed 逐条提炼落账；markGapProcessed 的 itemIds 填对应 demand 返回的真实 item.itemId（多份列齐，非资料项空数组并写明内部待办），仅关联需求，不据此变更到位/实读/核实状态。`,
     `完成后回复最后一行 JSON：{"segment":"scribe-archive","stage":"${stage}","newFacts":N,"pending":N,"done":true}`,
   ].join("\n");
 }

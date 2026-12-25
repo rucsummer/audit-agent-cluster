@@ -360,3 +360,49 @@ test("00 通知书运行中换版拒绝（出厂件字节绑定，同出厂件�
   assert.equal(existsSync(c.out), false); assert.equal(c.closed.length, 1);
   assert.equal(existsSync(join(c.root, ".flow2-run.lock")), false);
 });
+
+
+function appendPostG1Material(c, { dated = true } = {}) {
+  const path = join(c.root, "资料清单", "主清单.json");
+  const book = JSON.parse(readFileSync(path, "utf-8"));
+  const g1 = c.decisions.find((d) => d.stage === "S2" && d.gate === "G1");
+  const at = new Date(Date.parse(g1.at) + 1000).toISOString();
+  book.items.push({ itemId: "M-LATE", name: "补充银行回函", source: "S3补充资料", status: "已分析", summary: "新增回函用于S3追加核查，不属于原G1批准输入", links: { programs: ["P01"], issues: [] }, receipts: { analyzed: dated ? [{ at }] : [] } });
+  json(path, book);
+  return { path, book };
+}
+
+test("G1资料：批准后实际新增的资料不使未变方案批准失效", async (t) => {
+  const c = await fixture(t); appendPostG1Material(c);
+  const result = await runFlow2Delivery(c.argv, c.deps);
+  assert.equal(result.ok, true); assert.ok(c.calls.length > 0);
+});
+
+test("G1资料：新增资料不能掩盖原批准输入内容的变化", async (t) => {
+  const c = await fixture(t), { path, book } = appendPostG1Material(c);
+  book.items[0].summary = "原批准输入的金额口径已变"; json(path, book);
+  await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /G1|批准|绑定/);
+  assert.equal(c.calls.length, 0);
+});
+
+test("G1资料：缺少时间证据的新条目不能推定已被排除于旧批准范围", async (t) => {
+  const c = await fixture(t); appendPostG1Material(c, { dated: false });
+  await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /G1|批准|绑定/);
+  assert.equal(c.calls.length, 0);
+});
+
+
+test("G1资料：新增条目冒用旧资料号时拒绝，不能按时间切掉编号冲突", async (t) => {
+  const c = await fixture(t), { path, book } = appendPostG1Material(c);
+  book.items.at(-1).itemId = book.items[0].itemId; json(path, book);
+  await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /G1|资料|编号|重复/);
+  assert.equal(c.calls.length, 0);
+});
+
+
+test("G1资料：待收资料重号不能冒用原已分析条目", async (t) => {
+  const c = await fixture(t), { path, book } = appendPostG1Material(c);
+  Object.assign(book.items.at(-1), { itemId: book.items[0].itemId, status: "拟索取", receipts: { analyzed: [] } }); json(path, book);
+  await assert.rejects(() => runFlow2Delivery(c.argv, c.deps), /G1|资料|编号|重复/);
+  assert.equal(c.calls.length, 0);
+});

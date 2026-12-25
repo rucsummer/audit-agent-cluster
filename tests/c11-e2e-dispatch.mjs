@@ -2,17 +2,34 @@
 // 采购对账剧本固定真值：台账 100.00 / 凭证 80.00 / 差额 20.00 / 历史 30.00 不混算 / 合同 1000.00 不算损失 920.00。
 import { syntheticConfirm, syntheticAuthorize, syntheticGateConfirm, g6BindingsFromMatter } from "./synthetic-human.mjs"; // R1：合成可信授权入口
 import { handleReviewDispatch } from "./review-fake-dispatch.mjs"; // A3 复核假回执共享分支
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { okJson, PLAN_TEXT, APPENDIX_TEXT, writeNoticeDocx, shaFile, writePaper } from "./c11-e2e-helpers.mjs";
 import { writeFakeDomainPlan } from "./s2-domain-plan-fixture.mjs";
 import { withWritingContract } from "./s2-writing-fixture.mjs";
 import * as ip from "../src/issue-package.mjs";
+import { PROCUREMENT_SUPPLEMENT, PROPERTY_SUPPLEMENT } from "./c11-e2e-helpers.mjs";
+import * as reg from "../src/materials-registry.mjs";
 import { findingsAnswer } from "./findings-fixture.mjs"; // 交付 redesign：并归段共享夹具
 
 const T = {
   ledger: "100.00", voucher: "80.00", diff: "20.00", hist: "30.00", contract: "1000.00",
 };
+
+function consumeS3Gaps(projectRoot) {
+  const pending = reg.readGapQueue(projectRoot, { status: "待处理" });
+  for (const q of pending) {
+    const gm = reg.gapToMaterial(q.gap, { programId: q.programId, checkId: q.checkId, source: q.source });
+    const row = reg.demand(projectRoot, { name: gm.name, note: gm.note, 类型: gm.类型, 期间: gm.期间, source: q.source });
+    if (!row.ok || !reg.markGapProcessed(projectRoot, q.gapId, { result: "已登记需求，待实际补件", itemIds: [row.item.itemId] }).ok) throw new Error("合成档案员需求登记失败");
+  }
+  return pending.length;
+}
+function supplementRead(projectRoot, rid, agent, documents) {
+  if (!documents.every((d) => existsSync(join(projectRoot, d.file)))) throw new Error("合成补件尚未实际到位");
+  const itemId = rid.slice("flow2-s3:read:".length).replace(/-r\d+$/, "");
+  return okJson(rid, agent, { itemId, summary: "已实读本次补件；限定语、期间与未查明事项保留，未取得人工批准。", files: documents.map((d) => d.file), done: true });
+}
 
 /**
  * 采购对账剧本。opts:
@@ -27,12 +44,9 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
     { file: "资料/采购台账_本期.csv", fp: shaFile(join(projectRoot, "资料", "采购台账_本期.csv")) },
     { file: "资料/付款凭证_本期.csv", fp: shaFile(join(projectRoot, "资料", "付款凭证_本期.csv")) },
   ];
-  const writePack = (clueId, issueRef, programId, c, detailRows) => {
+  const writeDetailRows = (clueId, detailRows) => {
+    // 与真实岗位工具面一致：执行岗只写明细，manifest只能由生产runner生成。
     mkdirSync(join(projectRoot, "materials", clueId), { recursive: true });
-    writeFileSync(join(projectRoot, "materials", clueId, "manifest.json"), JSON.stringify({
-      issueId: issueRef, programId, revision: 1, facts: c.facts,
-      evidence: c.evidence, details: c.detailTables, trail: c.trail,
-    }), "utf-8");
     writeFileSync(join(projectRoot, "materials", clueId, "detail.jsonl"),
       detailRows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf-8");
   };
@@ -86,6 +100,7 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
       return okJson(rid, agent, { segment: "flow2-s2", plan: join(runDir, "中间稿", "审计方案.md").replace(/\\/g, "/"), programs: "deliverables/programs.json", gaps: opts.planGaps ?? [], done: true });
     }
     // ── S3：核查执行（固定真值进 facts 与素材明细）──
+    if (rid.startsWith("flow2-s3:read:")) return supplementRead(projectRoot, rid, agent, PROCUREMENT_SUPPLEMENT);
     if (rid.startsWith("flow2-s3:exec:")) {
       const execKey = rid.slice("flow2-s3:exec:".length).split(":")[0];
       const programId = execKey.split("-U")[0];
@@ -103,14 +118,16 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
           evidence: s3Evidence, trail: trailOf("采购台账_本期.csv 全量 3 行", "付款凭证_本期.csv 逐笔勾稽"),
           detailTables: [{ table: "勾稽明细", rows: 3 }],
         };
-        writePack("ISS-P001-C1", "ISS-1", programId, c1, [
+        writeDetailRows("ISS-P001-C1", [
           { table: "勾稽明细", 单号: "PO-001", 台账金额: 40.00, 凭证金额: 40.00, 差异: 0 },
           { table: "勾稽明细", 单号: "PO-002", 台账金额: 35.00, 凭证金额: 15.00, 差异: 20.00 },
           { table: "勾稽明细", 单号: "PO-003", 台账金额: 25.00, 凭证金额: 25.00, 差异: 0 },
         ]);
         const checks = [c1,
           { checkId: "P001-C2", subject: "V-002 支付节奏合理性", conclusion: "suspect", process: "比对合同签订日与付款日间隔", logic: "HT-002 签订 2023-05-12，V-002 支付 2023-07-15，审批单未见", basis: "付款凭证_本期.csv；采购合同清单.xlsx" },
-          { checkId: "P001-C3", subject: "PO-002 余款支付状态", conclusion: "insufficient", process: "函证与银行回单核对", logic: "回函未回、回单原件未获取", basis: "往来函证说明_缺银行回单.txt", gap: "HD-002 银行回单原件及乙供应商回函（向被审计单位索取）" },
+          PROCUREMENT_SUPPLEMENT.every((d) => existsSync(join(projectRoot, d.file)))
+            ? { checkId: "P001-C3", subject: "PO-002 余款支付状态", conclusion: "refuted", process: "实际补件后核对银行回单和供应商回函", logic: "回单与回函确认原未付余额状态，原C1事实继续有效，不重复立案", basis: PROCUREMENT_SUPPLEMENT.map((d) => d.file).join("；"), exclusion: "未见原已登记事项之外的新增余款差异；不推翻C1已确认差额", searchScope: "2023年度期末PO-002银行回单及乙供应商回函" }
+            : { checkId: "P001-C3", subject: "PO-002 余款支付状态", conclusion: "insufficient", process: "函证与银行回单核对", logic: "回函未回、回单原件未获取", basis: "往来函证说明_缺银行回单.txt", gap: "HD-002 银行回单原件及乙供应商回函（向被审计单位索取）" },
         ];
         return okJson(rid, agent, { segment: "flow2-s3", programId, checks, done: true });
       }
@@ -124,7 +141,7 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
         evidence: [{ file: "资料/付款凭证_本期.csv", fp: s3Evidence[1].fp }], trail: trailOf("付款凭证_本期.csv 全量", "审批链时序逐笔比对"),
         detailTables: [{ table: "审批核对", rows: 3 }],
       };
-      writePack("ISS-P002-C1", "ISS-2", programId, c2, [
+      writeDetailRows("ISS-P002-C1", [
         { table: "审批核对", 凭证号: "V-001", 支付日: "2023-04-10", 审批完成日: "2023-04-12", 倒置天数: 2 },
         { table: "审批核对", 凭证号: "V-002", 支付日: "2023-07-15", 审批完成日: "2023-07-18", 倒置: 3 },
         { table: "审批核对", 凭证号: "V-003", 支付日: "2023-10-20", 审批完成日: "2023-10-21", 倒置: 1 },
@@ -235,7 +252,7 @@ export function procurementDispatch(projectRoot, runDir, opts = {}) {
       return okJson(rid || "rework", agent, { segment: "flow2-s5:rework", regenerated: `${pkgId}@i${rev}`, done: true });
     }
     if (agent === "project-scribe" && rid.startsWith("flow2-s3:scribe-gap:")) {
-      return okJson(rid, agent, { segment: "flow2-s3-scribe-gap", processed: 0, merged: 0, dropped: 0, done: true });
+      return okJson(rid, agent, { segment: "flow2-s3-scribe-gap", processed: consumeS3Gaps(projectRoot), merged: 0, dropped: 0, done: true });
     }
     if (agent === "project-scribe" && rid.startsWith("flow2-scribe:")) {
       return okJson(rid, agent, { segment: "scribe-archive", newFacts: 0, pending: 0, done: true });
@@ -310,6 +327,7 @@ export function propertyDispatch(projectRoot, runDir, opts = {}) {
         PLAN_TEXT("审计方案（TEST_ONLY 合成·物业计量）", [{ id: "P101", 事项名称: "计量与期间核对" }]), "utf-8");
       return okJson(rid, agent, { segment: "flow2-s2", plan: join(runDir, "中间稿", "审计方案.md").replace(/\\/g, "/"), programs: "deliverables/programs.json", gaps: [], done: true });
     }
+    if (rid.startsWith("flow2-s3:read:")) return supplementRead(projectRoot, rid, agent, PROPERTY_SUPPLEMENT);
     if (rid.startsWith("flow2-s3:exec:")) {
       const checks = [
         { checkId: "P101-C1", subject: "计量台账与抄表记录勾稽", conclusion: "refuted", process: "台账 3 行应收（22.00+20.00+24.00=66.00）与抄表折算全量逐表比对", logic: "全平无差异", basis: "计量台账_本期.csv；抄表记录_本期.csv", exclusion: "应收合计 66.00 与抄表折算 66.00 全平，差异怀疑证否", searchScope: "本期台账+本期抄表全量 6 行" },
@@ -317,6 +335,10 @@ export function propertyDispatch(projectRoot, runDir, opts = {}) {
         { checkId: "P101-C3", subject: "M-03 读数 11 月突降后回升", conclusion: "suspect", process: "逐月读数序列波动分析", logic: "波动超常规区间，原因未取得书面说明", basis: "抄表异常说明_M03.txt；抄表记录_本期.csv" },
         { checkId: "P101-C4", subject: "M-03 异常书面说明", conclusion: "insufficient", process: "索取抄表员书面说明", logic: "说明未获取，按制度第三条不得入账确认", basis: "抄表异常说明_M03.txt", gap: "抄表员关于 M-03 读数异常的书面说明（向物业项目部索取）" },
       ];
+      if (PROPERTY_SUPPLEMENT.every((d) => existsSync(join(projectRoot, d.file)))) {
+        checks[2] = { ...checks[2], logic: "已取得书面回复，仅确认读数期间；异常原因仍待证据核实", basis: PROPERTY_SUPPLEMENT[0].file };
+        checks[3] = { checkId: "P101-C4", subject: "M-03 异常书面说明", conclusion: "refuted", process: "实际补件后读取抄表员书面回复", logic: "书面回复已收到，但异常成因仍待核实，保留C3疑点", basis: PROPERTY_SUPPLEMENT[0].file, exclusion: "未取得书面回复这一缺件判断不再成立；不据此解释或认定异常成因", searchScope: "2023年度M-03抄表员书面回复" };
+      }
       return okJson(rid, agent, { segment: "flow2-s3", programId: "P101", checks, done: true });
     }
     // S5 分节撰写（口径同 procurement 剧本注释）：sec 逐节落 runDir/report-sections/，ppt 落 analysis/
@@ -351,7 +373,7 @@ export function propertyDispatch(projectRoot, runDir, opts = {}) {
       });
     }
     if (agent === "project-scribe" && rid.startsWith("flow2-s3:scribe-gap:")) {
-      return okJson(rid, agent, { segment: "flow2-s3-scribe-gap", processed: 0, merged: 0, dropped: 0, done: true });
+      return okJson(rid, agent, { segment: "flow2-s3-scribe-gap", processed: consumeS3Gaps(projectRoot), merged: 0, dropped: 0, done: true });
     }
     if (agent === "project-scribe" && rid.startsWith("flow2-scribe:")) {
       return okJson(rid, agent, { segment: "scribe-archive", newFacts: 0, pending: 0, done: true });

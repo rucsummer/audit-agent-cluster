@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { runFlow2S5 } from "../scripts/flow2-s5.mjs";
+import { demoteJob } from "../src/completion-contract.mjs";
 import { acquire } from "../src/control.mjs";
 import { listJobs } from "../src/job-ledger.mjs";
 import { humanConfirm } from "../src/gates.mjs";
@@ -209,18 +210,16 @@ test("零问题受控分支：零问题说明包经批准后可出报告（覆�
   }
 });
 
-// ── 完成契约接入 S5 派单器（2026-11-28，docs/普通Pi会话编排_详细解决方案.md C1）──
-// 会话正常结束 ≠ 任务完成：PPT 件回执 done:false（文件没落盘）→ 不得记 done → 换号重派；-r1 写完 → 审计发现照常出具。
-test("完成契约：PPT 件 done:false → 不记 done、换号 -r1 重写；审计发现照常送审", async () => {
-  const c = mkCase({ pptScript: [JSON.stringify({ ppt: "analysis/PPT汇报内容.md", done: false, reason: "只写了个开头" })] });
-  const r = await runFlow2S5(c.argv, c.deps);
-  assert.equal(r.review?.awaitingClearance, true, `线不停、照常走到 G5 送审：${JSON.stringify(r).slice(0, 200)}`);
-  const secs = listJobs(c.runDir).filter((j) => j.jobId.startsWith("flow2-s5:ppt:"));
-  const base = secs.find((j) => !/-r\d+$/.test(j.jobId));
-  const r1 = secs.find((j) => j.jobId === `${base.jobId}-r1`);
-  assert.equal(base.status, "failed", "诚实回执 done:false 不得记 done");
-  assert.match(base.failReason ?? "", /契约违约.*receipt-false/);
-  assert.equal((base.receipts ?? []).some((x) => x.gate === "dispatch" && x.status === "done"), false, "无 dispatch-done 回执");
-  assert.equal(r1?.status, "done", "-r1 记 done");
-  assert.ok(existsSync(join(c.root, "deliverables", "审计发现.docx")), "最终审计发现照常出具");
+// ── 完成契约接入 S5 派单器（2026-11-28，docs/sop/完成契约根治_实施方案_20261125.md C1）──
+// 会话正常结束 ≠ 任务完成：PPT诚实未完成须受阻，不自动换号或送审。
+test("完成契约：PPT诚实未完成即受阻，明确放行后才送审", async () => {
+  const c=mkCase({pptScript:[JSON.stringify({ppt:"analysis/PPT汇报内容.md",done:false,reason:"只写了个开头"})]});
+  for(let i=0;i<2;i++) await assert.rejects(()=>runFlow2S5(c.argv,c.deps),e=>e.code==="DISPATCH_BLOCKED");
+  const jobs=listJobs(c.runDir).filter(j=>j.jobId.startsWith("flow2-s5:ppt:")); assert.equal(jobs.length,1); assert.equal(jobs[0].status,"blocked");
+  assert.ok(!jobs[0].receipts.some(r=>r.gate==="dispatch"&&r.status==="done"));
+  assert.ok(!existsSync(join(c.root,"deliverables","审计发现.docx")));
+  assert.ok(demoteJob(c.runDir,jobs[0].jobId,{reason:"已查明并修正输入，放行继续"}).ok);
+  const next=await runFlow2S5(c.argv,c.deps); assert.equal(next.review?.awaitingClearance,true);
+  assert.equal(listJobs(c.runDir).find(j=>j.jobId===`${jobs[0].jobId}-r1`)?.status,"done");
+  assert.equal(listJobs(c.runDir).find(j=>j.jobId===jobs[0].jobId)?.status,"blocked");
 });

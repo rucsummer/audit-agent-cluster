@@ -37,6 +37,7 @@ import * as reg from "../src/materials-registry.mjs";
 import {
   FIXTURES, E2E_OUT, TRUTH, buildFixtures, placeMaterials, writeProjectCard,
   PROCUREMENT_ALL, PROPERTY_ALL, baseDeps, confirmGate,
+  PROCUREMENT_SUPPLEMENT, PROPERTY_SUPPLEMENT, provideS3Supplement,
 } from "./c11-e2e-helpers.mjs";
 import { procurementDispatch, propertyDispatch } from "./c11-e2e-dispatch.mjs";
 
@@ -98,7 +99,10 @@ test("Case A 采购对账整案：成套→人审更正→跨段重核→报告�
   assert.ok(existsSync(join(projectRoot, "deliverables", "审计方案.docx")), "方案 docx 真实渲染出厂");
   confirmGate(runDir, "G1", `审计方案与程序确认｜批次 ${latestResult(runDir, "S2").result.review.matterTag}`);
 
-  // S3（无停点）→ S4 成套 → G4
+  // S3先保留实际缺口，补件后只续受影响单元，再进入S4/G4。
+  r = await drive("resume");
+  assert.equal(`${r.stage}/${r.state}`, "S3/waiting_material");
+  provideS3Supplement(projectRoot, "P001-C3", PROCUREMENT_SUPPLEMENT);
   r = await drive("resume");
   assert.equal(`${r.stage}/${r.state}`, "S4/waiting_human", `实际：${JSON.stringify(r.pending)}`);
   const pks = pkgIds(runDir);
@@ -242,6 +246,9 @@ test("Case A 原生 S1至S5 输出直接进入人读交付，不手工补账或�
   state = await drive("resume");
   assert.equal(state.stage, "S2"); confirmGate(runDir, "G1", `方案程序确认｜批次 ${latestResult(runDir, "S2").result.review.matterTag}`);
   state = await drive("resume");
+  assert.equal(`${state.stage}/${state.state}`, "S3/waiting_material");
+  provideS3Supplement(projectRoot, "P001-C3", PROCUREMENT_SUPPLEMENT);
+  state = await drive("resume");
   assert.equal(state.stage, "S4"); confirmGate(runDir, "G4", `问题底稿联合确认｜批次 ${latestResult(runDir, "S4").result.review.matterTag}`); // A2
   state = await drive("resume"); assert.equal(state.stage, "S5");
   assert.ok(state.pending.some((p) => p.kind === "report-order"));
@@ -283,7 +290,7 @@ test("Case A 原生 S1至S5 输出直接进入人读交付，不手工补账或�
 });
 
 // ═══ Case B：物业计量/期间核对（场景 ①全案正常无问题；零 confirmed 不推断通过，执行轨迹齐备，--zero-coverage 零问题分支）═══
-test("Case B 物业计量全案正常：零发现但执行轨迹齐备，零问题说明分支走通", { timeout: 600_000 }, async () => {
+test("Case B 物业计量零证实问题：补齐说明保留疑点，零问题说明分支走通", { timeout: 600_000 }, async () => {
   const { d, runDir, projectRoot } = freshCase("case-b-property");
   writeProjectCard(projectRoot, {
     name: "2023 年度物业能耗计量专项审计", unit: "某某物业项目部（TEST_ONLY 合成）",
@@ -312,9 +319,13 @@ test("Case B 物业计量全案正常：零发现但执行轨迹齐备，零问�
 
     // S3：全案正常——零 confirmed、证否/疑点/资料不足全部留痕（执行轨迹）
     r = await runFlow2S3Service(argv, deps, lock);
+    assert.equal(r.ok, false); assert.equal(r.waitingMaterial, true);
+    assert.ok(r.insufficient >= 1, "书面说明未到位时保留真实资料缺口");
+    provideS3Supplement(projectRoot, "P101-C4", PROPERTY_SUPPLEMENT);
+    r = await runFlow2S3Service(argv, deps, lock);
     assert.equal(r.ok, true);
-    assert.equal(r.confirmed, 0, "全案正常：零证实问题（合法零发现）");
-    assert.ok(r.refuted >= 2 && r.suspect >= 1 && r.insufficient >= 1, `证否/疑点/资料不足均有留痕（实际 ${JSON.stringify({ c: r.confirmed, r: r.refuted, s: r.suspect, i: r.insufficient })}）`);
+    assert.equal(r.confirmed, 0, "零证实问题，剩余疑点如实保留（合法零发现）");
+    assert.ok(r.refuted >= 3 && r.suspect >= 1 && r.insufficient === 0, `补件后证否/疑点留痕，材料缺口不再悬空（实际 ${JSON.stringify({ c: r.confirmed, r: r.refuted, s: r.suspect, i: r.insufficient })}）`);
     const checklist = readFileSync(join(projectRoot, "analysis", "核查清单.md"), "utf-8");
     for (const cid of ["P101-C1", "P101-C2", "P101-C3", "P101-C4"])
       assert.ok(checklist.includes(cid), `执行轨迹留痕 ${cid}（零发现不等于零执行）`);
@@ -323,7 +334,7 @@ test("Case B 物业计量全案正常：零发现但执行轨迹齐备，零问�
     // S4 零问题分支（J14）：真实覆盖+证否+待核说明 → G4 停点
     const s4argv = [...argv, "--zero-coverage", "P101 计量与期间核对已全量执行：台账 3 行+抄表 3 行全量勾稽（66.00 全平）",
       "--exclusion", "2022Q4 抄表 12.00 归属 2022 历史期间，本期应收 66.00 不含该笔",
-      "--pending", "M-03 读数 11 月突降：抄表员书面说明未取得（疑点 SUS 在册，资料不足挂账）"];
+      "--pending", "M-03 读数 11 月突降：书面回复已取得，异常成因仍待证据核实（疑点 SUS 在册）"];
     r = await runFlow2S4Service(s4argv, deps, lock);
     assert.equal(r.zero, true, "零问题说明分支");
     assert.equal(r.review?.awaitingClearance, true, "零问题说明停 G4");
