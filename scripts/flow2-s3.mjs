@@ -939,12 +939,29 @@ const gapsOf = (seen, programId) =>
     .filter((r) => r.programId === programId && r.conclusion === "insufficient")
     .map((r) => ({ checkId: r.checkId, gap: String(r.gap ?? "").slice(0, 150) }));
 
+// 已登记证据的 fp 是冻结时补充的校验值；备注不影响来源身份，比较引用与定位。
+const sameEvidence = (previous, current) => {
+  if ((previous != null && !Array.isArray(previous)) || (current != null && !Array.isArray(current))) return false;
+  const left = normalizeEvidence(Array.isArray(previous) ? previous : []);
+  const right = normalizeEvidence(Array.isArray(current) ? current : []);
+  if (left.length !== right.length) return false;
+  return right.every((e, i) => {
+    const before = left[i];
+    if (!e || typeof e !== "object" || !before || typeof before !== "object") return canonicalJSON(before) === canonicalJSON(e);
+    const { fp: oldFp, note: _oldNote, ...oldRef } = before;
+    const { fp: newFp, note: _newNote, ...newRef } = e;
+    return canonicalJSON(oldRef) === canonicalJSON(newRef) &&
+      (newFp === undefined || (typeof newFp === "string" && /^(?:[a-f0-9]{16}|[a-f0-9]{64})$/i.test(newFp) && typeof oldFp === "string" && oldFp.toLowerCase().startsWith(newFp.toLowerCase())));
+  });
+};
+
 /** 结论实质是否相同（同结论同内容 = 重跑重核无新信息，不重复登记） */
 const sameConclusion = (prev, c) =>
   ["conclusion", "facts", "gap", "exclusion", "searchScope", "benchmark", "natureClue",
     "negativeImpact", "consequenceEvidence", "doubtBasis", "differenceType", "discovery", "difference", "cause"]
     .every((key) => canonicalJSON(prev[key] ?? null) === canonicalJSON(c[key] ?? null))
-  && ["subject", "process", "logic", "basis"].every((key) => canonicalJSON(prev[key] ?? "") === canonicalJSON(c[key] ?? ""));
+  && ["subject", "process", "logic", "basis"].every((key) => canonicalJSON(prev[key] ?? "") === canonicalJSON(c[key] ?? ""))
+  && sameEvidence(prev.evidence, c.evidence);
 
 /** 单程序核查结果落账（主线程串行调用）：三态登记 + 证实成套 + 缺陷归口 + 人读件随走随产。
  *  reused=幂等重放（同 checkId 跳过）；非复用重派且结论实质变化 → supersede 留痕（结论以新为准）。 */

@@ -44,6 +44,17 @@ test('同一结论的结构化金额更新必须登记；键顺序变化不重�
   const before=f.ledger(); await f.register(check({facts:{币种:'人民币',发生额:200}})); assert.equal(f.ledger(),before);
 });
 
+test('同结论新增反向证据时保留新引用，相同引用重放不重复登记',async(t)=>{
+  const f=fixture(t); mkdirSync(join(f.root,'evidence'),{recursive:true});
+  writeFileSync(join(f.root,'evidence','a.txt'),'Synthetic source A');
+  writeFileSync(join(f.root,'evidence','b.txt'),'Synthetic source B');
+  await f.register(check({evidence:[{file:'evidence/a.txt',page:1}]}));
+  await f.register(check({evidence:[{file:'evidence/b.txt',page:2}]}));
+  assert.deepEqual(f.rec().evidence,[{file:'evidence/b.txt',page:2}]);
+  const before=f.ledger(); await f.register(check({evidence:[{page:2,file:'evidence/b.txt'}]}));
+  assert.equal(f.ledger(),before);
+});
+
 test('已有证否改为资料不足，仍须建立缺口及阻塞任务',async(t)=>{
   const f=fixture(t); await f.register(check()); await f.register(check({conclusion:'insufficient',gap:gap()}));
   const r=f.rec(); assert.ok(r.gapQueueId); assert.equal(reg.readGapQueue(f.root).length,1);

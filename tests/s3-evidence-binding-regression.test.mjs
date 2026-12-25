@@ -184,6 +184,18 @@ test("同结论复用不后台迁移旧批准；实质更新supersede才冻结�
   assert.deepEqual(ip.readPackages(fx.runDir).issues.get("ISS-1"), oldIssue, "旧获准片段不迁移");
 });
 
+test("同结论更换来源时登记新证据，不沿用旧来源", async (t) => {
+  const fx = fixture(t);
+  await fx.drive([check()]);
+  const other = "evidence/other.csv";
+  put(join(fx.root, other), "Synthetic evidence,100\n");
+  await fx.drive([check({ evidence: [{ file: other, loc: "第1行" }] })], ["--retry-note", "P001:补充来源"]);
+  const current = produced(fx);
+  assert.equal(current.rec.evidence[0].file, other);
+  assert.equal(current.rec.evidence[0].fp, sha(Buffer.from("Synthetic evidence,100\n")));
+  assert.equal(current.pkg.approvals.length, 0, "新证据不自动继承人工批准");
+});
+
 test("快照再登记走生产管道，冻结证据而非使用旧manifest补造", async (t) => {
   const fx = fixture(t);
   const c = check();
